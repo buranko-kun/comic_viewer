@@ -16,6 +16,9 @@ actor RemoteImageCache {
     // look-ahead prefetch buffer plus a couple of screens back, so neither forward scrolling nor
     // small scroll-backs show an empty thumbnail. Off-screen cells free their own copies.
     private let capacity = 320
+    private let maxBytes = 64 * 1024 * 1024
+    private var costs: [String: Int] = [:]
+    private(set) var estimatedMemoryBytes = 0
 
     private static var dir: URL {
         CentralStore.baseDir.appendingPathComponent("onlinecovers", isDirectory: true)
@@ -84,9 +87,18 @@ actor RemoteImageCache {
     // MARK: - Memory LRU
 
     private func insert(_ url: String, _ cg: CGImage) {
+        let cost = cg.bytesPerRow * cg.height
+        guard cost <= maxBytes else { return }
+        estimatedMemoryBytes -= costs[url] ?? 0
+        costs[url] = cost
+        estimatedMemoryBytes += cost
         store[url] = cg
         touch(url)
-        while order.count > capacity { store[order.removeFirst()] = nil }
+        while order.count > capacity || estimatedMemoryBytes > maxBytes {
+            let victim = order.removeFirst()
+            store[victim] = nil
+            estimatedMemoryBytes -= costs.removeValue(forKey: victim) ?? 0
+        }
     }
 
     private func touch(_ url: String) {
@@ -134,6 +146,7 @@ actor RemoteImageCache {
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: maxPixel,
         ]
         return CGImageSourceCreateThumbnailAtIndex(src, 0, opts as CFDictionary)
@@ -143,7 +156,7 @@ actor RemoteImageCache {
         guard let dest = CGImageDestinationCreateWithURL(
             file as CFURL, "public.jpeg" as CFString, 1, nil) else { return }
         CGImageDestinationAddImage(dest, cg,
-            [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+            [kCGImageDestinationLossyCompressionQuality: 0.78] as CFDictionary)
         CGImageDestinationFinalize(dest)
     }
 }

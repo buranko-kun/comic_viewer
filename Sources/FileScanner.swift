@@ -2,6 +2,63 @@ import Foundation
 
 /// Filesystem helpers shared by the reader, source opener and local server.
 enum FileScanner {
+    /// Find individual archives and image books without opening or extracting the archives.
+    static func downloadedBooks(in folder: URL) -> [URL] {
+        guard let entries = FileManager.default.enumerator(at: folder,
+            includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return [] }
+        var archives: [URL] = []
+        var imageFolders = Set<URL>()
+        var directImageCounts: [URL: Int] = [:]
+        for case let url as URL in entries {
+            if Task.isCancelled { return [] }
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            if ArchiveExtractor.isArchive(url) || LibraryModel.isWebComic(url) { archives.append(url.standardizedFileURL) }
+            else if SupportedTypes.isSupported(url) {
+                let parent = url.deletingLastPathComponent().standardizedFileURL
+                imageFolders.insert(parent)
+                directImageCounts[parent, default: 0] += 1
+            }
+        }
+        // Artwork beside archives is a wrapper cover, rather than another book.
+        let imageBooks = imageFolders.filter { directory in
+            !archives.contains { $0.path.hasPrefix(directory.path + "/") }
+        }
+        let books = imageBooks.filter { directory in
+            // A single image beside child image-books is usually wrapper artwork. Keep the
+            // child books discoverable instead of auto-opening the wrapper as a one-page comic.
+            let hasImageBookDescendant = imageBooks.contains {
+                $0 != directory && $0.path.hasPrefix(directory.path + "/")
+            }
+            if hasImageBookDescendant && directImageCounts[directory, default: 0] <= 1 { return false }
+
+            // When a parent has multiple real pages, treat nested image directories as chapter
+            // subdivisions of that book. A cover-only parent above was already discarded.
+            return !imageBooks.contains { ancestor in
+                ancestor != directory && directory.path.hasPrefix(ancestor.path + "/")
+                    && directImageCounts[ancestor, default: 0] > 1
+            }
+        }
+        return sorted(archives + books)
+    }
+
+    /// Downloads may unpack to a wrapper containing one comic archive rather than page images.
+    /// Only collapse a wrapper when its contents identify a single book unambiguously.
+    static func soleArchive(in folder: URL) -> URL? {
+        guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true,
+              let entries = FileManager.default.enumerator(at: folder,
+                includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { return nil }
+        var archive: URL?
+        for case let url as URL in entries {
+            guard (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+            if SupportedTypes.isSupported(url) { return nil }
+            if ArchiveExtractor.isArchive(url) {
+                guard archive == nil else { return nil }
+                archive = url
+            }
+        }
+        return archive
+    }
+
     static func scan(_ folder: URL) -> [URL] {
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(
@@ -9,13 +66,18 @@ enum FileScanner {
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
         )) ?? []
-        return sorted(urls.filter(SupportedTypes.isSupported).map(\.standardizedFileURL))
+        return sorted(urls.filter {
+            SupportedTypes.isSupported($0) &&
+                ArchiveExtractor.containedURL($0.lastPathComponent, under: folder, requireFile: true) != nil
+        }.map(\.standardizedFileURL))
     }
 
     static func sorted(_ urls: [URL]) -> [URL] {
-        urls.sorted {
-            $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending
-        }
+        urls.enumerated().map { (url: $0.element, name: $0.element.lastPathComponent, index: $0.offset) }
+            .sorted {
+                let comparison = $0.name.localizedStandardCompare($1.name)
+                return comparison == .orderedSame ? $0.index < $1.index : comparison == .orderedAscending
+            }.map(\.url)
     }
 
     /// All supported images anywhere under a directory, ordered by full path.
@@ -28,11 +90,14 @@ enum FileScanner {
             options: [.skipsHiddenFiles]
         ) {
             for case let u as URL in e where SupportedTypes.isSupported(u) {
-                out.append(u.standardizedFileURL)
+                let root = dir.standardizedFileURL.path
+                let relative = String(u.standardizedFileURL.path.dropFirst(root.count + 1))
+                if ArchiveExtractor.containedURL(relative, under: dir, requireFile: true) != nil {
+                    out.append(u.standardizedFileURL)
+                }
             }
         }
-        return out.sorted {
-            $0.path.localizedStandardCompare($1.path) == .orderedAscending
-        }
+        return out.map { (url: $0, path: $0.path) }
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }.map(\.url)
     }
 }

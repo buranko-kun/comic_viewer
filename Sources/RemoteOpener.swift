@@ -18,13 +18,23 @@ final class RemoteOpener {
     func openRemote(_ comic: Comic, startIndex: Int? = nil) {
         cancel()
 
+        if let offline = OfflineComicStore.shared.entry(for: comic) {
+            RemoteReadingHistory.shared.record(OfflineComicStore.shared.readingComic(for: offline))
+            let pages = offline.resources.map { PluginResourceRegistry.shared.boundURL(for: $0) }
+            reader.prepareForOpen(name: comic.title, remote: false)
+            reader.setOfflinePages(Dictionary(zip(pages, OfflineComicStore.shared.localPages(for: offline)), uniquingKeysWith: { first, _ in first }))
+            Task { await ArchiveSessionManager.shared.setCurrent(nil) }
+            reader.beginComic(items: pages, folder: nil, comicKey: comic.readingKey, start: startIndex)
+            return
+        }
+
         let generation = reader.prepareForOpen(
             name: comic.title,
             remote: true
         )
         Task { await ArchiveSessionManager.shared.setCurrent(nil) }
 
-        let key = CentralStore.key(for: comic.url)
+        let key = comic.readingKey
 
         if let pages = comic.remotePages, !pages.isEmpty {
             ReaderPerformance.event("remote_open mode=fixed_pages pages=\(pages.count)")

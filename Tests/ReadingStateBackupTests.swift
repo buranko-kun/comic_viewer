@@ -3,6 +3,42 @@ import XCTest
 @testable import ComicViewer
 
 final class ReadingStateBackupTests: XCTestCase {
+    func testBackupRestoresMigrationMarkerSoResetCannotResurrectLegacyProgress() throws {
+        let old = "online:v1:https://example.com/" + UUID().uuidString
+        let key = OnlineIssueIdentity(sourceID: UUID().uuidString, issueID: "issue").key
+        let marker = CentralStore.sha256(key) + ".online-migrated"
+        let markerURL = CentralStore.stateDir.appendingPathComponent(marker)
+        let legacy = CentralStore.stateURL(for: old)
+        let destination = CentralStore.stateURL(for: key)
+        defer {
+            for url in [legacy, destination, markerURL] { try? FileManager.default.removeItem(at: url) }
+        }
+        try JSONEncoder().encode(ComicState(lastPage: "old.jpg", lastIndex: 9, path: old)).write(to: legacy)
+        let backup = ReadingStateBackup(libraryRoots: [], entries: [], onlineMigrationMarkers: [marker, "../unsafe.online-migrated"])
+        let encoded = try ReadingStateBackup.encode(backup)
+        let decoded = try ReadingStateBackup.decode(encoded)
+        let plan = ReadingStateBackup.makeImportPlan(backup: decoded, currentLibraryRoots: [])
+        XCTAssertEqual(plan.onlineMigrationMarkers, [marker])
+        _ = ReadingStateBackup.apply(plan)
+        CentralStore.migrateOnlineState(from: old, to: key, directory: CentralStore.stateDir)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: destination.path))
+    }
+
+    func testOnlineIdentityImportDoesNotTurnKeyIntoFilesystemPath() throws {
+        let key = OnlineIssueIdentity(sourceID: UUID().uuidString, issueID: "issue").key
+        let destination = CentralStore.stateURL(for: key)
+        defer { try? FileManager.default.removeItem(at: destination) }
+        let state = ComicState(lastPage: "https://example.com/page", lastIndex: 12, pageCount: 20, path: key)
+        let backup = ReadingStateBackup(libraryRoots: [], entries: [
+            .init(path: key, relativePaths: [], state: state)
+        ])
+        let plan = ReadingStateBackup.makeImportPlan(backup: backup, currentLibraryRoots: [])
+        XCTAssertEqual(plan.items.first?.destinationPath, key)
+        XCTAssertEqual(ReadingStateBackup.apply(plan).imported, 1)
+        XCTAssertEqual(CentralStore.loadState(forKey: key)?.lastIndex, 12)
+        XCTAssertEqual(CentralStore.loadState(forKey: key)?.path, key)
+    }
+
     func testEncodeAndDecodeRoundTripPreservesReadingState() throws {
         let state = ComicState(
             version: 3,

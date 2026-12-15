@@ -1,0 +1,99 @@
+{
+  "checked": "113 curated cards and 40 other entries with legacy main-host cover URLs",
+  "original_curated_legacy_failures": [
+    {
+      "id": "plugin:readcomicsonline#allstar-superman-2024",
+      "title": "All-Star Superman (2024-)",
+      "curated": true,
+      "url": "https://readcomicsonline.ru/uploads/manga/allstar-superman-2024/cover/cover_250x350.jpg",
+      "probes": [
+        {
+          "url": "https://readcomicsonline.ru/uploads/manga/allstar-superman-2024/cover/cover_250x350.jpg",
+          "status": 403,
+          "mime": "text/html; charset=UTF-8",
+          "bytes": 5452,
+          "seconds": 0.04
+        },
+        {
+          "url": "https://cdn.readcomicsonline.ru/uploads/manga/allstar-superman-2024/cover/cover_250x350.jpg",
+          "status": 200,
+          "mime": "image/webp",
+          "bytes": 6938,
+          "seconds": 0.62,
+          "decoded": true,
+          "size": [
+            250,
+            350
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plugin:readcomicsonline#dark-knight-iii-the-master-race-2016",
+      "title": "Dark Knight III - The Master Race (2016-)",
+      "curated": true,
+      "url": "https://readcomicsonline.ru/uploads/manga/dark-knight-iii-the-master-race-2016/cover/cover_250x350.jpg",
+      "probes": [
+        {
+          "url": "https://readcomicsonline.ru/uploads/manga/dark-knight-iii-the-master-race-2016/cover/cover_250x350.jpg",
+          "status": 403,
+          "mime": "text/html; charset=UTF-8",
+          "bytes": 5515,
+          "seconds": 0.05
+        },
+        {
+          "url": "https://cdn.readcomicsonline.ru/uploads/manga/dark-knight-iii-the-master-race-2016/cover/cover_250x350.jpg",
+          "status": 200,
+          "mime": "image/webp",
+          "bytes": 9114,
+          "seconds": 0.07,
+          "decoded": true,
+          "size": [
+            250,
+            350
+          ]
+        }
+      ]
+    },
+    {
+      "id": "plugin:readcomicsonline#east-of-west-2013",
+      "title": "East of West (2013-)",
+      "curated": true,
+      "url": "https://readcomicsonline.ru/uploads/manga/east-of-west-2013/cover/cover_250x350.jpg",
+      "probes": [
+        {
+          "url": "https://readcomicsonline.ru/uploads/manga/east-of-west-2013/cover/cover_250x350.jpg",
+          "status": 403,
+          "mime": "text/html; charset=UTF-8",
+          "bytes": 5440,
+          "seconds": 0.04
+        },
+        {
+          "url": "https://cdn.readcomicsonline.ru/uploads/manga/east-of-west-2013/cover/cover_250x350.jpg",
+          "status": 200,
+          "mime": "image/webp",
+          "bytes": 8448,
+          "seconds": 0.55,
+          "decoded": true,
+          "size": [
+            250,
+            350
+          ]
+        }
+      ]
+    }
+  ],
+  "probe_limitation": "Broad probes hit HTTP 429 after 53 decoded images; remaining 100 responses are rate-limited, not confirmed missing artwork. Bulk probes were stopped.",
+  "installed_fix": "Plugin 1.6.4 canonicalizes 43 legacy cover URLs and makes 9,672 public cover resources disk-cacheable. Reader resources retain session requirements.",
+  "tests": "24 Node checks, 7 WebKit fixtures; native grid artwork and newly written public cover JPEGs observed.",
+  "native_transport_verification": {
+    "success": true,
+    "images": 3,
+    "byte_counts": [
+      6938,
+      9114,
+      8448
+    ],
+    "method": "Installed signed app CLI, PluginResourceTransport image decode, public cover context without browser cookies"
+  }
+}

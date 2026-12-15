@@ -77,10 +77,16 @@ struct ComicInfo: Hashable, Codable {
         if let n = number, !n.isEmpty { add("Issue", count.map { "#\(n) of \($0)" } ?? "#\(n)") }
         add("Date", dateString)
         add("Writer", writer)
-        add("Art", [penciller, inker, colorist].compactMap { $0 }.joined(separator: ", ").nilIfEmpty)
+        add("Pencils", penciller)
+        add("Inks", inker)
+        add("Colors", colorist)
+        add("Letters", letterer)
+        add("Editor", editor)
         add("Cover", coverArtist)
         add("Publisher", [publisher, imprint].compactMap { $0 }.joined(separator: " / ").nilIfEmpty)
         add("Genre", genre)
+        add("Language", languageISO)
+        add("Teams", teams)
         add("Characters", characters)
         add("Rating", ageRating)
         return rows
@@ -145,13 +151,17 @@ struct ComicInfo: Hashable, Codable {
     /// Parse the `ComicInfo.xml` for an archive — a written sidecar takes priority, else the one
     /// stored inside the archive. Memoized by path + size.
     static func load(fromArchive archive: URL) -> ComicInfo? {
-        let key = archive.path + "|" + String(ArchiveExtractor.fileSize(archive))
+        let sidecar = sidecarURL(forArchive: archive)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: sidecar.path)
+        // External metadata imports replace sidecars atomically. Include their identity and
+        // revision so a previously opened comic immediately picks up the imported information.
+        let revision = "\(attributes?[.size] ?? 0)|\(attributes?[.modificationDate] ?? Date.distantPast)|\(attributes?[.systemFileNumber] ?? 0)"
+        let key = archive.path + "|" + String(ArchiveExtractor.fileSize(archive)) + "|" + revision
         cacheLock.lock()
         if let cached = archiveCache[key] { cacheLock.unlock(); return cached }
         cacheLock.unlock()
 
         // A sidecar we wrote (from an online fetch) wins over embedded metadata.
-        let sidecar = sidecarURL(forArchive: archive)
         if let data = try? Data(contentsOf: sidecar), let info = parse(data) {
             cacheLock.lock(); archiveCache[key] = info; cacheLock.unlock()
             return info
@@ -176,7 +186,17 @@ struct ComicInfo: Hashable, Codable {
 
     /// Load metadata for any comic — folder or archive — on demand.
     static func load(forComic url: URL, isArchive: Bool) -> ComicInfo? {
-        isArchive ? load(fromArchive: url) : load(fromFolder: url)
+        if !url.isFileURL {
+            guard let data = try? Data(contentsOf: remoteMetadataURL(for: url)) else { return nil }
+            return parse(data)
+        }
+        return isArchive ? load(fromArchive: url) : load(fromFolder: url)
+    }
+
+    /// Online issues keep metadata locally, keyed by the complete source identity.
+    static func remoteMetadataURL(for url: URL) -> URL {
+        CentralStore.baseDir.appendingPathComponent("remote-metadata", isDirectory: true)
+            .appendingPathComponent(CentralStore.sha256(url.absoluteString) + ".xml")
     }
 
     /// Forget memoized archive metadata (call after writing a sidecar so it's re-read).
@@ -200,7 +220,9 @@ struct ComicInfo: Hashable, Codable {
         add("Writer", writer); add("Penciller", penciller); add("Inker", inker)
         add("Colorist", colorist); add("Letterer", letterer); add("CoverArtist", coverArtist)
         add("Editor", editor); add("Publisher", publisher); add("Imprint", imprint)
-        add("Genre", genre); add("Web", web); add("LanguageISO", languageISO)
+        add("Genre", genre)
+        add("Language", languageISO)
+        add("Teams", teams); add("Web", web); add("LanguageISO", languageISO)
         add("AgeRating", ageRating); add("Characters", characters); add("Teams", teams)
         addInt("PageCount", pageCount)
         addInt("ComicViewerVolumeID", comicVineVolumeID)
@@ -211,14 +233,25 @@ struct ComicInfo: Hashable, Codable {
     /// to an archive. Invalidates the archive metadata cache so it's re-read. Returns success.
     @discardableResult
     func write(forComic url: URL, isArchive: Bool) -> Bool {
-        let dest = isArchive
-            ? ComicInfo.sidecarURL(forArchive: url)
-            : url.appendingPathComponent(ComicInfo.fileName)
         do {
-            try xmlString().data(using: .utf8)?.write(to: dest, options: .atomic)
-            ComicInfo.clearCache()
+            try save(forComic: url, isArchive: isArchive)
             return true
         } catch { return false }
+    }
+
+    func save(forComic url: URL, isArchive: Bool) throws {
+        let destination: URL
+        if url.isFileURL {
+            destination = isArchive ? Self.sidecarURL(forArchive: url) : url.appendingPathComponent(Self.fileName)
+        } else {
+            guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
+                throw CocoaError(.fileWriteUnsupportedScheme)
+            }
+            destination = Self.remoteMetadataURL(for: url)
+            try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
+        }
+        try Data(xmlString().utf8).write(to: destination, options: .atomic)
+        Self.clearCache()
     }
 }
 

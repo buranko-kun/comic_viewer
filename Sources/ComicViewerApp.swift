@@ -8,6 +8,7 @@ struct ComicViewerApp: App {
     @State private var model = AppModel.shared
     @State private var router = AppRouter.shared
     @State private var library = LibraryModel.shared
+    @FocusedValue(\.sectionRefresh) private var sectionRefresh
 
     init() {
         SnapshotMode.runIfRequested()   // headless test path; exits if --snapshot given
@@ -23,7 +24,7 @@ struct ComicViewerApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if SourcePluginTest.isRequested {
+                if SourcePluginTest.isRequested || NotionTracker.isTestHost {
                     Color.clear
                 } else {
                     RootView()
@@ -61,15 +62,20 @@ struct ComicViewerApp: App {
                     .keyboardShortcut("/", modifiers: .command)
             }
             CommandMenu("Go") {
+                Button("Refresh") { sectionRefresh?() }
+                    .keyboardShortcut("r", modifiers: .command)
+                Divider()
                 Button("Toggle Sidebar") { NotificationCenter.default.post(name: .toggleNavigationSidebar, object: nil) }
                     .keyboardShortcut("s", modifiers: [.command, .control])
                     .disabled(router.route == .reader)
                 Divider()
                 Button("Back") {
                     if router.route == .browse { NotificationCenter.default.post(name: .browseBack, object: nil) }
-                    else { router.escapeBack() }
+                    else { router.goBack() }
                 }
                     .keyboardShortcut("[", modifiers: .command)
+                Button("Forward") { router.goForward() }
+                    .keyboardShortcut("]", modifiers: .command)
                 Button("Find") { NotificationCenter.default.post(name: .focusNavigationSearch, object: nil) }
                     .keyboardShortcut("f", modifiers: .command)
                     .disabled(router.route == .reader)

@@ -1,0 +1,502 @@
+[
+  {
+    "id": "plugin:readcomicsonline#transformers-2023",
+    "title": "Transformers (2023-)",
+    "url": "https://readcomicsonline.ru/comic/transformers-2023",
+    "creator": "Daniel Warren Johnson",
+    "verification_url": "https://imagecomics.com/comics/releases/transformers-1",
+    "evidence": [
+      {
+        "title": "Transformers",
+        "category": "Best Continuing Series",
+        "year": 2024,
+        "creators": "Daniel Warren Johnson (Image Skybound)",
+        "scope": "work",
+        "mentions": null,
+        "source_id": "eisner-2020s",
+        "source_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipenties-2020s/",
+        "source_kind": "eisner",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Transformers",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Daniel Warren Johnson; Daniel Warren Johnson, Jorge Corona, Mike Spicer",
+        "scope": "run",
+        "mentions": 43,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Transformers",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Daniel Warren Johnson; Daniel Warren Johnson, Mike Spicer",
+        "scope": "run",
+        "mentions": 19,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Transformers by Daniel Warren Johnson",
+        "category": "Combined critics lists",
+        "year": 2025,
+        "creators": "Daniel Warren Johnson; Jorge Corona, Ludo Lullabi, Dan Mora, Mike Spicer, Adriano Lucas",
+        "scope": "run",
+        "mentions": 24,
+        "source_id": "consensus-2025",
+        "source_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+        "source_kind": "consensus",
+        "match_rule": "creator-qualified title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#birds-of-prey-2023",
+    "title": "Birds of Prey (2023-)",
+    "url": "https://readcomicsonline.ru/comic/birds-of-prey-2023",
+    "creator": "Kelly Thompson",
+    "verification_url": "https://www.dc.com/comics/birds-of-prey-2023/birds-of-prey-1",
+    "evidence": [
+      {
+        "title": "Birds of Prey Vol. 1: Megadeath",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Kelly Thompson; Leonardo Bastos Romero, Arist Deyn, Jordie Bellaire",
+        "scope": "run",
+        "mentions": 12,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "volume within series"
+      },
+      {
+        "title": "Birds of Prey",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Kelly Thompson; Leonardo Bastos Romero, Jordie Bellaire, Matt Herms",
+        "scope": "run",
+        "mentions": 23,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#wonder-woman-2023",
+    "title": "Wonder Woman (2023-)",
+    "url": "https://readcomicsonline.ru/comic/wonder-woman-2023",
+    "creator": "Tom King",
+    "verification_url": "https://www.dc.com/comics/wonder-woman-2023/wonder-woman-1",
+    "evidence": [
+      {
+        "title": "Wonder Woman",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Tom King; Various",
+        "scope": "run",
+        "mentions": 18,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Wonder Woman",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Tom King; Daniel Sampere, Tomeu Morey",
+        "scope": "run",
+        "mentions": 15,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#fantastic-four-2022",
+    "title": "Fantastic Four (2022-)",
+    "url": "https://readcomicsonline.ru/comic/fantastic-four-2022",
+    "creator": "Ryan North",
+    "verification_url": "https://www.marvel.com/comics/issue/110801/fantastic-four-2022-17",
+    "evidence": [
+      {
+        "title": "Fantastic Four",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Ryan North; Carlos Gómez, Ivan Fiorelli, Francesco Mortarino, Steven Cummings, Jesus Aburtov Brian Reber",
+        "scope": "run",
+        "mentions": 18,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Fantastic Four",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Ryan North; Iban Coello, Ivan Fiorelli",
+        "scope": "run",
+        "mentions": 13,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Fantastic Four",
+        "category": "Combined critics lists",
+        "year": 2025,
+        "creators": "Ryan North; Various",
+        "scope": "run",
+        "mentions": 10,
+        "source_id": "consensus-2025",
+        "source_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#daredevil-2019",
+    "title": "Daredevil (2019-)",
+    "url": "https://readcomicsonline.ru/comic/daredevil-2019",
+    "creator": "Chip Zdarsky",
+    "verification_url": "https://www.howtolovecomics.com/2025/02/26/daredevil-run-breakdown/",
+    "evidence": [
+      {
+        "title": "Daredevil",
+        "category": "Combined critics lists",
+        "year": 2021,
+        "creators": "Chip Zdarsky; Various",
+        "scope": "run",
+        "mentions": 16,
+        "source_id": "consensus-2021",
+        "source_url": "https://jamiecoville.com/blog/blog/2022/01/31/the-combined-best-comics-graphic-novels-of-2021/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Daredevil",
+        "category": "Combined critics lists",
+        "year": 2022,
+        "creators": "Chip Zdarsky; Marco Checchetto, Rafael de Latorre and Matthew Wilson",
+        "scope": "run",
+        "mentions": 6,
+        "source_id": "consensus-2022",
+        "source_url": "https://jamiecoville.com/blog/blog/2023/03/04/the-combined-best-comics-graphic-novels-of-2022/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Daredevil",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Chip Zdarsky, Ann Nocenti; Various",
+        "scope": "run",
+        "mentions": 13,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#daredevil-2022",
+    "title": "Daredevil (2022-)",
+    "url": "https://readcomicsonline.ru/comic/daredevil-2022",
+    "creator": "Chip Zdarsky",
+    "verification_url": "https://www.howtolovecomics.com/2025/02/26/daredevil-run-breakdown/",
+    "evidence": [
+      {
+        "title": "Daredevil",
+        "category": "Combined critics lists",
+        "year": 2022,
+        "creators": "Chip Zdarsky; Marco Checchetto, Rafael de Latorre and Matthew Wilson",
+        "scope": "run",
+        "mentions": 6,
+        "source_id": "consensus-2022",
+        "source_url": "https://jamiecoville.com/blog/blog/2023/03/04/the-combined-best-comics-graphic-novels-of-2022/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Daredevil",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Chip Zdarsky, Ann Nocenti; Various",
+        "scope": "run",
+        "mentions": 13,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#black-widow-2020",
+    "title": "Black Widow (2020-)",
+    "url": "https://readcomicsonline.ru/comic/black-widow-2020",
+    "creator": "Kelly Thompson",
+    "verification_url": "https://www.goodreads.com/series/305975-black-widow-2020",
+    "evidence": [
+      {
+        "title": "Black Widow",
+        "category": "Best New Series",
+        "year": 2021,
+        "creators": "Kelly Thompson and Elena Casagrande (Marvel)",
+        "scope": "work",
+        "mentions": null,
+        "source_id": "eisner-2020s",
+        "source_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipenties-2020s/",
+        "source_kind": "eisner",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Black Widow",
+        "category": "Combined critics lists",
+        "year": 2021,
+        "creators": "Kelly Thompson; Elena Casagrande and Rafael de Latorre",
+        "scope": "run",
+        "mentions": 14,
+        "source_id": "consensus-2021",
+        "source_url": "https://jamiecoville.com/blog/blog/2022/01/31/the-combined-best-comics-graphic-novels-of-2021/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#xmen-red-2022",
+    "title": "X-Men: Red (2022-)",
+    "url": "https://readcomicsonline.ru/comic/xmen-red-2022",
+    "creator": "Al Ewing",
+    "verification_url": "https://www.marvel.com/comics/issue/106703/x-men_red_2022_10_variant/variant",
+    "evidence": [
+      {
+        "title": "X-Men: Red",
+        "category": "Combined critics lists",
+        "year": 2022,
+        "creators": "Al Ewing; Various",
+        "scope": "run",
+        "mentions": 16,
+        "source_id": "consensus-2022",
+        "source_url": "https://jamiecoville.com/blog/blog/2023/03/04/the-combined-best-comics-graphic-novels-of-2022/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "X-Men Red",
+        "category": "Combined critics lists",
+        "year": 2023,
+        "creators": "Al Ewing; Stefano Caselli, Juann Cabal, Andres Genolet",
+        "scope": "run",
+        "mentions": 6,
+        "source_id": "consensus-2023",
+        "source_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#captain-america-2025",
+    "title": "Captain America (2025-)",
+    "url": "https://readcomicsonline.ru/comic/captain-america-2025",
+    "creator": "Chip Zdarsky",
+    "verification_url": "https://www.marvel.com/comics/issue/128990/captain_america_2025_1_variant/variant",
+    "evidence": [
+      {
+        "title": "Captain America",
+        "category": "Combined critics lists",
+        "year": 2025,
+        "creators": "Chip Zdarsky; Valerio Schiti",
+        "scope": "run",
+        "mentions": 20,
+        "source_id": "consensus-2025",
+        "source_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#ultimate-xmen-2024",
+    "title": "Ultimate X-Men (2024-)",
+    "url": "https://readcomicsonline.ru/comic/ultimate-xmen-2024",
+    "creator": "Peach Momoko",
+    "verification_url": "https://en.wikipedia.org/wiki/Ultimate_X-Men_%282024%29",
+    "evidence": [
+      {
+        "title": "Ultimate X-Men By Peach Momoko",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Peach Momoko, Zack Davisson; Peach Momoko",
+        "scope": "run",
+        "mentions": 14,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "creator-qualified title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#uncanny-xmen-2024",
+    "title": "Uncanny X-Men (2024-)",
+    "url": "https://readcomicsonline.ru/comic/uncanny-xmen-2024",
+    "creator": "Gail Simone",
+    "verification_url": "https://share.marvel.com/comics/discover/2497/x-manhunt",
+    "evidence": [
+      {
+        "title": "Uncanny X-Men",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Gail Simone; David Marquez, Javier Garrón, Edgar Salazar, Victor Olazaba, Matthew Wilson",
+        "scope": "run",
+        "mentions": 11,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Uncanny X-Men",
+        "category": "Combined critics lists",
+        "year": 2025,
+        "creators": "Gail Simone; David Marquez, Javier Garron, Luciano Vecchio",
+        "scope": "run",
+        "mentions": 7,
+        "source_id": "consensus-2025",
+        "source_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#shehulk-2022",
+    "title": "She-Hulk (2022-)",
+    "url": "https://readcomicsonline.ru/comic/shehulk-2022",
+    "creator": "Rainbow Rowell",
+    "verification_url": "https://www.rainbowrowell.com/she-hulk",
+    "evidence": [
+      {
+        "title": "She-Hulk",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Rainbow Rowell; Ig Guara, Andrés Genolet",
+        "scope": "run",
+        "mentions": 7,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "She-Hulk",
+        "category": "Combined critics lists",
+        "year": 2022,
+        "creators": "Rainbow Rowell; Rogê Antônio, Luca Maresca, Takeshi Miyazawa and Rico Renzi",
+        "scope": "run",
+        "mentions": 10,
+        "source_id": "consensus-2022",
+        "source_url": "https://jamiecoville.com/blog/blog/2023/03/04/the-combined-best-comics-graphic-novels-of-2022/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#teenage-mutant-ninja-turtles-2024",
+    "title": "Teenage Mutant Ninja Turtles (2024-)",
+    "url": "https://readcomicsonline.ru/comic/teenage-mutant-ninja-turtles-2024",
+    "creator": "Jason Aaron",
+    "verification_url": "https://idwpublishing.com/products/teenage-mutant-ninja-turtles-2024-1-idw-exclusive-hardcover",
+    "evidence": [
+      {
+        "title": "Teenage Mutant Ninja Turtles",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Jason Aaron; Joëlle Jones, Rafael Albuquerque, Cliff Chiang, Chris Burnham",
+        "scope": "run",
+        "mentions": 12,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "Teenage Mutant Ninja Turtles",
+        "category": "Combined critics lists",
+        "year": 2025,
+        "creators": "Jason Aaron; Juan Ferrayra, Joëlle Jones, Rafael Albuquerque, Cliff Chiang, Darick Robertson",
+        "scope": "run",
+        "mentions": 14,
+        "source_id": "consensus-2025",
+        "source_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  },
+  {
+    "id": "plugin:readcomicsonline#gi-joe-2024",
+    "title": "G.I. Joe (2024-)",
+    "url": "https://readcomicsonline.ru/comic/gi-joe-2024",
+    "creator": "Joshua Williamson",
+    "verification_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+    "evidence": [
+      {
+        "title": "G.I. Joe",
+        "category": "Combined critics lists",
+        "year": 2024,
+        "creators": "Joshua Williamson; Tom Reilly, Jordie Bellaire",
+        "scope": "run",
+        "mentions": 7,
+        "source_id": "consensus-2024",
+        "source_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      },
+      {
+        "title": "G.I. JOE",
+        "category": "Combined critics lists",
+        "year": 2025,
+        "creators": "Joshua Williamson; Tom Reilly, Jordie Bellaire",
+        "scope": "run",
+        "mentions": 11,
+        "source_id": "consensus-2025",
+        "source_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+        "source_kind": "consensus",
+        "match_rule": "exact title"
+      }
+    ],
+    "note": "Resolved to this exact catalogue year and credited creator; other same-name series are not promoted."
+  }
+]

@@ -22,16 +22,23 @@ struct ComicState: Codable {
     /// to landscape (so the HUD/grid rotate to match even though the files aren't portrait).
     /// Optional so older sidecars without the key still decode.
     var manualRotate: Bool?
+    /// A landscape-format issue: open horizontally and show its quarter-turned cover filling the card.
+    /// On a local folder this is the inherited series default; false opts out of a parent default.
+    var horizontalFormat: Bool?
     /// The comic's canonical path — since the central filename is a hash, this keeps the
     /// file human-readable and lets tools map a state file back to its comic. Optional so
     /// older sidecars without the key still decode.
     var path: String?
     var lastReadAt: Date?
+    /// nil identifies legacy state; false saves a preview without adding it to reading history.
+    var readingQualified: Bool?
+    var customCover: String?
+    var progressVersions: [String: Int64]?
 }
 
 extension ComicState {
     private enum CodingKeys: String, CodingKey {
-        case version, chapters, chapterNames, lastPage, lastIndex, pageCount, manualRotate, path, lastReadAt
+        case horizontalFormat, version, chapters, chapterNames, lastPage, lastIndex, pageCount, manualRotate, path, lastReadAt, readingQualified, customCover, progressVersions
     }
 
     /// **Tolerant decoding**: every field falls back to its default when the key is absent. Swift's
@@ -48,8 +55,12 @@ extension ComicState {
         lastPage = try c.decodeIfPresent(String.self, forKey: .lastPage)
         lastIndex = try c.decodeIfPresent(Int.self, forKey: .lastIndex)
         pageCount = try c.decodeIfPresent(Int.self, forKey: .pageCount)
+        horizontalFormat = try c.decodeIfPresent(Bool.self, forKey: .horizontalFormat)
         manualRotate = try c.decodeIfPresent(Bool.self, forKey: .manualRotate)
         path = try c.decodeIfPresent(String.self, forKey: .path)
         lastReadAt = try c.decodeIfPresent(Date.self, forKey: .lastReadAt)
+        readingQualified = try c.decodeIfPresent(Bool.self, forKey: .readingQualified)
+        customCover = try c.decodeIfPresent(String.self, forKey: .customCover)
+        progressVersions = try c.decodeIfPresent([String: Int64].self, forKey: .progressVersions)
     }
 }

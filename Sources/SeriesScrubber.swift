@@ -1,5 +1,6 @@
 import SwiftUI
 import CoreGraphics
+import AppKit
 
 /// Series-aware timeline. Each issue occupies one equal segment, with its own reading progress.
 /// Dragging within a segment opens that issue at the corresponding page when its page count is known.
@@ -12,6 +13,7 @@ struct SeriesScrubber: View {
     let chapterIndices: [Int]
     let readingDirection: ReaderSettings.ReadingDirection
     let cache: ThumbnailCache
+    var style: ReaderSettings.TimelineStyle = .classic
     let onSelect: (Comic, Double) -> Void
 
     @State private var isScrubbing = false
@@ -20,7 +22,7 @@ struct SeriesScrubber: View {
     @State private var previewImage: CGImage?
     @State private var previewTask: Task<Void, Never>?
 
-    private let trackHeight: CGFloat = 8
+    private var trackHeight: CGFloat { style == .minimal ? 1 : 8 }
     private let previewWidth: CGFloat = 170
     private let previewMaxPixel = 240
 
@@ -32,34 +34,30 @@ struct SeriesScrubber: View {
             let currentFraction = currentComicFraction
 
             ZStack(alignment: .leading) {
+                // A single full-width hit surface prevents segment boundaries from
+                // becoming unclickable seams.
+                Rectangle()
+                    .fill(.clear)
+
                 if count > 0 {
                     ForEach(Array(comics.enumerated()), id: \.offset) { offset, comic in
                         let start = segmentWidth * CGFloat(offset)
                         let fill = progress(for: comic)
+                        let gap: CGFloat = 0
 
                         Capsule()
                             .fill(.white.opacity(0.18))
-                            .frame(width: max(1, segmentWidth - 1), height: trackHeight)
+                            .frame(width: max(1, segmentWidth - gap), height: trackHeight)
                             .position(
                                 x: start + segmentWidth / 2,
                                 y: geometry.size.height / 2
                             )
 
                         Capsule()
-                            .fill(Color.red)
-                            .frame(width: max(0, segmentWidth * CGFloat(fill) - 1), height: trackHeight)
+                            .fill(style == .minimal ? Color.white.opacity(0.8) : Color.red)
+                            .frame(width: max(0, segmentWidth * CGFloat(fill) - gap), height: trackHeight)
                             .position(
-                                x: start + max(0, segmentWidth * CGFloat(fill) - 1) / 2,
-                                y: geometry.size.height / 2
-                            )
-                    }
-
-                    ForEach(1..<count, id: \.self) { offset in
-                        Rectangle()
-                            .fill(.white.opacity(0.45))
-                            .frame(width: 1, height: trackHeight + 4)
-                            .position(
-                                x: segmentWidth * CGFloat(offset),
+                                x: start + max(0, segmentWidth * CGFloat(fill) - gap) / 2,
                                 y: geometry.size.height / 2
                             )
                     }
@@ -74,9 +72,9 @@ struct SeriesScrubber: View {
                                 1
                             )
                             let logical = (Double(markerSegment) + fraction) / Double(count)
-                            Rectangle()
+                            RoundedRectangle(cornerRadius: style == .minimal ? trackHeight / 2 : 0)
                                 .fill(.white.opacity(0.78))
-                                .frame(width: 2, height: trackHeight + 5)
+                                .frame(width: style == .minimal ? trackHeight : 2, height: style == .minimal ? trackHeight : trackHeight + 5)
                                 .position(
                                     x: geometry.size.width * visualFraction(logical),
                                     y: geometry.size.height / 2
@@ -92,11 +90,12 @@ struct SeriesScrubber: View {
                         )
                     }
 
-                    if let markerSegment {
+                    if style == .classic, let markerSegment {
                         let logical = (Double(markerSegment) + currentFraction) / Double(count)
                         Circle()
-                            .fill(.white)
-                            .frame(width: isScrubbing ? 12 : 8, height: isScrubbing ? 12 : 8)
+                            .fill(Color.white)
+                            .frame(width: isScrubbing ? 12 : 8,
+                                   height: isScrubbing ? 12 : 8)
                             .shadow(radius: 2)
                             .position(
                                 x: geometry.size.width * visualFraction(logical),
@@ -105,7 +104,13 @@ struct SeriesScrubber: View {
                     }
                 }
             }
-            .contentShape(Rectangle().inset(by: -12))
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active: NSCursor.pointingHand.set()
+                case .ended: NSCursor.arrow.set()
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
@@ -130,6 +135,7 @@ struct SeriesScrubber: View {
             )
         }
         .frame(height: 18)
+        .contentShape(Rectangle())
         .onDisappear {
             previewTask?.cancel()
             previewTask = nil
@@ -137,7 +143,7 @@ struct SeriesScrubber: View {
     }
 
     private var currentSegmentIndex: Int? {
-        comics.firstIndex { CentralStore.key(for: $0.url) == currentComicKey }
+        comics.firstIndex { $0.readingKey == currentComicKey }
     }
 
     private var currentComicFraction: Double {
@@ -149,7 +155,7 @@ struct SeriesScrubber: View {
     }
 
     private func progress(for comic: Comic) -> Double {
-        if CentralStore.key(for: comic.url) == currentComicKey {
+        if comic.readingKey == currentComicKey {
             return currentComicFraction
         }
 
@@ -161,7 +167,7 @@ struct SeriesScrubber: View {
     }
 
     private func pageCount(for comic: Comic) -> Int {
-        if CentralStore.key(for: comic.url) == currentComicKey {
+        if comic.readingKey == currentComicKey {
             return currentPageCount
         }
         return max(comic.progress?.count ?? 0, comic.pageCount)

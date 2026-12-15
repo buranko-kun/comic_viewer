@@ -3,12 +3,109 @@ import CoreGraphics
 import ImageIO
 @testable import ComicViewer
 
+final class TemporaryWorkStoreTests: XCTestCase {
+    private var directory: URL!
+    override func setUpWithError() throws {
+        directory = FileManager.default.temporaryDirectory.appendingPathComponent("TemporaryWorkTests-" + UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: directory) }
+
+    func testCleanupDeletesAbandonedWorkButSkipsLiveLeaseAndCompletedBooks() throws {
+        let root = directory.appendingPathComponent("work")
+        let library = directory.appendingPathComponent("library")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let completed = library.appendingPathComponent("Finished.cbz")
+        try Data("finished book".utf8).write(to: completed)
+        var owner: TemporaryWorkStore? = TemporaryWorkStore(root: root)
+        let extraction = try owner!.makeURL(directory: true)
+        try Data("page".utf8).write(to: extraction.appendingPathComponent("001.jpg"))
+        let partial = try owner!.makeURL(beside: library, extension: "part")
+        try Data("incomplete".utf8).write(to: partial)
+        let bundle = try owner!.makeURL(beside: library, directory: true)
+        try Data("partial extraction".utf8).write(to: bundle.appendingPathComponent("book.cbz"))
+        let cleaner = TemporaryWorkStore(root: root)
+        XCTAssertEqual(cleaner.removeAbandoned(), 0, "A different live app instance owns these files")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: partial.path))
+        owner = nil // Simulate process termination: the OS lease is released; work is abandoned.
+        XCTAssertEqual(cleaner.removeAbandoned(), 1)
+        for url in [partial, extraction, bundle] { XCTAssertFalse(FileManager.default.fileExists(atPath: url.path)) }
+        XCTAssertEqual(try Data(contentsOf: completed), Data("finished book".utf8))
+        XCTAssertEqual(cleaner.removeAbandoned(), 0, "Repeated startup cleanup is safe")
+    }
+
+    func testCompletedStagingRenameIsPreservedByLaterCleanup() throws {
+        let root = directory.appendingPathComponent("work")
+        var owner: TemporaryWorkStore? = TemporaryWorkStore(root: root)
+        let stage = try owner!.makeURL(beside: directory, extension: "part")
+        try Data("complete".utf8).write(to: stage)
+        let final = directory.appendingPathComponent("Book.cbz")
+        try FileManager.default.moveItem(at: stage, to: final)
+        owner = nil
+        XCTAssertEqual(TemporaryWorkStore(root: root).removeAbandoned(), 1)
+        XCTAssertEqual(try Data(contentsOf: final), Data("complete".utf8))
+    }
+
+    func testCleanupRejectsJournalPointingAtFinishedBookAndDoesNotFollowSessionSymlink() throws {
+        let root = directory.appendingPathComponent("work")
+        var owner: TemporaryWorkStore? = TemporaryWorkStore(root: root)
+        let temp = try owner!.makeURL()
+        let session = temp.deletingLastPathComponent()
+        let finished = directory.appendingPathComponent("Book.cbz")
+        try Data("keep".utf8).write(to: finished)
+        try JSONEncoder().encode([finished]).write(to: session.appendingPathComponent("external.json"))
+        owner = nil
+        XCTAssertEqual(TemporaryWorkStore(root: root).removeAbandoned(), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: finished.path))
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent(UUID().uuidString), withDestinationURL: directory)
+        XCTAssertEqual(TemporaryWorkStore(root: root).removeAbandoned(), 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: finished.path))
+    }
+}
+
 /// Safety net for the archive layer — the code that streams pages out of comics and, crucially,
 /// **rewrites comic files on disk** (`normalizeToZip`). These tests build throwaway archives in a
 /// temp dir (never touching a real library) and assert the lossless / on-demand guarantees hold.
 ///
 /// The archive tools (`7zz`/`unar`) are required; tests skip cleanly on a machine without them.
 final class ArchiveTests: XCTestCase {
+    func testLinkedArchiveIsRejectedBeforeExtraction() throws {
+        let source = tmp.appendingPathComponent("linked")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let external = tmp.appendingPathComponent("external.jpg")
+        try Data([1, 2, 3]).write(to: external)
+        try FileManager.default.createSymbolicLink(at: source.appendingPathComponent("page.jpg"), withDestinationURL: external)
+        let archive = tmp.appendingPathComponent("linked.cbz")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.arguments = ["-y", archive.path, "page.jpg"]
+        process.currentDirectoryURL = source
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        XCTAssertNil(ArchiveExtractor.list(archive))
+        XCTAssertNil(ArchiveExtractor.extract(archive))
+        XCTAssertEqual(try Data(contentsOf: external), Data([1, 2, 3]))
+    }
+
+    func testMemberContainmentRejectsTraversalAndFilesystemLinks() throws {
+        for entry in ["../page.jpg", "/page.jpg", "chapter/../../page.jpg", "C:\\page.jpg", "chapter\\page.jpg"] {
+            XCTAssertFalse(ArchiveExtractor.safeEntry(entry))
+        }
+        let root = tmp.appendingPathComponent("contained")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let outside = tmp.appendingPathComponent("outside.jpg")
+        try Data([1]).write(to: outside)
+        try FileManager.default.createSymbolicLink(at: root.appendingPathComponent("link.jpg"), withDestinationURL: outside)
+        XCTAssertNil(ArchiveExtractor.containedURL("link.jpg", under: root, requireFile: true))
+        XCTAssertNil(ArchiveExtractor.containedURL("../outside.jpg", under: root))
+        XCTAssertNotNil(ArchiveExtractor.containedURL("chapter/01.jpg", under: root))
+        try FileManager.default.linkItem(at: outside, to: root.appendingPathComponent("hard.jpg"))
+        XCTAssertNil(ArchiveExtractor.containedURL("hard.jpg", under: root, requireFile: true))
+        XCTAssertTrue(FileScanner.scanRecursive(root).isEmpty)
+    }
+
     private var tmp: URL!
 
     override func setUpWithError() throws {
@@ -22,7 +119,171 @@ final class ArchiveTests: XCTestCase {
         if let tmp { try? FileManager.default.removeItem(at: tmp) }
     }
 
+    func testAutoConversionBaselinesExistingLibraryAndRemembersNewFilesAcrossLaunches() throws {
+        let suite = "AutoZipTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let existing = tmp.appendingPathComponent("existing.cbr")
+        let added = tmp.appendingPathComponent("new.cbr")
+        XCTAssertTrue(AutoZipDiscovery.newArchives([existing], defaults: defaults).isEmpty)
+        let relaunched = try XCTUnwrap(UserDefaults(suiteName: suite))
+        XCTAssertEqual(AutoZipDiscovery.newArchives([existing, added], defaults: relaunched), [added])
+        XCTAssertTrue(AutoZipDiscovery.newArchives([existing, added], defaults: defaults).isEmpty,
+                      "A conversion rescan must not enqueue the same comic again")
+    }
+
+    func testAutoConversionDoesNotCatchUpFilesDiscoveredWhileDisabled() throws {
+        let suite = "AutoZipTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let url = tmp.appendingPathComponent("added-while-off.cbr")
+        _ = AutoZipDiscovery.newArchives([], defaults: defaults)
+        // Discovery is recorded while off; its returned candidates are simply not queued.
+        _ = AutoZipDiscovery.newArchives([url], defaults: defaults)
+        XCTAssertTrue(AutoZipDiscovery.newArchives([url], defaults: defaults).isEmpty)
+        _ = AutoZipDiscovery.newArchives([], defaults: defaults)
+        XCTAssertEqual(AutoZipDiscovery.newArchives([url], defaults: defaults), [url],
+                       "Removing and readding a comic makes it a new addition")
+    }
+
+    func testServerArchiveReplacementAndConcurrentNestedPages() async throws {
+        let source = tmp.appendingPathComponent("server-source")
+        _ = try writePages(source, names: ["001.jpg"])
+        let archive = tmp.appendingPathComponent("server.cbz")
+        makeArchive(from: source, out: archive, type: "zip")
+        let index = PageIndex()
+        XCTAssertEqual(index.pageCount(forComicPath: archive.path, isArchive: true), 1)
+        let first = try XCTUnwrap(index.pageFile(forComicPath: archive.path, isArchive: true, index: 0))
+        try FileManager.default.removeItem(at: archive)
+        let a = source.appendingPathComponent("a")
+        let b = source.appendingPathComponent("b")
+        _ = try writePages(a, names: ["same.jpg"])
+        _ = try writePages(b, names: ["same.jpg"])
+        try Data("second nested page".utf8).write(to: b.appendingPathComponent("same.jpg"))
+        makeArchive(from: source, out: archive, type: "zip")
+        XCTAssertEqual(index.pageCount(forComicPath: archive.path, isArchive: true), 3)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: first.path))
+        let path = archive.path
+        await withTaskGroup(of: Void.self) { group in
+            for n in 0..<12 {
+                group.addTask {
+                    let page = n % 3
+                    let data = index.withPageFile(forComicPath: path, isArchive: true, index: page) { try? Data(contentsOf: $0) }
+                    XCTAssertNotNil(data)
+                    if page == 2 { XCTAssertEqual(data, Data("second nested page".utf8)) }
+                }
+            }
+        }
+        let alive = index.withPageFile(forComicPath: path, isArchive: true, index: 2) { file -> Bool? in
+            index.clear()
+            return FileManager.default.fileExists(atPath: file.path)
+        }
+        XCTAssertEqual(alive, true, "Clearing the cache must not remove an active request's generation")
+        XCTAssertEqual(index.pageCount(forComicPath: path, isArchive: true), 3)
+    }
+
+    func testServerNeverPublishesFailedExtractionOutput() throws {
+        let source = tmp.appendingPathComponent("broken-server-source")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let marker = Data("UNIQUE-STORED-PAGE-CONTENT-FOR-CRC-FAILURE".utf8)
+        try marker.write(to: source.appendingPathComponent("001.jpg"))
+        let archive = tmp.appendingPathComponent("broken-server.cbz")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.currentDirectoryURL = source
+        process.arguments = ["-0", "-q", archive.path, "001.jpg"]
+        try process.run(); process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        var bytes = try Data(contentsOf: archive)
+        let content = try XCTUnwrap(bytes.range(of: marker))
+        bytes[content.lowerBound] ^= 0xff
+        try bytes.write(to: archive)
+        XCTAssertNotNil(ArchiveExtractor.list(archive), "Directory remains readable despite a corrupt page")
+        let index = PageIndex()
+        XCTAssertEqual(index.pageCount(forComicPath: archive.path, isArchive: true), 1)
+        for _ in 0..<2 {
+            XCTAssertNil(index.pageFile(forComicPath: archive.path, isArchive: true, index: 0))
+            XCTAssertTrue(index.allPageFiles(forComicPath: archive.path, isArchive: true).isEmpty)
+        }
+    }
+
+    func testOPDSRebuildsChangedFolderAndRetainsLeasedPackage() throws {
+        let source = tmp.appendingPathComponent("opds-source")
+        _ = try writePages(source, names: ["001.jpg"])
+        let builder = CBZBuilder()
+        let original = try XCTUnwrap(builder.cbz(forComicPath: source.path, isArchive: false))
+        let bytes = try Data(contentsOf: original.url)
+        try Data("replacement page, different bytes".utf8).write(to: source.appendingPathComponent("001.jpg"))
+        let changed = try XCTUnwrap(builder.cbz(forComicPath: source.path, isArchive: false))
+        XCTAssertNotEqual(original.url, changed.url)
+        XCTAssertNotEqual(try Data(contentsOf: changed.url), bytes)
+        builder.clear()
+        XCTAssertEqual(try Data(contentsOf: original.url), bytes, "Active download retains its package after cache clear")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: changed.url.path))
+    }
+
+    func testTrimAtomicallyReplacesCBZAndRejectsConcurrentSourceChange() async throws {
+        let source = tmp.appendingPathComponent("trim-source")
+        _ = try writePages(source, names: ["001.jpg", "002.jpg", "003.jpg"])
+        let archive = tmp.appendingPathComponent("trim.cbz")
+        makeArchive(from: source, out: archive, type: "zip")
+        let original = try Data(contentsOf: archive)
+        do {
+            _ = try await ArchiveChapterEditor.trim(archive: archive, removing: ["001.jpg"]) {
+                throw CocoaError(.userCancelled)
+            }
+            XCTFail("Interrupted commit should throw")
+        } catch { }
+        XCTAssertEqual(try Data(contentsOf: archive), original)
+        let changed = Data("another writer's replacement".utf8)
+        do {
+            _ = try await ArchiveChapterEditor.trim(archive: archive, removing: ["001.jpg"]) {
+                try changed.write(to: archive, options: .atomic)
+            }
+            XCTFail("Concurrent changes must not be overwritten")
+        } catch ArchiveChapterEditor.EditError.sourceChanged { }
+        XCTAssertEqual(try Data(contentsOf: archive), changed)
+        try original.write(to: archive, options: .atomic)
+        let result = try await ArchiveChapterEditor.trim(archive: archive, removing: ["001.jpg"])
+        XCTAssertEqual(result.archiveURL, archive)
+        XCTAssertNil(result.retainedOriginalURL)
+        XCTAssertEqual(Set(try XCTUnwrap(ArchiveExtractor.list(archive)).entries), ["002.jpg", "003.jpg"])
+        let leftovers = try FileManager.default.contentsOfDirectory(atPath: tmp.path)
+        XCTAssertFalse(leftovers.contains { $0.hasPrefix(".ComicViewer-work-") || $0.hasSuffix(".backup") })
+    }
+
+    func testTrimCBRPublishesVerifiedSiblingBeforeRemovingSource() async throws {
+        let source = tmp.appendingPathComponent("cbr-trim-source")
+        _ = try writePages(source, names: ["001.jpg", "002.jpg"])
+        let archive = tmp.appendingPathComponent("trim.cbr")
+        makeArchive(from: source, out: archive, type: "7z")
+        let result = try await ArchiveChapterEditor.trim(archive: archive, removing: ["001.jpg"])
+        XCTAssertNotEqual(result.archiveURL, archive)
+        XCTAssertEqual(result.archiveURL.pathExtension, "cbz")
+        XCTAssertEqual(try XCTUnwrap(ArchiveExtractor.list(result.archiveURL)).entries, ["002.jpg"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: archive.path))
+        XCTAssertEqual(result.remainingPageCount, 1)
+    }
+
     // MARK: - normalizeToZip (destructive — the most important to cover)
+
+    func testBundleExtractionPublishesCompleteDirectoryAndDiscardsFailedStaging() throws {
+        let src = tmp.appendingPathComponent("bundle-src")
+        try FileManager.default.createDirectory(at: src, withIntermediateDirectories: true)
+        let bytes = Data("nested complete comic".utf8)
+        try bytes.write(to: src.appendingPathComponent("Book.cbz"))
+        let archive = tmp.appendingPathComponent("bundle.zip")
+        makeArchive(from: src, out: archive, type: "zip")
+        let folder = try XCTUnwrap(ArchiveExtractor.extractInto(archive, preferred: tmp.appendingPathComponent("Published")))
+        XCTAssertEqual(try Data(contentsOf: folder.appendingPathComponent("Book.cbz")), bytes)
+        let broken = tmp.appendingPathComponent("broken.zip")
+        try Data("incomplete archive".utf8).write(to: broken)
+        let failed = tmp.appendingPathComponent("Failed")
+        XCTAssertNil(ArchiveExtractor.extractInto(broken, preferred: failed))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: failed.path))
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: tmp.path).contains { $0.hasPrefix(".ComicViewer-work-") })
+        XCTAssertEqual(try Data(contentsOf: broken), Data("incomplete archive".utf8))
+    }
 
     func testNormalizeConvertsNonZipToZipLosslessly() throws {
         let src = tmp.appendingPathComponent("src")
@@ -242,6 +503,41 @@ final class ArchiveTests: XCTestCase {
         let output = try XCTUnwrap(CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil))
         CGImageDestinationAddImage(output, image, nil)
         XCTAssertTrue(CGImageDestinationFinalize(output))
+    }
+
+    func testStreamedOpeningDoesNotExtractEveryManualAndEmbeddedChapter() async throws {
+        let source = tmp.appendingPathComponent("chapter-fixture")
+        try FileManager.default.createDirectory(at: source, withIntermediateDirectories: true)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 16, height: 24, bitsPerComponent: 8, bytesPerRow: 64,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let data = NSMutableData()
+        let destination = try XCTUnwrap(CGImageDestinationCreateWithData(data, "public.png" as CFString, 1, nil))
+        CGImageDestinationAddImage(destination, try XCTUnwrap(context.makeImage()), nil)
+        XCTAssertTrue(CGImageDestinationFinalize(destination))
+        let names = (1...60).map { String(format: "%03d.png", $0) }
+        for name in names { try (data as Data).write(to: source.appendingPathComponent(name)) }
+        let bookmarks = (0..<60).map { "<Page Image=\"\($0)\" Bookmark=\"Chapter \($0 + 1)\"/>" }.joined()
+        try "<ComicInfo><Pages>\(bookmarks)</Pages></ComicInfo>".write(to: source.appendingPathComponent("ComicInfo.xml"), atomically: true, encoding: .utf8)
+        let archive = tmp.appendingPathComponent("chapters.cbz")
+        makeArchive(from: source, out: archive, type: "zip")
+        let stateURL = CentralStore.stateURL(for: CentralStore.key(for: archive))
+        defer { try? FileManager.default.removeItem(at: stateURL) }
+        try JSONEncoder().encode(ComicState(chapters: names, lastPage: names[40], lastIndex: 40, pageCount: 60, path: archive.path)).write(to: stateURL)
+        let started = ReaderPerformance.now()
+        let plan = try XCTUnwrap(ArchiveOpener.planStreamedArchive(archive, startIndex: 40))
+        defer { try? FileManager.default.removeItem(at: plan.dir) }
+        let extracted = FileScanner.scanRecursive(plan.dir)
+        XCTAssertEqual(plan.pages.count, 60)
+        XCTAssertEqual(plan.startIndex, 40)
+        XCTAssertLessThanOrEqual(extracted.count, 3)
+        XCTAssertEqual(ComicInfo.load(fromFolder: plan.dir)?.bookmarks.count, 60)
+        print("ARCHIVE_FIRST_PAGE_PLAN chapters=60 extracted=\(extracted.count) duration_ms=\(ReaderPerformance.milliseconds(since: started))")
+        let streamer = ArchiveStreamer(archive: archive, dir: plan.dir, pages: plan.pages)
+        _ = await ArchiveSessionManager.shared.register(.init(archive: archive, dir: plan.dir, items: plan.pages.map(\.url), streamer: streamer))
+        let cache = ThumbnailCache(cacheDirectory: tmp.appendingPathComponent("thumbs"))
+        let thumbnail = await cache.thumbnail(for: plan.pages[59].url, maxPixel: 64)
+        XCTAssertNotNil(thumbnail, "Unextracted chapter previews must load on demand")
+        await ArchiveSessionManager.shared.remove(archive)
     }
 
     // MARK: - helpers

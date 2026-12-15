@@ -5,6 +5,7 @@ import SwiftUI
 struct ChapterGridOverlay: View {
     let entries: [(ordinal: Int, page: Int, index: Int, url: URL, name: String)]
     let currentIndex: Int
+    let totalPageCount: Int
     let cache: ThumbnailCache
     @Binding var pageIndex: Int
     let onSelect: (Int) -> Void
@@ -60,7 +61,8 @@ struct ChapterGridOverlay: View {
                         columns: Array(repeating: GridItem(.flexible(), spacing: 16), count: columns),
                         spacing: 16) {
                         ForEach(Array(slice), id: \.index) { e in
-                            ThumbCell(entry: e, isCurrent: e.index == currentIndex, cache: cache) {
+                            let end = entries.first { $0.index > e.index }?.index ?? totalPageCount
+                            ThumbCell(entry: e, progress: ChapterReadingProgress(start: e.index, end: end, currentIndex: currentIndex), cache: cache) {
                                 onSelect(e.index)
                             }
                             .contextMenu {
@@ -113,7 +115,7 @@ struct ChapterGridOverlay: View {
 
 private struct ThumbCell: View {
     let entry: (ordinal: Int, page: Int, index: Int, url: URL, name: String)
-    let isCurrent: Bool
+    let progress: ChapterReadingProgress
     let cache: ThumbnailCache
     let action: () -> Void
     @State private var cg: CGImage?
@@ -121,25 +123,20 @@ private struct ThumbCell: View {
     var body: some View {
         Button(action: action) {
             VStack(spacing: 8) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.06))
+                CoverTile(borderColor: progress.isCurrent ? .red : GridStyle.hairline,
+                          borderWidth: progress.isCurrent ? 3 : 1) {
                     if let cg {
-                        Image(decorative: cg, scale: 1)
-                            .resizable().interpolation(.medium)
-                            .aspectRatio(contentMode: .fit).padding(5)
+                        CroppedCoverImage(image: cg, comicKey: AppModel.shared.currentComicKey)
                     } else {
                         ProgressView()
                     }
                 }
-                .aspectRatio(2.0 / 3.0, contentMode: .fit)   // portrait cover shape
-                .frame(maxWidth: .infinity)
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10)
-                        .stroke(isCurrent ? Color.red : .white.opacity(0.15),
-                                lineWidth: isCurrent ? 3 : 1))
-                Text(entry.name).font(.callout.weight(.semibold))
-                    .lineLimit(2).multilineTextAlignment(.center)
+                .overlay(alignment: .bottom) { ChapterReadingProgressBar(progress: progress) }
+                ChapterCardTitle(title: entry.name, pageCount: progress.total)
+                    .font(.callout.weight(.semibold))
+                    .lineLimit(2).cardCaptionAlignment()
                 Text("page \(entry.page)").font(.caption).foregroundStyle(.secondary)
+                    .cardCaptionAlignment()
             }
         }
         .buttonStyle(.plain)

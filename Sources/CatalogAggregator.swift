@@ -15,13 +15,17 @@ final class CatalogAggregator {
     private(set) var loadedOnce = false
 
     private(set) var revision = 0
+    private(set) var sourceRevisions: [String: Int] = [:]
     private var results: [String: RemoteCatalog] = [:]
+    private(set) var startupShelves: [String: [RemoteComic]] = [:]
+    private(set) var previewSources = Set<String>()
     private var failures: [String: SourceFailure] = [:]
     var sourceFailures: [SourceFailure] { failures.values.sorted { $0.name < $1.name } }
     private let diskCache: CatalogSnapshotCache
     private var hydrated = Set<String>()
     private(set) var cachedSources = Set<String>()
     private var tasks: [String: Task<Void, Never>] = [:]
+    private var coverWarmups: [String: Task<Void, Never>] = [:]
     private var generations: [String: UUID] = [:]
 
     init(cacheDirectory: URL = CentralStore.baseDir.appendingPathComponent("catalog-snapshots")) {
@@ -34,30 +38,37 @@ final class CatalogAggregator {
         let plugins = SourcePluginStore.shared.enabledPlugins
         let active = Set(sources.map(\.id) + plugins.map { "plugin:" + $0.id })
         cachedSources.formIntersection(active)
-        for key in Array(results.keys) where !active.contains(key) { results[key] = nil }
+        previewSources.formIntersection(active)
+        startupShelves = startupShelves.filter { active.contains($0.key) }
+        for key in Array(results.keys) where !active.contains(key) { setCatalog(nil, for: key) }
         for key in Array(failures.keys) where !active.contains(key) { failures[key] = nil }
         for key in Array(tasks.keys) where !active.contains(key) {
             tasks.removeValue(forKey: key)?.cancel()
             generations[key] = nil
         }
-        for source in sources where !hydrated.contains(source.id) {
-            hydrated.insert(source.id)
-            if let cached = await diskCache.load(key: source.id) { results[source.id] = cached; cachedSources.insert(source.id) }
+        for key in Array(coverWarmups.keys) where !active.contains(key) {
+            coverWarmups.removeValue(forKey: key)?.cancel()
+        }
+        var pending: [Task<Void, Never>] = []
+        for source in sources {
+            if hydrated.insert(source.id).inserted,
+               let cached = await diskCache.load(key: source.id) {
+                setCatalog(cached, for: source.id); cachedSources.insert(source.id)
+                publish()
+            }
+            // Begin immediately; unrelated plugin snapshots must not hold up this source.
+            pending.append(start(key: source.id, name: source.name, cacheKey: source.id) {
+                try await self.loadSource(source)
+            })
         }
         for plugin in plugins {
             let key = "plugin:" + plugin.id
-            if hydrated.insert(key).inserted, let cached = await diskCache.load(key: cacheKey(plugin)) {
-                results[key] = cached; cachedSources.insert(key)
+            if hydrated.insert(key).inserted, let cached = await diskCache.load(key: cacheKey(plugin), allowStale: plugin.capabilities?.contains("incremental-catalog") == true) {
+                setCatalog(cached, for: key); cachedSources.insert(key)
                 for comic in cached.comics { if let resource = comic.coverResource { PluginResourceRegistry.shared.register(resource) } }
             }
         }
         publish()
-        var pending: [Task<Void, Never>] = []
-        for source in sources {
-            pending.append(start(key: source.id, name: source.name, cacheKey: source.id) {
-                try await CatalogClient.catalog(at: source.url)
-            })
-        }
         for plugin in plugins {
             let saved = !refresh && plugin.capabilities?.contains("cached-catalog") == true
                 ? results["plugin:" + plugin.id] : nil
@@ -66,10 +77,11 @@ final class CatalogAggregator {
                 continue // A complete cached catalogue stays ready until explicit refresh.
             }
             pending.append(start(key: "plugin:" + plugin.id, name: plugin.name, cacheKey: cacheKey(plugin), continuation: { url in
-                try await SourcePluginRuntime.shared.catalog(plugin: plugin, at: url)
+                try await SourcePluginRuntime.shared.catalog(plugin: plugin, at: url, cachedCatalog: self.results["plugin:" + plugin.id])
             }) {
                 if let saved { return saved } // Resume partial catalogues at their next batch.
-                return try await SourcePluginRuntime.shared.catalog(plugin: plugin, refresh: refresh)
+                if refresh, let partial = self.results["plugin:" + plugin.id], partial.continuationURL != nil { return partial }
+                return try await SourcePluginRuntime.shared.catalog(plugin: plugin, refresh: refresh, cachedCatalog: self.results["plugin:" + plugin.id])
             })
         }
         for task in pending { await task.value }
@@ -84,25 +96,32 @@ final class CatalogAggregator {
         generations[key] = nil
         failures[key] = nil
         BrowseState.shared.invalidatePlugin(id)
-        if SourcePluginStore.shared.plugin(id: id)?.enabled != true { results[key] = nil }
+        if SourcePluginStore.shared.plugin(id: id)?.enabled != true { setCatalog(nil, for: key) }
         publish()
     }
 
-    func refreshPlugin(_ id: String) async {
+    func refreshPlugin(_ id: String, full: Bool = false) async {
         invalidatePlugin(id)
         guard let plugin = SourcePluginStore.shared.plugin(id: id), plugin.enabled else { return }
         await start(key: "plugin:" + id, name: plugin.name, cacheKey: cacheKey(plugin), continuation: { url in
-            try await SourcePluginRuntime.shared.catalog(plugin: plugin, at: url)
+            try await SourcePluginRuntime.shared.catalog(plugin: plugin, at: url, cachedCatalog: self.results["plugin:" + id])
         }) {
-            try await SourcePluginRuntime.shared.catalog(plugin: plugin, refresh: true)
+            if !full, let partial = self.results["plugin:" + id], partial.continuationURL != nil { return partial }
+            return try await SourcePluginRuntime.shared.catalog(plugin: plugin, refresh: true,
+                cachedCatalog: full ? nil : self.results["plugin:" + id], fullRefresh: full)
         }.value
     }
 
     private func cacheKey(_ plugin: SourcePlugin) -> String {
-        "plugin:" + plugin.id + ":" + (plugin.scriptHash ?? plugin.version) + ":" + CentralStore.sha256(SourcePluginSettingsStore.shared.settingsJSON(for: plugin))
+        CatalogSnapshotCache.pluginKey(plugin, settings: SourcePluginSettingsStore.shared.settingsJSON(for: plugin))
     }
 
     func isLoadingSource(_ key: String) -> Bool { tasks[key] != nil }
+
+    private func setCatalog(_ catalog: RemoteCatalog?, for key: String) {
+        results[key] = catalog
+        sourceRevisions[key, default: 0] += 1
+    }
 
     /// Preserve source boundaries for the Online catalogue selector.
     func catalog(forSourceKey key: String) -> RemoteCatalog? { results[key] }
@@ -111,8 +130,34 @@ final class CatalogAggregator {
         if key.hasPrefix("plugin:") { await refreshPlugin(String(key.dropFirst(7))); return }
         guard let source = CatalogSourceStore.shared.sources.first(where: { $0.id == key }) else { return }
         await start(key: key, name: source.name, cacheKey: key) {
-            try await CatalogClient.catalog(at: source.url)
+            try await self.loadSource(source)
         }.value
+    }
+
+    private func loadSource(_ source: CatalogSource) async throws -> RemoteCatalog {
+        let generation = generations[source.id]
+        let showPreview = results[source.id] == nil || previewSources.contains(source.id)
+        if !showPreview { startupShelves[source.id] = nil }
+        return try await CatalogClient.catalog(at: source.url, onPreview: { preview in
+            guard showPreview, !Task.isCancelled, self.generations[source.id] == generation else { return }
+            self.setCatalog(preview, for: source.id)
+            self.startupShelves[source.id] = preview.comics
+            self.previewSources.insert(source.id)
+            self.publish()
+        }, onNextStartupShelf: { comics in
+            guard !Task.isCancelled, self.generations[source.id] == generation else { return }
+            self.coverWarmups[source.id]?.cancel()
+            // Warm only next launch's first screen, serially and after visible requests start.
+            // Never put the full catalog or all 200 shelf covers ahead of current visible cards.
+            let requests = comics.prefix(18).compactMap(\.coverRequest)
+            self.coverWarmups[source.id] = Task(priority: .utility) {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                for request in requests {
+                    guard !Task.isCancelled else { return }
+                    _ = await RemoteImageCache.shared.image(for: request, maxPixel: 320)
+                }
+            }
+        })
     }
 
     func start(key: String, name: String, cacheKey: String,
@@ -125,11 +170,27 @@ final class CatalogAggregator {
         let task = Task { @MainActor in
             do {
                 var result = try await fetch()
+                let previous = self.results[key]
+                var firstSeen = result.firstSeenAt ?? previous?.firstSeenAt ?? [:]
+                let legacyBaseline = previous?.lastSyncedAt ?? 0
+                let observedAt = Date().timeIntervalSince1970
+                let previousIDs = Set(previous?.comics.map(\.id) ?? [])
+                for comic in result.comics where firstSeen[comic.id] == nil {
+                    // Existing snapshots predate this field; use their last sync as a baseline
+                    // instead of incorrectly advertising the whole catalog as newly added.
+                    firstSeen[comic.id] = previousIDs.contains(comic.id)
+                        ? (legacyBaseline > 0 ? legacyBaseline : observedAt)
+                        : observedAt
+                }
+                result.firstSeenAt = firstSeen
+                if result.lastSyncedAt == nil, result.continuationURL != nil { result.lastSyncedAt = self.results[key]?.lastSyncedAt }
                 var visited = Set([result.sourceURL])
                 var batches = 0
                 while true {
                     guard !Task.isCancelled, self.generations[key] == generation else { return }
-                    self.results[key] = result
+                    if result.continuationURL == nil, result.lastSyncedAt == nil { result.lastSyncedAt = Date().timeIntervalSince1970 }
+                    self.setCatalog(result, for: key)
+                    self.previewSources.remove(key)
                     self.failures[key] = nil
                     self.cachedSources.remove(key)
                     self.publish() // Show each batch without waiting for the whole crawl.
@@ -145,12 +206,14 @@ final class CatalogAggregator {
                     // Let visible covers and reader actions acquire the plugin worker
                     // between background batches instead of waiting for the whole crawl.
                     try await Task.sleep(for: .milliseconds(50))
-                    result = result.merging(try await continuation(next))
+                    let batch = try await continuation(next)
+                    result = result.merging(batch)
+                    if batch.continuationURL == nil, batch.lastSyncedAt == nil { result.lastSyncedAt = Date().timeIntervalSince1970 }
                     batches += 1
                 }
             } catch {
                 guard !Task.isCancelled, self.generations[key] == generation else { return }
-                if let partial = self.results[key] {
+                if let partial = self.results[key], !self.previewSources.contains(key) {
                     self.cachedSources.insert(key)
                     await self.diskCache.save(partial, key: cacheKey)
                     guard !Task.isCancelled, self.generations[key] == generation else { return }
@@ -233,15 +296,25 @@ actor CatalogSnapshotCache {
     struct Snapshot: Codable { let saved: Date; let catalog: RemoteCatalog }
     let directory: URL
     init(directory: URL = CentralStore.baseDir.appendingPathComponent("catalog-snapshots")) { self.directory = directory }
+    nonisolated static func pluginKey(_ plugin: SourcePlugin, settings: String) -> String {
+        "plugin:" + plugin.id + ":" + (plugin.scriptHash ?? plugin.version) + ":" + CentralStore.sha256(settings)
+    }
     private func file(_ key: String) -> URL { directory.appendingPathComponent(CentralStore.sha256(key) + ".json") }
-    func load(key: String) -> RemoteCatalog? {
+    func load(key: String, allowStale: Bool = false) -> RemoteCatalog? {
         let url = file(key)
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 20_000_000,
               let data = try? Data(contentsOf: url), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
-              Date().timeIntervalSince(snapshot.saved) < 7 * 24 * 3600 else { return nil }
-        return snapshot.catalog
+              allowStale || Date().timeIntervalSince(snapshot.saved) < 7 * 24 * 3600 else { return nil }
+        var catalog = snapshot.catalog
+        if catalog.lastSyncedAt == nil { catalog.lastSyncedAt = snapshot.saved.timeIntervalSince1970 }
+        return catalog
     }
     func save(_ catalog: RemoteCatalog, key: String) {
+        // Large local manifests already persist on disk. Avoid encoding another potentially
+        // larger copy just to discard it at the snapshot limit. Keep recovery for small files.
+        if catalog.sourceURL.isFileURL,
+           let attributes = try? FileManager.default.attributesOfItem(atPath: catalog.sourceURL.path),
+           let size = attributes[.size] as? NSNumber, size.intValue > 20_000_000 { return }
         guard let data = try? JSONEncoder().encode(Snapshot(saved: Date(), catalog: catalog)), data.count <= 20_000_000 else { return }
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         try? data.write(to: file(key), options: .atomic)

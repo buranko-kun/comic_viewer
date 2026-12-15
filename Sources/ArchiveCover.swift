@@ -6,6 +6,48 @@ import ImageIO
 /// so the library can show real covers for `.cbz/.cbr/…` instead of a placeholder. Covers live
 /// in `~/Library/Application Support/ComicViewer/covers/<sha(archivePath)>.<ext>`.
 enum ArchiveCover {
+    private static let chapterQueue = DispatchQueue(label: "ComicViewer.chapter-covers", qos: .utility)
+
+    /// Cache a compact chapter image, extracting only that page. Serial work keeps scrolling
+    /// from starting many competing archive processes. The archive fingerprint invalidates it.
+    static func chapterThumbnail(for archive: URL, entry: String, cacheDirectory: URL = dir) async -> URL? {
+        await withCheckedContinuation { continuation in
+            chapterQueue.async {
+                continuation.resume(returning: chapterThumbnailSync(for: archive, entry: entry, cacheDirectory: cacheDirectory))
+            }
+        }
+    }
+
+    private static func chapterThumbnailSync(for archive: URL, entry: String, cacheDirectory: URL) -> URL? {
+        let fm = FileManager.default
+        guard let attributes = try? fm.attributesOfItem(atPath: archive.path) else { return nil }
+        let revision = "\(attributes[.size] ?? 0)|\(attributes[.modificationDate] ?? Date.distantPast)"
+        let key = "chapter-" + CentralStore.sha256(archive.path + "|" + entry + "|" + revision)
+        let destination = cacheDirectory.appendingPathComponent(key + ".jpg")
+        if isNonEmpty(destination) { return destination }
+        guard let listing = ArchiveExtractor.list(archive) else { return nil }
+        let matches = listing.entries.filter { $0 == entry || $0.hasSuffix("/" + entry) }
+        guard matches.count == 1, let actualEntry = matches.first else { return nil }
+        let work = cacheDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try? fm.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: work) }
+        var image: DisplayImage?
+        if let sevenz = ArchiveExtractor.sevenz,
+           let extracted = extractOne(sevenz, archive, actualEntry, key: "page", cacheDirectory: work) {
+            image = ImageLoader.decodeDisplay(extracted, maxPixel: 500)
+        }
+        if image == nil, let unar = ArchiveExtractor.unar {
+            _ = run(unar, ["-q", "-f", "-D", "-o", work.path, archive.path, actualEntry])
+            if let extracted = FileScanner.scanRecursive(work).first(where: { $0.path.hasSuffix("/" + actualEntry) }) {
+                image = ImageLoader.decodeDisplay(extracted, maxPixel: 500)
+            }
+        }
+        guard let image,
+              let output = CGImageDestinationCreateWithURL(destination as CFURL, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(output, image.cgImage, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        guard CGImageDestinationFinalize(output) else { try? fm.removeItem(at: destination); return nil }
+        return destination
+    }
     static var dir: URL { CentralStore.baseDir.appendingPathComponent("covers", isDirectory: true) }
 
     private static let imageExts = SupportedTypes.extensions
@@ -66,11 +108,8 @@ enum ArchiveCover {
 
     static func cachedURLs(for archive: URL, cacheDirectory: URL = dir) -> [URL] {
         let key = CentralStore.sha256(CentralStore.key(for: archive))
-        return ((try? FileManager.default.contentsOfDirectory(at: cacheDirectory,
-                                                              includingPropertiesForKeys: nil)) ?? []).filter {
-            let name = $0.deletingPathExtension().lastPathComponent
-            return name == key || name == key + "-preserved"
-        }.map { cacheDirectory.appendingPathComponent($0.lastPathComponent) }
+        return [key, key + "-preserved"].flatMap { cacheCandidates(key: $0, directory: cacheDirectory) }
+            .filter { FileManager.default.fileExists(atPath: $0.path) }
     }
 
     static func refreshSync(for archive: URL, cacheDirectory: URL = dir) -> URL? {
@@ -128,9 +167,11 @@ enum ArchiveCover {
     // MARK: - helpers
 
     private static func cached(key: String, cacheDirectory: URL) -> URL? {
-        (try? FileManager.default.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: nil))?
-            .first { $0.deletingPathExtension().lastPathComponent == key && isNonEmpty($0) }
-            .map { cacheDirectory.appendingPathComponent($0.lastPathComponent) }
+        cacheCandidates(key: key, directory: cacheDirectory).first(where: isNonEmpty)
+    }
+
+    private static func cacheCandidates(key: String, directory: URL) -> [URL] {
+        ["jpg", "jpeg", "png", "webp"].map { directory.appendingPathComponent(key + "." + $0) }
     }
 
     /// A real, decodable cover must have bytes. `7zz` can *list* a RAR3/4 entry but fail to

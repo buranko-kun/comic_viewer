@@ -103,6 +103,42 @@ enum ComicVine {
         return info
     }
 
+    /// Metadata for a reviewed Notion match. Credits come from the selected issue, never
+    /// from an unrelated first issue. A one-issue volume (e.g. an omnibus) is unambiguous.
+    static func trackerInfo(forVolume id: Int, issueNumber: String) async throws -> ComicInfo {
+        try await trackerInfo(forVolume: id, issueNumber: issueNumber, request: { try await get($0, $1) })
+    }
+    static func trackerInfo(forVolume id: Int, issueNumber: String,
+                            request: (String, [URLQueryItem]) async throws -> [String: Any]) async throws -> ComicInfo {
+        let number = issueNumber.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        guard number.allSatisfy({ $0.isLetter || $0.isNumber || $0 == "." || $0 == "-" || $0 == " " }) else {
+            throw CVError.api("Enter a single issue number.")
+        }
+        let volume = try await request("/volume/4050-\(id)", [URLQueryItem(name: "field_list", value: "name,publisher,site_detail_url")])
+        guard let details = volume["results"] as? [String: Any] else { throw CVError.decode }
+        var info = ComicInfo(); info.comicVineVolumeID = id
+        info.series = details["name"] as? String
+        info.publisher = (details["publisher"] as? [String: Any])?["name"] as? String
+        info.web = details["site_detail_url"] as? String
+        let filter = "volume:\(id)" + (number.isEmpty ? "" : ",issue_number:" + number)
+        let found = try await request("/issues", [URLQueryItem(name: "filter", value: filter), URLQueryItem(name: "limit", value: "2"), URLQueryItem(name: "field_list", value: "id,issue_number")])
+        let results = found["results"] as? [[String: Any]] ?? []
+        guard results.count == 1, (found["number_of_total_results"] as? Int ?? results.count) == 1,
+              let issueID = results.first?["id"] as? Int else {
+            if number.isEmpty { return info }
+            throw CVError.api("No unique issue matched. Check the selected series and issue number.")
+        }
+        let issue = try await request("/issue/4000-\(issueID)", [URLQueryItem(name: "field_list", value: "issue_number,person_credits,site_detail_url")])
+        guard let details = issue["results"] as? [String: Any] else { throw CVError.decode }
+        info.number = details["issue_number"] as? String
+        info.web = details["site_detail_url"] as? String ?? info.web
+        let roles = mapCredits(details["person_credits"] as? [[String: Any]] ?? [])
+        func joined(_ key: String) -> String? { roles[key].map { dedup($0).joined(separator: ", ") }?.nonEmpty }
+        info.writer = joined("writer"); info.penciller = joined("penciller"); info.inker = joined("inker")
+        info.colorist = joined("colorist"); info.coverArtist = joined("cover"); info.letterer = joined("letterer")
+        return info
+    }
+
     /// Bucket ComicVine person credits (each `role` a comma-separated string) into ComicInfo roles.
     private static func mapCredits(_ people: [[String: Any]]) -> [String: [String]] {
         var roles: [String: [String]] = [:]

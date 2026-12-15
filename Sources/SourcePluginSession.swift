@@ -17,13 +17,53 @@ final class SourceSessionRecovery {
 struct SourceErrorPresentation {
     let title: String
     let detail: String
+    let statusCode: Int?
     init(_ message: String) {
         detail = message
         let expression = try? NSRegularExpression(pattern: "\\bHTTP\\s+([1-5][0-9]{2})\\b", options: .caseInsensitive)
         if let match = expression?.firstMatch(in: message, range: NSRange(message.startIndex..., in: message)),
            let range = Range(match.range(at: 1), in: message) {
+            statusCode = Int(message[range])
             title = "Error " + message[range]
-        } else { title = "Couldn’t connect to source" }
+        } else {
+            statusCode = nil
+            title = "Couldn’t connect to source"
+        }
+    }
+}
+
+/// A small, static placeholder mascot for source verification errors.
+struct SourceVerificationIllustration: View {
+    var body: some View {
+        ZStack {
+            Circle().fill(Color.white.opacity(0.035))
+                .frame(width: 132, height: 132)
+            Capsule().fill(Color.black.opacity(0.2))
+                .frame(width: 92, height: 10).offset(y: 57)
+            Capsule().fill(Color.gray).frame(width: 4, height: 18).offset(y: -48)
+            Circle().fill(Color.red.opacity(0.85)).frame(width: 10, height: 10).offset(y: -59)
+            RoundedRectangle(cornerRadius: 22)
+                .fill(Color(white: 0.28))
+                .overlay(RoundedRectangle(cornerRadius: 22).stroke(Color.white.opacity(0.18), lineWidth: 1))
+                .frame(width: 96, height: 80)
+            HStack(spacing: 24) {
+                Capsule().fill(Color.white.opacity(0.85)).frame(width: 10, height: 16)
+                Capsule().fill(Color.white.opacity(0.85)).frame(width: 10, height: 16)
+            }.offset(y: -8)
+            HStack(spacing: 48) {
+                Ellipse().fill(Color.red.opacity(0.3)).frame(width: 13, height: 6)
+                Ellipse().fill(Color.red.opacity(0.3)).frame(width: 13, height: 6)
+            }.offset(y: 8)
+            Image(systemName: "mouth")
+                .font(.system(size: 17)).foregroundStyle(Color.white.opacity(0.65)).offset(y: 17)
+            Image(systemName: "lock.fill")
+                .font(.system(size: 19, weight: .medium)).foregroundStyle(Color.white.opacity(0.9))
+                .padding(11).background(Color(white: 0.19), in: RoundedRectangle(cornerRadius: 13))
+                .overlay(RoundedRectangle(cornerRadius: 13).stroke(Color.white.opacity(0.12), lineWidth: 1))
+                .offset(x: 41, y: 39)
+        }
+        .frame(width: 160, height: 150)
+        .accessibilityHidden(true)
     }
 }
 
@@ -136,15 +176,22 @@ struct PluginComicCover: View {
         return PluginIssueCoverCache.key(plugin: plugin, url: url)
     }
 
-    var body: some View {
+    @ViewBuilder var body: some View {
+        if let filename = RemoteCoverArtworkStore.shared.cover(for: CollectionItem(remote: comic)) {
+            CustomCoverImage(filename: filename, comicKey: CollectionItem(remote: comic).comicReadingKey) { automaticCover }
+        } else { automaticCover }
+    }
+
+    @ViewBuilder private var automaticCover: some View {
         let key = coverKey
         let remembered = key.flatMap { PluginIssueCoverCache.shared.remembered(key: $0) }
         let cover = remembered ?? (issueCover?.key == key ? issueCover?.resource : nil) ?? comic.coverRequest
-        CoverImage(url: cover?.url ?? comic.coverURL, maxPixel: maxPixel, resource: cover) {
+        let offlineCover = OfflineComicStore.shared.displayEntry(for: comic).flatMap { OfflineComicStore.shared.coverURL(for: $0) }
+        CoverImage(url: offlineCover ?? cover?.url ?? comic.coverURL, maxPixel: maxPixel, comicKey: CollectionItem(remote: comic).comicReadingKey, resource: offlineCover == nil ? cover : nil) {
             Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(.white.opacity(0.4))
         }
-        .task(id: key) {
-            guard let key, let plugin = coverPlugin else { return }
+        .task(id: (key ?? "") + (offlineCover?.absoluteString ?? "")) {
+            guard offlineCover == nil, let key, let plugin = coverPlugin else { return }
             if let cached = PluginIssueCoverCache.shared.remembered(key: key) {
                 issueCover = (key, cached)
                 return

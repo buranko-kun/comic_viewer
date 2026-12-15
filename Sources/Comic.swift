@@ -2,15 +2,33 @@ import Foundation
 
 /// A reading position within a comic, for the library's progress badge.
 /// `count == 0` means "unknown total" (e.g. an archive we haven't opened yet).
-struct ComicProgress: Hashable {
+struct ComicProgress: Hashable, Codable, Sendable {
     var page: Int      // 1-based current page
     var count: Int     // total pages, 0 if unknown
     var fraction: Double { count > 0 ? Double(page) / Double(count) : 0 }
 }
 
+/// Source-owned stable issue identity, independent of a source's current URL.
+struct OnlineIssueIdentity: Codable, Hashable, Sendable {
+    let sourceID: String
+    let issueID: String
+    var key: String { "online:v2:" + CentralStore.sha256(sourceID) + ":" + CentralStore.sha256(issueID) }
+}
+
+/// Conservative identity shared by local series grouping and normalized Library searches.
+/// It removes presentation differences while retaining every word, so abbreviated or
+/// substantially different names are never merged automatically.
+enum SeriesIdentity {
+    static func key(_ name: String) -> String {
+        let folded = name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
+        let words = folded.split { !$0.isLetter && !$0.isNumber }
+        return words.joined(separator: " ")
+    }
+}
+
 /// One comic in the library: a leaf folder that directly contains images, or an archive file.
 /// `series` is the top-level folder under its library root (used to group the grid).
-struct Comic: Identifiable, Hashable {
+struct Comic: Identifiable, Hashable, Codable, Sendable {
     let url: URL           // leaf image folder, or the archive file
     let series: String
     let isArchive: Bool
@@ -31,9 +49,12 @@ struct Comic: Identifiable, Hashable {
     /// most issues are ~24 pages resolves in a couple of requests instead of ~24.
     var remotePageHint: Int = 24
 
+    var onlineIdentity: OnlineIssueIdentity? = nil
+    var readingKey: String { onlineIdentity?.key ?? CentralStore.key(for: url) }
+
     var isRemote: Bool { remotePages != nil || remotePageTemplate != nil }
 
-    var id: String { url.path }
+    var id: String { readingKey }
 
     /// Folder/file name (cleaned of scanner/scene tags), unless ComicInfo.xml gives a title.
     var title: String {
@@ -150,17 +171,49 @@ enum WebComic {
 /// (issue numbers, volumes) intact.
 /// Convention-based (not a hardcoded list of groups), so new additions clean up automatically.
 enum TitleCleaner {
+    private static let cache: NSCache<NSString, NSString> = {
+        let cache = NSCache<NSString, NSString>()
+        cache.countLimit = 10_000
+        cache.totalCostLimit = 8 * 1024 * 1024
+        return cache
+    }()
+    private static let tags = try! NSRegularExpression(pattern: #"[(\[{][^()\[\]{}]*[)\]}]"#)
+    private static let whitespace = try! NSRegularExpression(pattern: #"\s+"#)
+
     static func clean(_ raw: String) -> String {
-        var s = raw
-        // Any (…) / […] / {…} group → space. Scene tags (year, quality, group) all live in these.
-        s = s.replacingOccurrences(
-            of: #"[(\[{][^()\[\]{}]*[)\]}]"#, with: " ", options: .regularExpression)
-        // Collapse whitespace, then trim spaces and any dangling separators left behind.
-        s = s.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+        if let hit = cache.object(forKey: raw as NSString) { return hit as String }
+        var text = tags.stringByReplacingMatches(in: raw, range: NSRange(raw.startIndex..., in: raw), withTemplate: " ")
+        text = whitespace.stringByReplacingMatches(in: text, range: NSRange(text.startIndex..., in: text), withTemplate: " ")
             .trimmingCharacters(in: .whitespaces)
-        s = s.trimmingCharacters(in: CharacterSet(charactersIn: "-–—_ "))
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-–—_ "))
             .trimmingCharacters(in: .whitespaces)
-        return s.isEmpty ? raw : s
+        let result = text.isEmpty ? raw : text
+        cache.setObject(result as NSString, forKey: raw as NSString, cost: raw.utf8.count + result.utf8.count)
+        return result
+    }
+}
+
+/// Prepare titles once, rather than doing URL and regex work in every comparison.
+enum ComicTitleSort {
+    static func ordered(_ comics: [Comic]) -> [Comic] {
+        comics.enumerated().map { (comic: $0.element, title: $0.element.title, index: $0.offset) }
+            .sorted {
+                let order = $0.title.localizedStandardCompare($1.title)
+                return order == .orderedSame ? $0.index < $1.index : order == .orderedAscending
+            }.map(\.comic)
+    }
+}
+
+extension Comic {
+    func withReadingState(_ state: ComicState?, chapterCount: Int? = nil) -> Comic {
+        let progress = state?.lastIndex.map { ComicProgress(page: $0 + 1, count: state?.pageCount ?? pageCount) }
+            ?? (state?.lastPage != nil ? (self.progress ?? ComicProgress(page: 0, count: state?.pageCount ?? pageCount)) : nil)
+        return Comic(url: url, series: series, isArchive: isArchive, coverURL: coverURL,
+                     pageCount: state?.pageCount ?? pageCount,
+                     progress: progress,
+                     chapterCount: chapterCount ?? max(self.chapterCount, state?.chapters.count ?? 0),
+                     metaTitle: metaTitle, tooltip: tooltip, remotePages: remotePages,
+                     remotePageTemplate: remotePageTemplate, remotePagePad: remotePagePad, remotePageHint: remotePageHint, onlineIdentity: onlineIdentity)
     }
 }
 
@@ -175,17 +228,38 @@ struct ChapterRef: Identifiable, Hashable {
     var key: String = ""  // stored page key (relative path) — identifies the chapter for rename/delete
     /// True for manual (user-created) chapters — renameable/deletable. ComicInfo bookmarks aren't.
     var isManual: Bool = false
-    var id: String { url.path }
+    var id: String { CentralStore.key(for: url) }
 
     /// What to show as the chapter's heading.
     var label: String { name ?? "Chapter \(ordinal)" }
+}
+
+/// Progress within a chapter's half-open page range. The displayed page counts as read,
+/// matching issue progress; crossing a chapter boundary completes the preceding chapter.
+struct ChapterReadingProgress {
+    let total: Int
+    let read: Int
+    let isCurrent: Bool
+    var isComplete: Bool { total > 0 && read == total }
+    var fraction: Double { total > 0 ? Double(read) / Double(total) : 0 }
+
+    init(start: Int, end: Int, currentIndex: Int?) {
+        total = max(0, end - start)
+        if let currentIndex, total > 0 {
+            read = min(total, max(0, currentIndex - start + 1))
+            isCurrent = currentIndex >= start && currentIndex < end
+        } else {
+            read = 0
+            isCurrent = false
+        }
+    }
 }
 
 /// A navigable folder in the library tree — a series or sub-series you drill into. Its name is
 /// the folder name (never hardcoded); its cover is a representative issue from below it, and
 /// `count` is how many comics it ultimately contains. `coverArchive` is set (when the cover
 /// issue is an archive with no extracted page yet) so the card can lazily extract one.
-struct LibraryGroup: Identifiable, Hashable {
+struct LibraryGroup: Identifiable, Hashable, Sendable {
     let url: URL
     let coverURL: URL?
     let coverArchive: URL?
@@ -194,5 +268,23 @@ struct LibraryGroup: Identifiable, Hashable {
     /// name is the cleaned folder name.
     var title: String? = nil
     var name: String { title ?? TitleCleaner.clean(url.lastPathComponent) }
-    var id: String { url.path }
+    var id: String { CentralStore.key(for: url) }
+}
+
+extension Comic {
+    func relocated(from source: URL, to destination: URL) -> Comic {
+        func moved(_ url: URL) -> URL {
+            guard url.isFileURL, let path = LibraryModel.relocatedPath(url.path, from: source.path, to: destination.path) else { return url }
+            return URL(fileURLWithPath: path)
+        }
+        var result = Comic(url: moved(url), series: series, isArchive: isArchive,
+                           coverURL: coverURL.map(moved), pageCount: pageCount, progress: progress,
+                           chapterCount: chapterCount, metaTitle: metaTitle, tooltip: tooltip,
+                           remotePages: remotePages?.map(moved))
+        result.onlineIdentity = onlineIdentity
+        result.remotePageTemplate = remotePageTemplate
+        result.remotePagePad = remotePagePad
+        result.remotePageHint = remotePageHint
+        return result
+    }
 }

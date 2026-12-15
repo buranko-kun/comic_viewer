@@ -3,18 +3,21 @@ import WebKit
 import ImageIO
 
 /// Resource context is serializable; credentials themselves are never persisted in reading history.
-struct PluginResourceRequest: Codable, Hashable {
+struct PluginResourceRequest: Codable, Hashable, Sendable {
     var url: URL
     var referrer: URL?
     var useBrowserCookies: Bool
     var pluginID: String?
+    /// A one-based page to resolve through the source's optional parsePage hook on demand.
+    var pageNumber: Int?
 
-    init(url: URL, referrer: URL? = nil, useBrowserCookies: Bool = false, pluginID: String? = nil) {
+    init(url: URL, referrer: URL? = nil, useBrowserCookies: Bool = false, pluginID: String? = nil, pageNumber: Int? = nil) {
         self.url = url; self.referrer = referrer
         self.useBrowserCookies = useBrowserCookies; self.pluginID = pluginID
+        self.pageNumber = pageNumber
     }
 
-    private enum CodingKeys: String, CodingKey { case url, referrer, useBrowserCookies, pluginID }
+    private enum CodingKeys: String, CodingKey { case url, referrer, useBrowserCookies, pluginID, pageNumber }
     init(from decoder: Decoder) throws {
         if let raw = try? decoder.singleValueContainer().decode(String.self), let url = URL(string: raw) {
             self.init(url: url); return
@@ -23,7 +26,8 @@ struct PluginResourceRequest: Codable, Hashable {
         self.init(url: try c.decode(URL.self, forKey: .url),
                   referrer: try c.decodeIfPresent(URL.self, forKey: .referrer),
                   useBrowserCookies: try c.decodeIfPresent(Bool.self, forKey: .useBrowserCookies) ?? false,
-                  pluginID: try c.decodeIfPresent(String.self, forKey: .pluginID))
+                  pluginID: try c.decodeIfPresent(String.self, forKey: .pluginID),
+                  pageNumber: try c.decodeIfPresent(Int.self, forKey: .pageNumber))
     }
 
     func cacheKey(maxPixel: Int) -> String {
@@ -158,6 +162,10 @@ final class PluginResourceTransport: NSObject, URLSessionTaskDelegate, @unchecke
     }
 
     private static func fetch(_ resource: PluginResourceRequest, cookies suppliedCookies: [HTTPCookie]? = nil) async throws -> (data: Data, response: URLResponse) {
+        if resource.pageNumber != nil {
+            let resolved = try await SourcePluginRuntime.shared.resolvePage(resource)
+            return try await fetch(resolved, cookies: suppliedCookies)
+        }
         guard ["http", "https"].contains(resource.url.scheme?.lowercased() ?? ""), resource.url.host != nil else { throw PluginResourceError.invalidURL }
         let cookies: [HTTPCookie]
         if let suppliedCookies { cookies = suppliedCookies }

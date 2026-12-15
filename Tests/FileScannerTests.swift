@@ -3,6 +3,27 @@ import XCTest
 @testable import ComicViewer
 
 final class FileScannerTests: XCTestCase {
+    func testDownloadedBundleFindsNestedBooksAndIgnoresWrapperArtworkAndHiddenFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let archives = root.appendingPathComponent("Archives")
+        let images = root.appendingPathComponent("Image book")
+        let hidden = root.appendingPathComponent(".hidden")
+        for folder in [archives, images, hidden] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        let a = archives.appendingPathComponent("issue1.cbz"), b = archives.appendingPathComponent("issue2.cbr")
+        for file in [a, b, images.appendingPathComponent("01.png"), root.appendingPathComponent("cover.jpg"),
+                     hidden.appendingPathComponent("ignored.cbz"), root.appendingPathComponent("README.txt")] {
+            try Data([0]).write(to: file)
+        }
+        XCTAssertEqual(Set(FileScanner.downloadedBooks(in: root).map { $0.resolvingSymlinksInPath().path }),
+                       Set([a, b, images].map { $0.resolvingSymlinksInPath().path }))
+        XCTAssertEqual(FileScanner.downloadedBooks(in: images).map { $0.resolvingSymlinksInPath().path },
+                       [images.resolvingSymlinksInPath().path])
+        XCTAssertTrue(FileScanner.downloadedBooks(in: root.appendingPathComponent("missing")).isEmpty)
+    }
+
     func testWebPPagesAreIncludedInFlatAndRecursiveScans() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

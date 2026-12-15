@@ -37,7 +37,7 @@ final class SmartCollectionsTests: XCTestCase {
         state.lastPage = pages[3].absoluteString
         state.lastIndex = 3; state.pageCount = 10; state.lastReadAt = Date()
         try JSONEncoder().encode(state).write(to: stateURL, options: .atomic)
-        let library = LibraryModel(remoteHistory: history)
+        let library = LibraryModel(remoteHistory: history, offlineStore: OfflineComicStore(directory: directory.appendingPathComponent("offline")))
         let refreshed = expectation(description: "Home observes reset streamed history")
         withObservationTracking {
             XCTAssertEqual(SmartCollectionKind.homeShelves(in: library).count, 2)
@@ -95,7 +95,7 @@ final class SmartCollectionsTests: XCTestCase {
         _ = try record(title: "Reset, chapters kept", index: nil, readAt: Date())
 
         let reloaded = RemoteReadingHistory(fileURL: historyURL)
-        let library = LibraryModel(remoteHistory: reloaded)
+        let library = LibraryModel(remoteHistory: reloaded, offlineStore: OfflineComicStore(directory: directory.appendingPathComponent("offline")))
         let continuing = SmartCollectionKind.continueReading.comics(in: library)
         XCTAssertEqual(continuing.map(\.id), [started.id])
         XCTAssertEqual(continuing.first?.progress?.page, 4)
@@ -119,7 +119,10 @@ final class SmartCollectionsTests: XCTestCase {
                 "unread",
                 "completed",
                 "withChapters",
-                "recentlyAdded"
+                "recentlyAdded",
+                "offline",
+                "upNext",
+                "rediscover"
             ]
         )
 
@@ -136,5 +139,156 @@ final class SmartCollectionsTests: XCTestCase {
             XCTAssertFalse(kind.icon.isEmpty)
             XCTAssertFalse(kind.subtitle.isEmpty)
         }
+    }
+}
+
+@MainActor
+final class RecentlyAddedGroupingTests: XCTestCase {
+    private func comic(_ path: String) -> Comic {
+        Comic(url: URL(fileURLWithPath: path), series: "Series", isArchive: true, coverURL: nil,
+              pageCount: 0, progress: nil, chapterCount: 0, metaTitle: nil, tooltip: nil)
+    }
+    func testSixtyChaptersOccupyOneSlotAndOpenTheirFolder() throws {
+        let chapters = (1...60).map { comic("/library/Series/Chapter \($0).cbz") }
+        let single = comic("/library/Single.cbz")
+        let entries = RecentlyAddedEntry.grouped(chapters + [single], roots: [URL(fileURLWithPath: "/library")]) {
+            Date(timeIntervalSince1970: $0.url.lastPathComponent == "Chapter 60.cbz" ? 200 : 100)
+        }
+        XCTAssertEqual(entries.count, 2)
+        let group = try XCTUnwrap(entries.first)
+        XCTAssertEqual(group.title, "Series")
+        XCTAssertEqual(group.count, 60)
+        XCTAssertEqual(group.comic.url.lastPathComponent, "Chapter 1.cbz")
+        XCTAssertEqual(group.addedAt, Date(timeIntervalSince1970: 200))
+        let router = AppRouter()
+        router.route = .collections
+        router.openRecentlyAdded(group)
+        XCTAssertEqual(router.route, .library)
+        XCTAssertEqual(router.path.map(\.path), ["/library/Series"])
+        XCTAssertNil(router.selectedComic)
+    }
+    func testRootFolderGroupsAndEqualNamedFoldersStaySeparate() {
+        let input = [comic("/library/A.cbz"), comic("/library/B.cbz"),
+                     comic("/library/One/Series/1.cbz"), comic("/library/One/Series/2.cbz"),
+                     comic("/library/Two/Series/1.cbz"), comic("/library/Two/Series/2.cbz")]
+        let entries = RecentlyAddedEntry.grouped(input, roots: [URL(fileURLWithPath: "/library")])
+        XCTAssertEqual(entries.count, 3)
+        XCTAssertEqual(entries.first(where: { $0.folder?.path == "/library" })?.count, 2)
+        XCTAssertEqual(Set(entries.map(\.id)).count, 3)
+    }
+    func testBackgroundSnapshotAndCollectionAgreeOnGrouping() async throws {
+        let root = URL(fileURLWithPath: "/grouping-fixture-\(UUID().uuidString)")
+        let comics = (1...60).map { comic(root.appendingPathComponent("Series/Chapter \($0).cbz").path) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = LibraryModel(remoteHistory: RemoteReadingHistory(fileURL: directory.appendingPathComponent("history.json")),
+            offlineStore: OfflineComicStore(directory: directory.appendingPathComponent("offline")), rootFolders: [root], initialComics: comics)
+        await model.refreshHomeSnapshot()
+        XCTAssertEqual(model.homeSnapshot?.recentlyAddedEntries.count, 1)
+        XCTAssertEqual(model.homeSnapshot?.recentlyAddedEntries.first?.count, 60)
+        XCTAssertEqual(model.homeSnapshot?.shelves.first(where: { $0.kind == .recentlyAdded })?.comics.count, 1)
+        XCTAssertEqual(SmartCollectionKind.recentlyAdded.comics(in: model).count, 1)
+    }
+    func testSeriesConfiguredAsTheLibraryRootStillGroupsAllChapters() {
+        let entries = RecentlyAddedEntry.grouped((1...60).map { comic("/series/Chapter \($0).cbz") }, roots: [URL(fileURLWithPath: "/series")])
+        XCTAssertEqual(entries.count, 1)
+        XCTAssertEqual(entries.first?.folder?.path, "/series")
+        XCTAssertEqual(entries.first?.count, 60)
+    }
+
+}
+
+final class HomeRecommendationTests: XCTestCase {
+    private func comic(_ path: String, page: Int? = nil, count: Int = 20) -> Comic {
+        Comic(url: URL(fileURLWithPath: "/fixture/Library/" + path), series: "Fixture",
+              isArchive: true, coverURL: nil, pageCount: count,
+              progress: page.map { ComicProgress(page: $0, count: count) },
+              chapterCount: 0, metaTitle: nil, tooltip: nil)
+    }
+
+    func testUpNextUsesNaturalOrderAndSkipsFinishedOrActiveSeries() {
+        let first = comic("Series/Issue 1.cbz", page: 20)
+        let second = comic("Series/Issue 2.cbz", page: 20)
+        let tenth = comic("Series/Issue 10.cbz")
+        let active = comic("Active/Issue 2.cbz", page: 5)
+        let inputs = [tenth, second, first, comic("Active/Issue 1.cbz", page: 20), active,
+                      comic("Active/Issue 3.cbz"), comic("Done/Issue 1.cbz", page: 20),
+                      comic("Unstarted/Issue 1.cbz"), comic("Unstarted/Issue 2.cbz")]
+        XCTAssertEqual(HomeRecommendations.upNext(inputs, roots: [], readDates: [:]).map(\.id), [tenth.id])
+    }
+
+    func testUpNextKeepsFoldersSeparateExcludesRootAndUsesCompletedIssueRecency() {
+        let old = comic("Old/1.cbz", page: 20)
+        let recent = comic("Recent/1.cbz", page: 20)
+        let a = comic("Old/2.cbz")
+        let b = comic("Recent/2.cbz")
+        let roots = [URL(fileURLWithPath: "/fixture/Library")]
+        let candidates = [old, recent, a, b, comic("1.cbz", page: 20), comic("2.cbz")]
+        XCTAssertEqual(HomeRecommendations.upNext(candidates, roots: roots,
+            readDates: [old.id: Date(timeIntervalSince1970: 1), recent.id: Date(timeIntervalSince1970: 2)])
+            .map(\.id), [b.id, a.id])
+    }
+
+    func testRediscoverIsStableBoundedAndExcludesReadingAndCompletedComics() {
+        let unread = (0..<80).map { comic("Series/\($0).cbz") }
+        let excluded = [comic("Reading.cbz", page: 5), comic("Finished.cbz", page: 20),
+                        comic("Unknown.cbz", page: 4, count: 0)]
+        let first = HomeRecommendations.rediscover(unread + excluded, seed: 10)
+        XCTAssertEqual(first.count, 18)
+        XCTAssertTrue(Set(first.map(\.id)).isDisjoint(with: Set(excluded.map(\.id))))
+        XCTAssertEqual(first, HomeRecommendations.rediscover(Array((unread + excluded).reversed()), seed: 10))
+        XCTAssertNotEqual(first, HomeRecommendations.rediscover(unread + excluded, seed: 11))
+        XCTAssertEqual(HomeRecommendations.rediscover([], seed: 1), [])
+        XCTAssertEqual(HomeRecommendations.rediscover(unread, seed: 1, limit: 0), [])
+    }
+
+    func testShelfOrderMigratesAndRetainsHiddenShelvesWhenMoved() {
+        let saved = "recentlyRead,invalid,recentlyRead,continueReading"
+        let order = HomeSection.ordered(saved)
+        XCTAssertEqual(order.first, .recentlyRead)
+        XCTAssertEqual(Set(order), Set(HomeSection.allCases))
+        XCTAssertEqual(order.count, HomeSection.allCases.count)
+        let moved = HomeSection.moving(.continueReading, by: -1, in: saved)
+        XCTAssertEqual(HomeSection.ordered(moved).first, .continueReading)
+        XCTAssertEqual(HomeSection.moving(.continueReading, by: -1, in: moved), moved)
+    }
+
+    @MainActor
+    func testPinningRoundTripsAndFailedWritesLeaveCollectionUnchanged() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CollectionStore(directory: root)
+        let id = store.create(name: "Favorites")
+        let initial = try XCTUnwrap(store.collection(id))
+        try store.setPinned(true, in: id)
+        let saved = try XCTUnwrap(store.collection(id))
+        XCTAssertEqual(saved.pinned, true)
+        XCTAssertEqual(saved.items, initial.items)
+        XCTAssertEqual(saved.created, initial.created)
+        XCTAssertEqual(CollectionStore(directory: root).collection(id)?.pinned, true)
+        let file = root.appendingPathComponent(id + ".json")
+        let original = try Data(contentsOf: file)
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        XCTAssertThrowsError(try store.setPinned(false, in: id))
+        XCTAssertEqual(store.collection(id)?.pinned, true)
+        try FileManager.default.removeItem(at: file)
+        try original.write(to: file)
+        try store.setPinned(false, in: id)
+        XCTAssertNil(CollectionStore(directory: root).collection(id)?.pinned)
+    }
+
+    @MainActor
+    func testPinnedCollectionReturnsToHomeWithoutIntermediateCollectionsPage() {
+        let router = AppRouter(model: AppModel())
+        router.showHome()
+        router.openCollection("pinned")
+        XCTAssertEqual(router.route, .collections)
+        XCTAssertEqual(router.selectedCollection, "pinned")
+        XCTAssertTrue(router.goBack())
+        XCTAssertEqual(router.route, .library)
+        router.goForward()
+        XCTAssertEqual(router.route, .collections)
+        XCTAssertEqual(router.selectedCollection, "pinned")
     }
 }

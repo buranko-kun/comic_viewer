@@ -37,6 +37,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "48F156C07044F2E8B150830B"
+               BuildableName = "ComicViewerMobileTests.xctest"
+               BlueprintName = "ComicViewerMobileTests"
+               ReferencedContainer = "container:ComicViewer.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
    </TestAction>
    <LaunchAction

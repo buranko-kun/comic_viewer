@@ -1,8 +1,11 @@
 import Foundation
 
-private struct ArchiveFingerprint: Equatable, Sendable {
+struct ArchiveFingerprint: Equatable, Sendable {
     let size: Int64
     let modifiedAt: Date
+    let fileNumber: UInt64?
+    let systemNumber: UInt64?
+    let createdAt: Date?
 
     init?(archive: URL) {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: archive.path),
@@ -11,6 +14,9 @@ private struct ArchiveFingerprint: Equatable, Sendable {
         else { return nil }
         self.size = size.int64Value
         self.modifiedAt = modifiedAt
+        fileNumber = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value
+        systemNumber = (attributes[.systemNumber] as? NSNumber)?.uint64Value
+        createdAt = attributes[.creationDate] as? Date
     }
 }
 
@@ -65,6 +71,16 @@ actor ArchiveSessionManager {
         }
         touch(key)
         return session
+    }
+
+    /// Thumbnail requests may refer to a chapter page that has not been extracted yet.
+    func ensurePage(_ url: URL) async {
+        guard url.isFileURL, !Task.isCancelled else { return }
+        let path = url.standardizedFileURL.path
+        for session in sessions.values where path.hasPrefix(session.dir.standardizedFileURL.path + "/") {
+            _ = await session.streamer?.ensure(url)
+            return
+        }
     }
 
     /// Resolve streamed/extracted page URLs back to their archive-relative paths.

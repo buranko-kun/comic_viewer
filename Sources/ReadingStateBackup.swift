@@ -7,13 +7,14 @@ import Foundation
 /// when the same library has moved to a different root on another Mac.
 struct ReadingStateBackup: Codable {
     static let format = "ComicViewer Reading State"
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     var format: String = ReadingStateBackup.format
     var version: Int = ReadingStateBackup.currentVersion
     var exportedAt: Date = Date()
     var libraryRoots: [String]
     var entries: [Entry]
+    var onlineMigrationMarkers: [String]? = nil
 
     struct Entry: Codable {
         /// Canonical comic path at export time.
@@ -47,6 +48,7 @@ struct ReadingStateBackup: Codable {
         let items: [Item]
         let ambiguous: [Entry]
         let duplicateDestinations: Int
+        var onlineMigrationMarkers: [String] = []
 
         var remappedCount: Int {
             items.filter { $0.remapped }.count
@@ -104,8 +106,8 @@ struct ReadingStateBackup: Codable {
                 continue
             }
 
-            let canonicalPath = URL(fileURLWithPath: path).standardizedFileURL.path
-            let relatives = relativePaths(for: canonicalPath, roots: roots)
+            let canonicalPath = isOnlineKey(path) ? path : URL(fileURLWithPath: path).standardizedFileURL.path
+            let relatives = isOnlineKey(path) ? [] : relativePaths(for: canonicalPath, roots: roots)
 
             entries.append(
                 Entry(
@@ -121,7 +123,9 @@ struct ReadingStateBackup: Codable {
             version: Self.currentVersion,
             exportedAt: Date(),
             libraryRoots: roots,
-            entries: entries
+            entries: entries,
+            onlineMigrationMarkers: ((try? FileManager.default.contentsOfDirectory(atPath: CentralStore.stateDir.path)) ?? [])
+                .filter(validMigrationMarker)
         )
     }
 
@@ -150,6 +154,23 @@ struct ReadingStateBackup: Codable {
         return backup
     }
 
+    private static func validMigrationMarker(_ name: String) -> Bool {
+        let suffix = ".online-migrated"
+        guard name.hasSuffix(suffix) else { return false }
+        let hash = name.dropLast(suffix.count)
+        return hash.count == 64 && hash.allSatisfy(\.isHexDigit)
+    }
+
+    private static func isOnlineKey(_ key: String) -> Bool {
+        if key.hasPrefix("online:v1:") {
+            let raw = String(key.dropFirst("online:v1:".count))
+            return URL(string: raw).map { ["https", "http"].contains($0.scheme?.lowercased() ?? "") } ?? false
+        }
+        let parts = key.split(separator: ":")
+        return parts.count == 4 && parts[0] == "online" && parts[1] == "v2" &&
+            parts.suffix(2).allSatisfy { $0.count == 64 && $0.allSatisfy(\.isHexDigit) }
+    }
+
     /// Prepare an import without writing anything. Exact existing paths win; otherwise a unique
     /// existing path under a current library root is selected from the stored relative paths.
     static func makeImportPlan(
@@ -163,6 +184,14 @@ struct ReadingStateBackup: Codable {
         var duplicateDestinations = 0
 
         for entry in backup.entries {
+            if isOnlineKey(entry.path) {
+                if occupied.insert(entry.path).inserted {
+                    items.append(.init(entry: entry, destinationPath: entry.path, remapped: false))
+                } else {
+                    duplicateDestinations += 1
+                }
+                continue
+            }
             let original = URL(fileURLWithPath: entry.path).standardizedFileURL.path
 
             if FileManager.default.fileExists(atPath: original) {
@@ -212,7 +241,8 @@ struct ReadingStateBackup: Codable {
         return ImportPlan(
             items: items,
             ambiguous: ambiguous,
-            duplicateDestinations: duplicateDestinations
+            duplicateDestinations: duplicateDestinations,
+            onlineMigrationMarkers: (backup.onlineMigrationMarkers ?? []).filter(validMigrationMarker)
         )
     }
 
@@ -220,6 +250,9 @@ struct ReadingStateBackup: Codable {
     static func apply(_ plan: ImportPlan) -> ImportResult {
         CentralStore.ensureDirs()
 
+        for marker in plan.onlineMigrationMarkers where validMigrationMarker(marker) {
+            try? Data().write(to: CentralStore.stateDir.appendingPathComponent(marker), options: .atomic)
+        }
         var imported = 0
         var remapped = 0
 
@@ -228,7 +261,7 @@ struct ReadingStateBackup: Codable {
             state.path = item.destinationPath
 
             guard let data = try? JSONEncoder().encode(state) else { continue }
-            let key = CentralStore.key(for: URL(fileURLWithPath: item.destinationPath))
+            let key = isOnlineKey(item.destinationPath) ? item.destinationPath : CentralStore.key(for: URL(fileURLWithPath: item.destinationPath))
             let destination = CentralStore.stateURL(for: key)
             do {
                 try data.write(to: destination, options: .atomic)

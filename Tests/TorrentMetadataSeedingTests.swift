@@ -3,6 +3,68 @@ import SwiftTorrent
 @testable import ComicViewer
 
 final class TorrentMetadataSeedingTests: XCTestCase {
+    func testSeedVerificationRejectsSameLengthReplacementAndRuntimeChanges() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("book.cbz")
+        let bytes = Data((0..<600_000).map { UInt8($0 % 251) })
+        try bytes.write(to: source)
+        let created = try TorrentCreator.create(sourceURL: source, trackers: [], pieceLength: 256 * 1024)
+        let verified = try VerifiedSeedContent(info: created.info, sourceURL: source)
+        XCTAssertEqual(try verified.block(pieceIndex: 1, begin: 100, length: 16_384),
+                       bytes.subdata(in: (256 * 1024 + 100)..<(256 * 1024 + 100 + 16_384)))
+        var changed = bytes; changed[10] ^= 0xff
+        try changed.write(to: source, options: .atomic)
+        XCTAssertFalse(verified.unchanged())
+        XCTAssertThrowsError(try verified.block(pieceIndex: 1, begin: 0, length: 100), "Cached bytes must still check source identity")
+        XCTAssertThrowsError(try VerifiedSeedContent(info: created.info, sourceURL: source), "Same byte count does not prove torrent identity")
+        try bytes.write(to: source, options: .atomic)
+        XCTAssertNoThrow(try VerifiedSeedContent(info: created.info, sourceURL: source))
+    }
+
+    func testSeedPieceSpanningFilesAndMovedDirectory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let directory = root.appendingPathComponent("collection")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let a = Data(repeating: 0x41, count: 180_000), b = Data(repeating: 0x42, count: 180_000)
+        try a.write(to: directory.appendingPathComponent("a.cbz"))
+        try b.write(to: directory.appendingPathComponent("b.cbz"))
+        let created = try TorrentCreator.create(sourceURL: directory, trackers: [], pieceLength: 256 * 1024)
+        let movedParent = root.appendingPathComponent("moved")
+        try FileManager.default.createDirectory(at: movedParent, withIntermediateDirectories: true)
+        let moved = movedParent.appendingPathComponent("collection")
+        try FileManager.default.moveItem(at: directory, to: moved)
+        let verified = try VerifiedSeedContent(info: created.info, sourceURL: moved)
+        XCTAssertEqual(try verified.block(pieceIndex: 0, begin: 175_000, length: 10_000),
+                       Data(repeating: 0x41, count: 5_000) + Data(repeating: 0x42, count: 5_000))
+        try Data(repeating: 0x43, count: b.count).write(to: moved.appendingPathComponent("b.cbz"))
+        XCTAssertThrowsError(try verified.block(pieceIndex: 0, begin: 175_000, length: 10_000))
+    }
+
+    @MainActor func testServerPausesChangedSeedBeforeAdvertisingItAgain() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("book.cbz")
+        try Data(repeating: 0x41, count: 100_000).write(to: source)
+        let created = try TorrentCreator.create(sourceURL: source, trackers: [])
+        let server = TorrentSeedServer()
+        var changedHash: String?
+        server.onSourceChanged = { changedHash = $0 }
+        try await server.addSeed(info: created.info, sourceURL: source, metadata: created.infoDictionaryData)
+        try Data(repeating: 0x42, count: 100_000).write(to: source, options: .atomic)
+        await server.recheckSources()
+        XCTAssertEqual(changedHash, created.info.infoHash.description)
+        XCTAssertFalse(server.isRunning)
+        do {
+            try await server.addSeed(info: created.info, sourceURL: source, metadata: created.infoDictionaryData)
+            XCTFail("Changed source was accepted")
+        } catch { }
+    }
+
     func testExtractsExactInfoDictionaryFromTorrent() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("ComicViewerTorrentMetadataTest-\(UUID().uuidString)", isDirectory: true)

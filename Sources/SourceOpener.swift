@@ -7,6 +7,7 @@ final class SourceOpener {
     private let reader: ReaderSession
     private let archiveOpener: ArchiveOpener
     private let remoteOpener: RemoteOpener
+    private var localOpeningTask: Task<Void, Never>?
 
     private static let stateFileName = ".comicviewer.json"
     private static let legacyFileName = ".landscape-chapters.json"
@@ -21,8 +22,7 @@ final class SourceOpener {
 
     /// `startIndex` opens directly at that page (used by the chapter grid), overriding resume.
     func open(urls: [URL], startIndex: Int? = nil) {
-        archiveOpener.cancel()
-        remoteOpener.cancel()
+        cancel()
 
         let urls = urls.map(\.standardizedFileURL)
         guard let first = urls.first else { return }
@@ -45,87 +45,42 @@ final class SourceOpener {
 
         Task { await ArchiveSessionManager.shared.setCurrent(nil) }
 
-        if urls.count == 1, isDirectory(first) {
-            openFolder(
-                first,
-                initialImage: nil,
-                startIndex: startIndex
-            )
-            return
-        }
-
-        let supported = urls.filter(SupportedTypes.isSupported)
-        guard !supported.isEmpty else {
-            reader.finishOpening()
-            return
-        }
-
-        if supported.count == 1 {
-            openFolder(
-                supported[0].deletingLastPathComponent(),
-                initialImage: supported[0]
-            )
-        } else {
-            // An explicit multi-file selection: use exactly those, with no folder scan / resume.
-            reader.beginComic(
-                items: FileScanner.sorted(supported),
-                folder: supported.first?.deletingLastPathComponent(),
-                comicKey: nil,
-                legacyStateURLs: [],
-                initialImage: nil,
-                start: 0
-            )
+        localOpeningTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { () -> (pages: [URL], folder: URL?, initial: URL?, start: Int?) in
+                if urls.count == 1, (try? first.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    let direct = FileScanner.scan(first)
+                    return (direct.isEmpty ? FileScanner.scanRecursive(first) : direct, first, nil, startIndex)
+                }
+                let supported = urls.filter(SupportedTypes.isSupported)
+                if supported.count == 1 {
+                    let folder = supported[0].deletingLastPathComponent()
+                    let direct = FileScanner.scan(folder)
+                    return (direct.isEmpty ? FileScanner.scanRecursive(folder) : direct, folder, supported[0], nil)
+                }
+                return (FileScanner.sorted(supported), supported.first?.deletingLastPathComponent(), nil, 0)
+            }
+            let prepared = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
+            guard let self, !Task.isCancelled, reader.openGeneration == generation else { return }
+            guard !prepared.pages.isEmpty else { reader.finishOpening(); return }
+            let key = (urls.count == 1 || prepared.initial != nil) ? prepared.folder.map { CentralStore.key(for: $0) } : nil
+            let legacy = key == nil ? [] : prepared.folder.map {
+                [$0.appendingPathComponent(Self.stateFileName), $0.appendingPathComponent(Self.legacyFileName)]
+            } ?? []
+            reader.beginComic(items: prepared.pages, folder: prepared.folder, comicKey: key,
+                legacyStateURLs: legacy, initialImage: prepared.initial, start: prepared.start)
         }
     }
 
     /// Open a library remote issue, optionally at a specific page.
     func openRemote(_ comic: Comic, startIndex: Int? = nil) {
+        localOpeningTask?.cancel(); localOpeningTask = nil
         archiveOpener.cancel()
         remoteOpener.openRemote(comic, startIndex: startIndex)
     }
 
-    // MARK: Local sources
-
-    /// Load a folder as a comic. If `initialImage` is given, start there unless it is the first
-    /// page and a resume point exists.
-    private func openFolder(
-        _ dir: URL,
-        initialImage: URL?,
-        startIndex: Int? = nil
-    ) {
-        var scanned = FileScanner.scan(dir)
-        if scanned.isEmpty {
-            scanned = FileScanner.scanRecursive(dir)
-        }
-
-        guard !scanned.isEmpty else {
-            reader.finishOpening()
-            return
-        }
-
-        let legacy = [
-            dir.appendingPathComponent(Self.stateFileName),
-            dir.appendingPathComponent(Self.legacyFileName)
-        ]
-
-        reader.beginComic(
-            items: scanned,
-            folder: dir,
-            comicKey: CentralStore.key(for: dir),
-            legacyStateURLs: legacy,
-            initialImage: initialImage,
-            start: startIndex
-        )
-    }
-
-    // MARK: Helpers
-
-    private func isDirectory(_ url: URL) -> Bool {
-        (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
-    }
-
     /// Cancel opener-owned work. Each specialized opener owns its own asynchronous work.
     func cancel() {
+        localOpeningTask?.cancel(); localOpeningTask = nil
         archiveOpener.cancel()
         remoteOpener.cancel()
     }

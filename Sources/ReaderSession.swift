@@ -24,6 +24,7 @@ final class ReaderSession {
     private(set) var comicTitle: String?
 
     var items: [URL] { navigation.items }
+    var isLocalSource: Bool { !source.isRemote && items.first?.isFileURL == true }
     var index: Int { navigation.index }
     var chapters: Set<String> { navigation.chapters }
     var chapterNames: [String: String] { navigation.chapterNames }
@@ -50,7 +51,7 @@ final class ReaderSession {
 
     /// Whether the current comic is rendered in rotated landscape mode.
     var readingPortrait: Bool {
-        manualRotate ?? ReaderSettings.shared.defaultView.rotated
+        manualRotate ?? (ComicFormatStore.shared.isHorizontal(comicKey) ? false : ReaderSettings.shared.defaultView.rotated)
     }
 
     /// Stable library/state key for the currently opened comic.
@@ -101,12 +102,31 @@ final class ReaderSession {
         source = .local(streamer: streamer)
     }
 
+    func setOfflinePages(_ pages: [URL: URL]) {
+        source = .offline(pages: pages)
+    }
+
+    func applyComicFormatPreference() {
+        orientationProbeTask?.cancel(); orientationProbeTask = nil
+        manualRotate = nil
+    }
+
     @discardableResult
     func toggleReadingRotation() -> String {
         orientationProbeTask?.cancel()
         orientationProbeTask = nil
         manualRotate = !readingPortrait
         return readingPortrait ? "Vertical (pages rotated)" : "Horizontal (as-is)"
+    }
+
+    @discardableResult
+    func toggleDefaultReadingRotation() -> String {
+        orientationProbeTask?.cancel()
+        orientationProbeTask = nil
+        let settings = ReaderSettings.shared
+        settings.defaultView = settings.defaultView == .horizontal ? .vertical : .horizontal
+        manualRotate = nil
+        return "Default rotation: \(settings.defaultView.label)"
     }
 
     /// Shared setup used by folder, archive and multi-file opens.
@@ -129,7 +149,7 @@ final class ReaderSession {
             folder: newFolder
         )
 
-        if let first = items.first, first.isFileURL, let info = ImageLoader.probe(first) {
+        if let first = items.first, let local = source.localURL(for: first), let info = ImageLoader.probe(local) {
             pagesLandscape = !info.isPortrait
         } else {
             pagesLandscape = true
@@ -198,12 +218,25 @@ final class ReaderSession {
 
     // MARK: Loading
 
+    /// Load a nearby scrolling page through the active archive/offline/source transport without
+    /// changing the selected page or recording progress for a page the user hasn't reached.
+    func continuousPage(at page: Int, maxPixel: Int) async -> DisplayImage? {
+        guard items.indices.contains(page) else { return nil }
+        let generation = openSeq, url = items[page], source = source
+        let image = await source.loadVisiblePage(primary: url, maxPixel: maxPixel, cache: cache)
+        guard !Task.isCancelled, generation == openSeq else { return nil }
+        return image
+    }
+
     func retryPage() {
         guard canRetryPage else { return }
         reload()
     }
 
+    func refreshPage() { reload() }
+
     private func reload() {
+        let requestedAt = ReaderPerformance.now()
         guard items.indices.contains(index) else {
             current = nil
             return
@@ -225,6 +258,9 @@ final class ReaderSession {
             let signpost = ReaderPerformance.begin("Reader Page Load")
             defer { ReaderPerformance.end("Reader Page Load", signpost) }
 
+            // Resolve a cold series default before publishing the first visible page.
+            if let comicKey { await ComicFormatStore.shared.load(comicKey) }
+            guard !Task.isCancelled, token == loadToken else { return }
             let img = await source.loadVisiblePage(
                 primary: url,
                 maxPixel: maxPixel,
@@ -232,6 +268,7 @@ final class ReaderSession {
             )
 
             guard !Task.isCancelled, token == loadToken else { return }
+            ReaderPerformance.metric("reader_page_ready", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
             isLoadingPage = false
             current = img
             renderTick &+= 1
@@ -247,6 +284,7 @@ final class ReaderSession {
             failedURL = (img == nil) ? url : nil
 
             if source.isRemote,
+               !ComicFormatStore.shared.isHorizontal(comicKey),
                manualRotate == nil,
                orientationProbeTask == nil,
                let firstURL = items.first {
@@ -347,17 +385,43 @@ final class ReaderSession {
         saveState()
     }
 
+    func recordReadingActivity(seconds: TimeInterval) {
+        stateStore.recordActivity(seconds: seconds, page: index)
+        scheduleSaveState()
+    }
+    func relocatePersistence(to key: String) {
+        stateStore.relocateDestination(to: key)
+        comicKey = key
+        saveState()
+    }
+
     func flushState() { stateStore.flush() }
+
+    func resetReading(removingChapters: Bool = false) {
+        guard !items.isEmpty, !isOpening else { return }
+        var state = navigation.makeState(comicKey: comicKey)
+        state.lastPage = nil
+        state.lastIndex = nil
+        if removingChapters { state.chapters = []; state.chapterNames = [:] }
+        navigation.loadState(state)
+        navigation.first()
+        stateStore.resetReading(state)
+        reload()
+    }
 
     // MARK: Per-comic state persistence
 
     private func loadState() {
         let result = stateStore.load()
         navigation.loadState(result.state)
+        if let comicKey {
+            ComicFormatStore.shared.remember(result.state?.horizontalFormat, for: comicKey)
+            Task { await ComicFormatStore.shared.load(comicKey) }
+        }
 
         if result.migratedFromLegacy {
-            saveState()
-            stateStore.removeLegacyStateFiles()
+            let migrated = saveState()
+            if migrated.succeeded { stateStore.removeLegacyStateFiles() }
         }
     }
 
@@ -367,7 +431,8 @@ final class ReaderSession {
         )
     }
 
-    private func saveState() {
+    @discardableResult
+    private func saveState() -> ReaderStateStore.SaveResult {
         stateStore.save(
             navigation.makeState(comicKey: comicKey)
         )

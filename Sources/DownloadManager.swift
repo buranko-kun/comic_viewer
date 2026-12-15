@@ -18,6 +18,14 @@ final class DownloadManager {
         var status: Status
         let added: Date
         var errorMessage: String? = nil
+        var completedPages: Int? = nil
+        var totalPages: Int? = nil
+        var isOffline: Bool { item.remoteComic?.canRead == true && item.remoteComic?.opensCatalog != true }
+    }
+
+    private struct CompletedDownload: Codable, Equatable, Sendable {
+        var path: String
+        var volumeUUID: String?
     }
 
     static let maxConcurrent = 2                    // simultaneous downloads; rest queue
@@ -27,8 +35,128 @@ final class DownloadManager {
     /// In-flight download tasks, keyed by job id, so a job can be cancelled.
     private var tasks: [String: Task<Void, Never>] = [:]
     private var generations: [String: UUID] = [:]
+    private let defaults: UserDefaults
+    private static let downloadedPathsKey = "completedComicDownloadPaths.v2"
+    private static let legacyDownloadedPathsKey = "completedComicDownloadPaths"
+    private var downloadedPaths: [String: CompletedDownload]
+    private var unavailableDownloadIDs = Set<String>()
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let data = defaults.data(forKey: Self.downloadedPathsKey),
+           let saved = try? JSONDecoder().decode([String: CompletedDownload].self, from: data) {
+            downloadedPaths = saved
+        } else {
+            let legacy = defaults.dictionary(forKey: Self.legacyDownloadedPathsKey) as? [String: String] ?? [:]
+            downloadedPaths = legacy.mapValues { path in
+                let url = URL(fileURLWithPath: path)
+                let volumeUUID = FileManager.default.fileExists(atPath: path) ? Self.volumeUUID(for: url) : nil
+                return CompletedDownload(path: path, volumeUUID: volumeUUID)
+            }
+            persistCompletedDownloads()
+        }
+        unavailableDownloadIDs = Set(downloadedPaths.compactMap { id, record in
+            Self.isAvailable(record) ? nil : id
+        })
+        jobs = OfflineComicStore.shared.entries.map {
+            Job(id: $0.comic.id, item: CollectionItem(remote: $0.comic), status: .done, added: $0.savedAt)
+        }
+    }
 
     func status(forItem id: String) -> Status { jobs.first { $0.id == id }?.status ?? .idle }
+
+    /// Grid rendering uses the recorded completion state, without walking download folders.
+    func hasCompletedDownload(for item: CollectionItem) -> Bool {
+        switch status(forItem: item.id) {
+        case .idle, .done: return downloadedPaths[item.id] != nil
+        default: return false
+        }
+    }
+
+    func refreshCompletedDownloads() async {
+        let recorded = downloadedPaths
+        let unavailable = await Task.detached(priority: .utility) {
+            Set(recorded.compactMap { id, record in Self.isAvailable(record) ? nil : id })
+        }.value
+        guard !Task.isCancelled else { return }
+        unavailableDownloadIDs = unavailable
+    }
+
+    func isUnavailableDownload(for item: CollectionItem) -> Bool {
+        downloadedPaths[item.id] != nil && unavailableDownloadIDs.contains(item.id)
+    }
+
+    func forgetCompletedDownload(for item: CollectionItem) {
+        downloadedPaths[item.id] = nil
+        unavailableDownloadIDs.remove(item.id)
+        jobs.removeAll { $0.id == item.id && $0.status == .done }
+        persistCompletedDownloads()
+    }
+
+    /// Use the actual finished destination, including custom folders and extracted bundles.
+    /// Older downloads can be recovered from an unambiguous local library match.
+    func downloadedURL(for item: CollectionItem, libraryComics: [Comic]) -> URL? {
+        guard item.kind == .online, item.remoteComic?.canRead != true else { return nil }
+        switch status(forItem: item.id) {
+        case .queued, .downloading, .failed, .needsBrowser: return nil
+        case .idle, .done: break
+        }
+        if let record = downloadedPaths[item.id] {
+            if Self.isAvailable(record) {
+                unavailableDownloadIDs.remove(item.id)
+                let destination = URL(fileURLWithPath: record.path)
+                return FileScanner.soleArchive(in: destination) ?? destination
+            }
+            unavailableDownloadIDs.insert(item.id)
+            return nil
+        }
+        // Some plugins use the same ID for a post's listing card and its download detail.
+        // Only an exact completed download may override a navigable catalog card.
+        guard item.remoteComic?.opensCatalog != true else { return nil }
+        let title = Self.matchingTitle(item.title)
+        guard !title.isEmpty else { return nil }
+        let matches = libraryComics.filter {
+            !$0.isRemote && Self.matchingTitle($0.title) == title
+                && FileManager.default.fileExists(atPath: $0.url.path)
+        }
+        guard matches.count == 1 else { return nil }
+        recordCompletedDownload(matches[0].url, forItem: item.id)
+        return matches[0].url
+    }
+
+    func recordCompletedDownload(_ url: URL, forItem id: String) {
+        downloadedPaths[id] = CompletedDownload(path: url.standardizedFileURL.path, volumeUUID: Self.volumeUUID(for: url))
+        unavailableDownloadIDs.remove(id)
+        persistCompletedDownloads()
+        setStatus(id, .done)
+    }
+
+    private func persistCompletedDownloads() {
+        guard let data = try? JSONEncoder().encode(downloadedPaths) else { return }
+        defaults.set(data, forKey: Self.downloadedPathsKey)
+    }
+
+    private nonisolated static func volumeUUID(for url: URL) -> String? {
+        var candidate = url.deletingLastPathComponent().standardizedFileURL
+        while true {
+            if let values = try? candidate.resourceValues(forKeys: [.volumeUUIDStringKey]),
+               let value = values.volumeUUIDString { return value }
+            let parent = candidate.deletingLastPathComponent()
+            if parent == candidate { return nil }
+            candidate = parent
+        }
+    }
+
+    private nonisolated static func isAvailable(_ record: CompletedDownload) -> Bool {
+        guard FileManager.default.fileExists(atPath: record.path) else { return false }
+        guard let expected = record.volumeUUID else { return true }
+        return volumeUUID(for: URL(fileURLWithPath: record.path)) == expected
+    }
+
+    private static func matchingTitle(_ title: String) -> String {
+        TitleCleaner.clean(title).lowercased()
+            .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
+    }
 
     var isDownloading: Bool {
         jobs.contains { if case .downloading = $0.status { return true } else { return false } }
@@ -47,6 +175,7 @@ final class DownloadManager {
     /// or downloading. Newly enqueued jobs go to the front and the queue is pumped.
     func download(_ item: CollectionItem) {
         guard item.kind == .online else { return }
+        if let comic = item.remoteComic, OfflineComicStore.shared.entry(for: comic) != nil { return }
         let id = item.id
         if let existing = jobs.first(where: { $0.id == id }) {
             switch existing.status {
@@ -56,6 +185,25 @@ final class DownloadManager {
         }
         jobs.insert(Job(id: id, item: item, status: .queued, added: Date()), at: 0)
         pump()
+        if item.remoteComic?.canRead == true { AppNoticeCenter.shared.show("Queued for offline reading: \(item.title)") }
+    }
+
+    func removeOffline(_ entry: OfflineComicStore.Entry) {
+        do {
+            let localPages = OfflineComicStore.shared.localPages(for: entry)
+            try OfflineComicStore.shared.remove(entry)
+            Task { for page in localPages { await ThumbnailCache.shared.invalidate(page) } }
+            cancel(entry.comic.id)
+            if let url = entry.comic.pageURL,
+               AppModel.shared.currentComicKey == entry.comic.readingKey {
+                AppModel.shared.openRemote(Comic(url: url, series: entry.comic.series ?? entry.comic.title,
+                    isArchive: false, coverURL: entry.comic.coverURL, pageCount: entry.resources.count,
+                    progress: nil, chapterCount: 0, metaTitle: entry.comic.title, tooltip: nil,
+                    remotePages: entry.resources.map { PluginResourceRegistry.shared.boundURL(for: $0) }, onlineIdentity: entry.comic.onlineIdentity),
+                    startIndex: AppModel.shared.index)
+            }
+            AppNoticeCenter.shared.show("Offline copy removed: \(entry.comic.title)")
+        } catch { AppNoticeCenter.shared.show("Couldn't remove offline copy: \(error.localizedDescription)") }
     }
 
     /// Retry a finished/failed job using its stored item.
@@ -71,6 +219,15 @@ final class DownloadManager {
         tasks[id] = nil
         jobs.removeAll { $0.id == id }
         pump()
+    }
+
+    /// Quit cancels every active transfer without starting another queued job.
+    func cancelAll() {
+        generations.removeAll()
+        let running = Array(tasks.values)
+        tasks.removeAll()
+        for task in running { task.cancel() }
+        jobs.removeAll { if case .done = $0.status { return false }; return true }
     }
 
     /// Remove all finished/failed/needs-browser jobs from the list (leaves active ones running).
@@ -99,12 +256,36 @@ final class DownloadManager {
     private func start(_ id: String) {
         guard let item = jobs.first(where: { $0.id == id })?.item else { return }
         setStatus(id, .downloading(nil))
-        let destinationFolder = destinationFolder(for: item.title)
         let generation = UUID()
         generations[id] = generation
         tasks[id] = Task { @MainActor in
             defer { if generations[id] == generation { tasks[id] = nil; pump() } }   // free the slot and advance the queue, always
 
+            if let comic = item.remoteComic, comic.canRead, !comic.opensCatalog {
+                do {
+                    guard let pluginID = comic.sourceID, let plugin = SourcePluginStore.shared.plugin(id: pluginID), plugin.enabled else {
+                        throw OfflineComicStore.StoreError.invalidIssue
+                    }
+                    let resources = try await SourcePluginRuntime.shared.pageResources(for: plugin, comic: comic)
+                    try Task.checkCancellation()
+                    try await OfflineComicStore.shared.download(comic, resources: resources, onProgress: { completed, total in
+                        guard self.generations[id] == generation, let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
+                        self.jobs[index].completedPages = completed
+                        self.jobs[index].totalPages = total
+                        self.setStatus(id, .downloading(Double(completed) / Double(total)))
+                    })
+                    guard !Task.isCancelled, generations[id] == generation else { return }
+                    setStatus(id, .done)
+                    AppNoticeCenter.shared.show("Available offline: \(item.title)")
+                } catch {
+                    guard !Task.isCancelled, generations[id] == generation else { return }
+                    if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index].errorMessage = error.localizedDescription }
+                    setStatus(id, .failed)
+                }
+                return
+            }
+
+            let destinationFolder = destinationFolder(for: item.title)
             var mirrorStrings = item.mirrors
             if mirrorStrings.isEmpty { mirrorStrings = await MirrorStore.shared.mirrors(forLink: item.page) }
             guard !Task.isCancelled else { return }
@@ -131,7 +312,7 @@ final class DownloadManager {
                             _ = await ArchiveCover.preserveThumbnail(for: downloadedURL)
                         }
                     }
-                    setStatus(id, .done)
+                    recordCompletedDownload(downloadedURL, forItem: id)
                     let destinationMessage = DownloadDestinationStore.shared.isCustom
                         ? "Downloaded: \(item.title)"
                         : "Downloaded to Library: \(item.title)"
@@ -163,7 +344,15 @@ final class DownloadManager {
         let fm = FileManager.default
 
         let tempURL: URL
-        if url.isFileURL { tempURL = url }
+        if url.isFileURL {
+            tempURL = try TemporaryWorkStore.shared.makeURL(beside: destinationFolder, extension: "part")
+            do { try fm.copyItem(at: url, to: tempURL) }
+            catch {
+                try? fm.removeItem(at: tempURL)
+                TemporaryWorkStore.shared.release(tempURL)
+                throw error
+            }
+        }
         else {
             var request = URLRequest(url: url)
             request.timeoutInterval = 60
@@ -176,17 +365,26 @@ final class DownloadManager {
                     request.setValue(safe?.url?.absoluteString, forHTTPHeaderField: "Referer")
                 }
             }
-            tempURL = try await transfer(request, onProgress: onProgress)
+            tempURL = try await transfer(request, destinationFolder: destinationFolder, onProgress: onProgress)
         }
-        defer { if !url.isFileURL { try? fm.removeItem(at: tempURL) } }
+        defer {
+            try? fm.removeItem(at: tempURL)
+            TemporaryWorkStore.shared.release(tempURL)
+        }
         try Task.checkCancellation()
         let handle = try FileHandle(forReadingFrom: tempURL)
         defer { try? handle.close() }
         let prefix = try handle.read(upToCount: 512) ?? Data()
         let detected = try DownloadValidationError.archiveExtension(prefix)
+        if detected != "pdf" {
+            let valid = await Task.detached(priority: .utility) {
+                ArchiveExtractor.isReadableComicArchive(tempURL)
+            }.value
+            guard valid else { throw DownloadValidationError.invalidFile }
+        }
         let dest = destinationURL(title: title, ext: detected, folder: destinationFolder)
-        if url.isFileURL { try fm.copyItem(at: tempURL, to: dest) }
-        else { try fm.moveItem(at: tempURL, to: dest) }
+        // Staging lives beside the destination: the final rename cannot leave a half-copied book.
+        try fm.moveItem(at: tempURL, to: dest)
 
         return await Task.detached(priority: .utility) {
             // If the downloaded archive is a bundle of nested comics (no page images at the top level),
@@ -205,11 +403,17 @@ final class DownloadManager {
         }.value
     }
 
-    private static func transfer(_ request: URLRequest,
+    private static func transfer(_ request: URLRequest, destinationFolder: URL,
                                  onProgress: @escaping @Sendable (Double?) -> Void) async throws -> URL {
         for attempt in 0..<3 {
             do {
-                let (url, response) = try await URLSession.shared.download(for: request, delegate: ProgressDelegate(onProgress: onProgress))
+                let delegate = try ProgressDelegate(destinationFolder: destinationFolder, onProgress: onProgress)
+                let configuration = URLSessionConfiguration.default
+                configuration.urlCache = nil
+                configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+                let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+                defer { session.finishTasksAndInvalidate() }
+                let (url, response) = try await delegate.download(request, using: session)
                 if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
                     try? FileManager.default.removeItem(at: url)
                     throw DownloadValidationError.http(http.statusCode)
@@ -259,24 +463,107 @@ final class DownloadManager {
 }
 
 /// Reports progress without rejecting valid small comics.
-private final class ProgressDelegate: NSObject, URLSessionTaskDelegate, URLSessionDownloadDelegate {
+private final class ProgressDelegate: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     let onProgress: @Sendable (Double?) -> Void
-    init(onProgress: @escaping @Sendable (Double?) -> Void) {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
+    private var task: URLSessionDataTask?
+    private var cancelled = false
+    private let stagedURL: URL
+    private var handle: FileHandle?
+    private var response: URLResponse?
+    private var received: Int64 = 0
+    init(destinationFolder: URL, onProgress: @escaping @Sendable (Double?) -> Void) throws {
         self.onProgress = onProgress
-    }
-
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
-                    totalBytesExpectedToWrite total: Int64) {
-        if total > 0 {
-            onProgress(min(1, Double(totalBytesWritten) / Double(total)))
-        } else {
-            onProgress(nil)   // unknown length → indeterminate
+        stagedURL = try TemporaryWorkStore.shared.makeURL(beside: destinationFolder, extension: "part")
+        guard FileManager.default.createFile(atPath: stagedURL.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            TemporaryWorkStore.shared.release(stagedURL)
+            throw CocoaError(.fileWriteUnknown)
+        }
+        do { handle = try FileHandle(forWritingTo: stagedURL) }
+        catch {
+            try? FileManager.default.removeItem(at: stagedURL)
+            TemporaryWorkStore.shared.release(stagedURL)
+            throw error
         }
     }
 
-    func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
-                    didFinishDownloadingTo location: URL) { /* handled by async return */ }
+    func download(_ request: URLRequest, using session: URLSession) async throws -> (URL, URLResponse) {
+        // The async convenience API takes over download delegate callbacks. Use a
+        // delegate-backed task so didWriteData is delivered throughout the transfer.
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { continuation in
+                lock.lock()
+                if cancelled {
+                    lock.unlock()
+                    try? FileManager.default.removeItem(at: stagedURL)
+                    continuation.resume(throwing: CancellationError())
+                } else {
+                    self.continuation = continuation
+                    let task = session.dataTask(with: request)
+                    self.task = task
+                    task.resume()
+                    lock.unlock()
+                }
+            }
+        } onCancel: {
+            self.lock.lock()
+            self.cancelled = true
+            let task = self.task
+            self.lock.unlock()
+            task?.cancel()
+            self.finish(.failure(CancellationError()))
+        }
+    }
+
+    private func finish(_ result: Result<(URL, URLResponse), Error>) {
+        lock.lock()
+        let continuation = self.continuation
+        self.continuation = nil
+        self.task = nil
+        try? handle?.close()
+        handle = nil
+        lock.unlock()
+        if case .failure = result {
+            try? FileManager.default.removeItem(at: stagedURL)
+            TemporaryWorkStore.shared.release(stagedURL)
+        }
+        continuation?.resume(with: result)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask,
+                    didReceive response: URLResponse, completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
+        if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
+            finish(.failure(DownloadValidationError.http(http.statusCode)))
+            completionHandler(.cancel)
+            return
+        }
+        self.response = response
+        completionHandler(.allow)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        lock.lock()
+        guard let handle else { lock.unlock(); return }
+        do {
+            try handle.write(contentsOf: data)
+            received += Int64(data.count)
+            let length = response?.expectedContentLength ?? -1
+            let fraction = length > 0 ? min(1, Double(received) / Double(length)) : nil
+            lock.unlock()
+            onProgress(fraction)
+        } catch {
+            lock.unlock()
+            dataTask.cancel()
+            finish(.failure(error))
+        }
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if let error { finish(.failure(error)) }
+        else if let response { finish(.success((stagedURL, response))) }
+        else { finish(.failure(URLError(.badServerResponse))) }
+    }
 }
 
 enum DownloadValidationError: LocalizedError {
@@ -295,7 +582,7 @@ enum DownloadValidationError: LocalizedError {
         case .http(429): return "The download host is rate limiting requests. Wait before retrying."
         case .http(let code): return "The download host returned HTTP \(code)."
         case .webpage: return "The mirror returned a webpage instead of a comic archive. Open it in your browser."
-        case .invalidFile: return "The response is not a supported ZIP, RAR, 7z, or PDF file. Try another mirror."
+        case .invalidFile: return "The download is damaged or isn't a readable comic archive or PDF. Try another mirror."
         }
     }
     static func archiveExtension(_ prefix: Data) throws -> String {

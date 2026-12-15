@@ -22,7 +22,7 @@ actor ImageCache {
     ///
     /// A detached task performs the actual ImageIO decode so independent pages can decode in
     /// parallel without serializing on this actor. Requests for the same URL share that task.
-    func image(for url: URL, maxPixel: Int) async -> DisplayImage? {
+    func image(for url: URL, maxPixel: Int, priority: TaskPriority = .userInitiated) async -> DisplayImage? {
         if let hit = store[url] {
             touch(url)
             ReaderPerformance.event("image_cache hit bytes=\(totalBytes) items=\(store.count)")
@@ -35,7 +35,7 @@ actor ImageCache {
         }
 
         ReaderPerformance.event("image_cache miss")
-        let task = Task.detached(priority: .userInitiated) {
+        let task = Task.detached(priority: priority) {
             ImageLoader.decodeDisplay(url, maxPixel: maxPixel)
         }
         inFlight[url] = task
@@ -58,6 +58,7 @@ actor ImageCache {
     /// The cache is budgeted by decoded bitmap bytes rather than page count. Large pages therefore
     /// consume proportionally more of the budget and evict older pages sooner.
     func prefetch(_ urls: [URL], maxPixel: Int) async {
+        guard !Task.isCancelled else { return }
         let targets = urls.filter {
             store[$0] == nil && inFlight[$0] == nil
         }
@@ -75,7 +76,8 @@ actor ImageCache {
             for index in 0..<initialCount {
                 let url = targets[index]
                 group.addTask {
-                    await self.image(for: url, maxPixel: maxPixel) != nil
+                    guard !Task.isCancelled else { return false }
+                    return await self.image(for: url, maxPixel: maxPixel, priority: .utility) != nil
                 }
                 nextIndex += 1
             }
@@ -83,11 +85,12 @@ actor ImageCache {
             while let result = await group.next() {
                 if result { decoded += 1 }
 
-                guard nextIndex < targets.count else { continue }
+                guard !Task.isCancelled, nextIndex < targets.count else { continue }
 
                 let url = targets[nextIndex]
                 group.addTask {
-                    await self.image(for: url, maxPixel: maxPixel) != nil
+                    guard !Task.isCancelled else { return false }
+                    return await self.image(for: url, maxPixel: maxPixel, priority: .utility) != nil
                 }
                 nextIndex += 1
             }
@@ -128,7 +131,7 @@ actor ImageCache {
         // single cache entry rather than immediately evicting it; this bounds the cache to the
         // current oversized page instead of causing an endless decode/evict/decode loop.
         if newCost > maxBytes {
-            for victim in order.dropFirst() {
+            for victim in order where victim != url {
                 remove(victim)
             }
             ReaderPerformance.event(

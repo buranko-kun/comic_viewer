@@ -6,7 +6,7 @@ struct CatalogSource: Identifiable, Hashable, Codable {
     var id: String { url.absoluteString }
 }
 
-struct RemoteComic: Identifiable, Hashable, Codable {
+struct RemoteComic: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let title: String
     let description: String?
@@ -27,6 +27,13 @@ struct RemoteComic: Identifiable, Hashable, Codable {
     /// Plugin sources can resolve the card into page image URLs and open it directly in the reader.
     var canRead: Bool = false
     var coverResource: PluginResourceRequest? = nil
+
+    var onlineIdentity: OnlineIssueIdentity? {
+        sourceID.map { OnlineIssueIdentity(sourceID: $0, issueID: id) }
+    }
+    var readingKey: String {
+        onlineIdentity?.key ?? pageURL.map { CentralStore.key(for: $0) } ?? id
+    }
 
     var coverRequest: PluginResourceRequest? { coverResource ?? coverURL.map { PluginResourceRegistry.shared.request(for: $0) } }
 
@@ -57,14 +64,29 @@ struct RemoteCatalog: Codable {
     let childCatalogs: [ChildCatalog]
     /// Additional batches loaded automatically, rather than displayed as folders.
     var continuationURL: URL? = nil
+    /// Last successful catalog check, in Unix seconds. Partial/failed updates keep the old value.
+    var lastSyncedAt: Double? = nil
+    /// First successful observation time for each comic ID in this catalog.
+    /// Optional so snapshots saved by older app versions continue to decode.
+    var firstSeenAt: [String: Double]? = nil
 
     func merging(_ batch: RemoteCatalog) -> RemoteCatalog {
-        var comicIDs = Set(comics.map(\.id))
+        var mergedComics = comics
+        var comicIndexes = Dictionary(comics.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
+        for comic in batch.comics {
+            if let index = comicIndexes[comic.id] { mergedComics[index] = comic }
+            else { comicIndexes[comic.id] = mergedComics.count; mergedComics.append(comic) }
+        }
         var folderIDs = Set(childCatalogs.map(\.id))
+        var firstSeen = firstSeenAt ?? [:]
+        for comic in batch.comics where firstSeen[comic.id] == nil {
+            firstSeen[comic.id] = batch.firstSeenAt?[comic.id] ?? Date().timeIntervalSince1970
+        }
         return RemoteCatalog(name: name, sourceURL: sourceURL, sourceID: sourceID,
-            comics: comics + batch.comics.filter { comicIDs.insert($0.id).inserted },
+            comics: mergedComics,
             childCatalogs: childCatalogs + batch.childCatalogs.filter { folderIDs.insert($0.id).inserted },
-            continuationURL: batch.continuationURL)
+            continuationURL: batch.continuationURL, lastSyncedAt: batch.lastSyncedAt ?? lastSyncedAt,
+            firstSeenAt: firstSeen)
     }
 
     struct ChildCatalog: Identifiable, Hashable, Codable {
@@ -72,5 +94,159 @@ struct RemoteCatalog: Codable {
         let url: URL
         var sourceID: String? = nil
         var id: String { (sourceID ?? "catalog") + ":" + url.absoluteString }
+    }
+}
+
+/// Prepared once per catalog revision. The tie-break order is independent of the query, so
+/// searches can append matches into relevance buckets without re-sorting thousands of titles.
+struct CatalogSearchIndex: Sendable {
+    enum Mode: Sendable { case browse, unified }
+    private struct Row: Sendable {
+        let title: String
+        let series: String?
+        let titleLength: Int
+        let ordinal: Int
+    }
+    private let rows: [Row]
+    private let comics: [RemoteComic]
+
+    init(comics: [RemoteComic]) throws {
+        self.comics = comics
+        var prepared: [Row] = []
+        prepared.reserveCapacity(comics.count)
+        for (ordinal, comic) in comics.enumerated() {
+            if ordinal.isMultiple(of: 64) { try Task.checkCancellation() }
+            prepared.append(Row(title: SearchRank.normalize(comic.title),
+                series: comic.series.map(SearchRank.normalize), titleLength: comic.title.count, ordinal: ordinal))
+        }
+        var comparisons = 0
+        rows = try prepared.sorted { a, b in
+            comparisons += 1
+            if comparisons.isMultiple(of: 256) { try Task.checkCancellation() }
+            if a.titleLength != b.titleLength { return a.titleLength < b.titleLength }
+            let order = comics[a.ordinal].title.localizedStandardCompare(comics[b.ordinal].title)
+            return order == .orderedSame ? a.ordinal < b.ordinal : order == .orderedAscending
+        }
+    }
+
+    func results(query: String, mode: Mode, mustReadOnly: Bool = false) throws -> [RemoteComic] {
+        try Task.checkCancellation()
+        let normalized = SearchRank.normalize(query)
+        guard !normalized.isEmpty else { return [] }
+        var buckets: [Int: [RemoteComic]] = [:]
+        for (index, row) in rows.enumerated() {
+            if index.isMultiple(of: 64) { try Task.checkCancellation() }
+            let comic = comics[row.ordinal]
+            if mustReadOnly && !comic.mustRead { continue }
+            let titleMatches = row.title.contains(normalized)
+            let seriesMatches = row.series?.contains(normalized) == true
+            var score: Int
+            switch mode {
+            case .unified:
+                guard titleMatches || seriesMatches else { continue }
+                score = titleMatches ? SearchRank.score(normalizedTitle: row.title, normalizedQuery: normalized) : 20
+            case .browse:
+                let extraMatches = !titleMatches && !seriesMatches && (
+                    comic.description?.range(of: query, options: .caseInsensitive) != nil
+                        || comic.metadata.values.contains { $0.range(of: query, options: .caseInsensitive) != nil })
+                guard titleMatches || seriesMatches || extraMatches else { continue }
+                score = SearchRank.score(normalizedTitle: row.title, normalizedQuery: normalized)
+                if score <= 10 {
+                    score = row.series.map { SearchRank.score(normalizedTitle: $0, normalizedQuery: normalized) >= 60 ? 20 : 10 } ?? 10
+                }
+            }
+            buckets[score, default: []].append(comic)
+        }
+        try Task.checkCancellation()
+        return buckets.keys.sorted(by: >).flatMap { buckets[$0] ?? [] }
+    }
+}
+
+/// Actor isolation keeps indexing/filtering away from UI evaluation. Bounded catalog snapshots
+/// are replaced on revision changes; cancellation stops obsolete typing/search work promptly.
+actor CatalogSearchCache {
+    static let shared = CatalogSearchCache()
+    private struct RecentResult {
+        let query: String
+        let mode: CatalogSearchIndex.Mode
+        let mustReadOnly: Bool
+        let comics: [RemoteComic]
+    }
+    private struct CachedIndex {
+        let revision: String
+        let index: CatalogSearchIndex
+        var recent: [RecentResult] = []
+    }
+    private var indexes: [String: CachedIndex] = [:]
+    private var order: [String] = []
+    private let capacity: Int
+    private(set) var buildCount = 0
+    var cachedCatalogCount: Int { indexes.count }
+
+    init(capacity: Int = 3) { self.capacity = max(1, capacity) }
+
+    func search(comics: [RemoteComic], scope: String, revision: String, query: String,
+                mode: CatalogSearchIndex.Mode, mustReadOnly: Bool = false) throws -> [RemoteComic] {
+        try Task.checkCancellation()
+        let index: CatalogSearchIndex
+        if let cached = indexes[scope], cached.revision == revision {
+            index = cached.index
+        } else {
+            index = try CatalogSearchIndex(comics: comics)
+            try Task.checkCancellation()
+            indexes[scope] = CachedIndex(revision: revision, index: index)
+            buildCount += 1
+        }
+        order.removeAll { $0 == scope }; order.append(scope)
+        while order.count > capacity { indexes[order.removeFirst()] = nil }
+        if let hit = indexes[scope]?.recent.last(where: {
+            $0.query == query && $0.mode == mode && $0.mustReadOnly == mustReadOnly
+        }) { return hit.comics }
+        let matches = try index.results(query: query, mode: mode, mustReadOnly: mustReadOnly)
+        // Backspacing commonly revisits narrow queries. Avoid retaining whole catalogues
+        // in the result cache when the query is a single letter.
+        if matches.count <= 512 {
+            if indexes[scope]?.recent.count == 8 { indexes[scope]?.recent.removeFirst() }
+            indexes[scope]?.recent.append(RecentResult(query: query, mode: mode, mustReadOnly: mustReadOnly, comics: matches))
+        }
+        return matches
+    }
+}
+
+/// Field-local cache. Rows keep catalogue order so autocomplete can stop at eight distinct
+/// titles. A cancelled scan leaves its normalized prefix ready for the next keystroke.
+actor CatalogSuggestions {
+    private var revision: String?
+    private var titles: [String] = []
+    private var answers: [String: [String]] = [:]
+    private var order: [String] = []
+
+    func matches(_ query: String, comics: [RemoteComic], revision: String) throws -> [String] {
+        try Task.checkCancellation()
+        if self.revision != revision {
+            self.revision = revision
+            titles = []
+            answers = [:]
+            order = []
+        }
+        let key = SearchRank.normalize(query)
+        guard !key.isEmpty else { return [] }
+        if let hit = answers[key] { return hit }
+        var result: [String] = []
+        var seen = Set<String>()
+        for index in comics.indices {
+            if index.isMultiple(of: 64) { try Task.checkCancellation() }
+            if index == titles.count { titles.append(SearchRank.normalize(comics[index].title)) }
+            let title = titles[index]
+            if title.contains(key), seen.insert(title).inserted {
+                result.append(comics[index].title)
+                if result.count == 8 { break }
+            }
+        }
+        try Task.checkCancellation()
+        if order.count == 16 { answers[order.removeFirst()] = nil }
+        order.append(key)
+        answers[key] = result
+        return result
     }
 }

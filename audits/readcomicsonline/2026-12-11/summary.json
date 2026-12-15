@@ -1,0 +1,25 @@
+{
+  "audit_date": "2026-12-11",
+  "catalog_count": 9690,
+  "source_page_count": 17,
+  "evidence_record_count": 1691,
+  "counts": {
+    "no_source_match": 9236,
+    "shortlisted": 45,
+    "candidate": 218,
+    "needs_review": 137,
+    "already_curated": 54
+  },
+  "snapshot_sha256": "8e2ac9b3e0836f64261da7f96f94a6588971662be0fef31e2da381d8f83fe193",
+  "catalog_last_synced_utc": "2026-12-08T13:45:43.858000+00:00",
+  "method": "Every cached catalogue entry was compared to normalized source titles and constrained article, volume, issue and edition aliases. No broad fuzzy matching or full catalogue recrawl. Shortlist checked against catalogue title/year and source creators; individual uploaded files were not inspected.",
+  "limitations": [
+    "Sources are a defined sample, not all worthwhile comics. Catalogue is the saved snapshot, not a new crawl.",
+    "Source pool: Eisner book/series/collection/issue awards from 1980s through current 2026 page; ALA adult lists 2021–2024; selected Harvey winner categories; combined critics lists 2021–2025.",
+    "Eisner and Harvey recognition is category-specific; an issue, volume or reprint award does not endorse an entire franchise.",
+    "Critics counts mean appearances in the compiler’s best-of lists, not reader ratings, unique critics or statistically independent votes. Years and source families overlap; counts are not added together.",
+    "The combined lists sometimes merge volumes/issues under a series title. Source creators and publication year must determine the intended run.",
+    "Unmatched sources can reflect alternate titles or editions, not necessarily a missing catalogue work. No-source-match catalogue entries may still be excellent.",
+    "The audit itself did not change installed app data. Results compare against the original 54-entry curated selection; recommendations may subsequently be installed separately. Only the bounded shortlist received an editorial title/year review; other matches remain leads."
+  ]
+}

@@ -1,130 +1,173 @@
 import Foundation
 
-/// Resolves a comic (folder or archive) to its ordered page images for the server. Folders read
-/// directly. Archives are **streamed page-by-page**: the entry list is read once (`7zz l`, no
-/// extraction) and each page is extracted on demand the first time it's requested — so opening a
-/// 2 GB omnibus on the phone no longer unpacks the whole thing, only the pages you actually view.
-/// Archives that can't be seeked into per-entry (solid/RAR that `7zz` can't decode singly) fall back
-/// to a one-time full extraction. Thread-safe (server handlers run off the main actor).
-final class PageIndex {
+/// Fingerprinted archive generations. A request retains its generation while reading files;
+/// replacement, eviction, and server shutdown cannot delete a directory still in use.
+final class PageIndex: @unchecked Sendable {
     static let shared = PageIndex()
-
     private let lock = NSLock()
-
-    /// Per-archive streaming state: the ordered image entry paths, the temp dir pages extract into,
-    /// and whether we've had to fall back to a full extraction.
     private final class ArchiveState {
-        let entries: [String]        // ordered image entry paths inside the archive
-        let dir: URL                 // temp dir; a page's file is dir + its entry path
-        var fullyExtracted = false
-        init(entries: [String], dir: URL) { self.entries = entries; self.dir = dir }
+        let fingerprint: ArchiveFingerprint
+        let entries: [String]
+        var dir: URL
+        var retiredDirectories: [URL] = []
+        var completedEntries: Set<String> = []
+        let lock = NSLock()
+        var fullyExtracted: Bool
+        init(fingerprint: ArchiveFingerprint, entries: [String], dir: URL, fullyExtracted: Bool = false) {
+            self.fingerprint = fingerprint; self.entries = entries; self.dir = dir
+            self.fullyExtracted = fullyExtracted
+            if fullyExtracted { completedEntries = Set(entries) }
+        }
+        deinit {
+            for directory in retiredDirectories + [dir] { try? FileManager.default.removeItem(at: directory) }
+        }
     }
-    private var archives: [String: ArchiveState] = [:]   // archive path → state
+    private var archives: [String: ArchiveState] = [:]
+    private var order: [String] = []
 
-    // MARK: - Page listing
-
-    /// The number of pages in a comic — without extracting an archive (uses its entry list).
     func pageCount(forComicPath path: String, isArchive: Bool) -> Int {
-        if isArchive { return archiveState(path)?.entries.count ?? 0 }
-        return folderPages(path).count
+        isArchive ? archiveState(path)?.entries.count ?? 0 : folderPages(path).count
     }
 
-    /// The file URL for page `index`, materializing it if needed (extracting that one archive entry
-    /// on demand). nil if out of range or the page can't be produced.
-    func pageFile(forComicPath path: String, isArchive: Bool, index: Int) -> URL? {
-        if !isArchive {
+    /// Keep the extraction generation alive until the consumer finishes decoding/reading.
+    func withPageFile<T>(forComicPath path: String, isArchive: Bool, index: Int, _ read: (URL) -> T?) -> T? {
+        guard isArchive else {
             let pages = folderPages(path)
-            return pages.indices.contains(index) ? pages[index] : nil
+            return pages.indices.contains(index) ? read(pages[index]) : nil
         }
-        guard let state = archiveState(path), state.entries.indices.contains(index) else { return nil }
-        let entry = state.entries[index]
-        let url = state.dir.appendingPathComponent(entry)
-        if ArchiveExtractor.fileSize(url) > 0 { return url }
-
-        let archive = URL(fileURLWithPath: path)
-        if !state.fullyExtracted {
-            ArchiveExtractor.extractEntries(archive, [entry], into: state.dir)
-            if ArchiveExtractor.fileSize(url) > 0 { return url }
-            // Per-entry extraction produced nothing (solid/RAR) — fall back to a full extract once.
-            ArchiveExtractor.extractAllInto(archive, dir: state.dir)
-            lock.lock(); state.fullyExtracted = true; lock.unlock()
+        guard let state = archiveState(path) else { return nil }
+        return withExtendedLifetime(state) {
+            guard let file = materialize(state, path: path, index: index) else { return nil }
+            return read(file)
         }
-        return ArchiveExtractor.fileSize(url) > 0 ? url : nil
     }
 
-    /// The cover image (page 0) file, materialized. Cheap for archives (extracts one entry).
+    func withAllPageFiles<T>(forComicPath path: String, isArchive: Bool, _ read: ([URL]) -> T?) -> T? {
+        guard isArchive else { return read(folderPages(path)) }
+        guard let state = archiveState(path) else { return nil }
+        return withExtendedLifetime(state) {
+            state.lock.lock(); defer { state.lock.unlock() }
+            guard unchanged(state, path: path), extractAll(state, path: path) else { return nil }
+            let files = state.entries.compactMap { completed($0, state: state) }
+            guard files.count == state.entries.count, unchanged(state, path: path) else { return nil }
+            return read(files)
+        }
+    }
+
+    // URL-only conveniences are for short-lived listing callers. File consumers use scoped access.
+    func pageFile(forComicPath path: String, isArchive: Bool, index: Int) -> URL? {
+        withPageFile(forComicPath: path, isArchive: isArchive, index: index) { $0 }
+    }
     func coverFile(forComicPath path: String, isArchive: Bool) -> URL? {
         pageFile(forComicPath: path, isArchive: isArchive, index: 0)
     }
-
-    /// Every page as a real file on disk — folders directly, archives fully extracted. Used when the
-    /// whole set is needed at once (e.g. repacking a `.cbr`/folder into a CBZ for OPDS download).
     func allPageFiles(forComicPath path: String, isArchive: Bool) -> [URL] {
-        if !isArchive { return folderPages(path) }
-        guard let state = archiveState(path) else { return [] }
-        if !state.fullyExtracted {
-            ArchiveExtractor.extractAllInto(URL(fileURLWithPath: path), dir: state.dir)
-            lock.lock(); state.fullyExtracted = true; lock.unlock()
-        }
-        return FileScanner.scanRecursive(state.dir)
+        withAllPageFiles(forComicPath: path, isArchive: isArchive) { $0 } ?? []
     }
-
-    // MARK: - Backwards-compatible listing
-
-    /// Ordered page URLs. Folders → real files. Archives → the (not-yet-extracted) per-entry file
-    /// URLs; call `pageFile`/`coverFile` to materialize a specific one. Kept for callers that just
-    /// need the ordered list or a count.
     func pages(forComicPath path: String, isArchive: Bool) -> [URL] {
-        if !isArchive { return folderPages(path) }
+        guard isArchive else { return folderPages(path) }
         guard let state = archiveState(path) else { return [] }
-        return state.entries.map { state.dir.appendingPathComponent($0) }
+        state.lock.lock(); defer { state.lock.unlock() }
+        return state.entries.compactMap { ArchiveExtractor.containedURL($0, under: state.dir) }
     }
-
-    // MARK: - Internals
+    func pageKey(forComicPath path: String, isArchive: Bool, index: Int) -> String? {
+        if isArchive {
+            guard let state = archiveState(path), state.entries.indices.contains(index) else { return nil }
+            return state.entries[index]
+        }
+        let pages = folderPages(path)
+        guard pages.indices.contains(index) else { return nil }
+        let prefix = URL(fileURLWithPath: path).standardizedFileURL.path + "/"
+        return pages[index].path.hasPrefix(prefix) ? String(pages[index].path.dropFirst(prefix.count)) : nil
+    }
 
     private func folderPages(_ path: String) -> [URL] {
         let dir = URL(fileURLWithPath: path)
         let top = FileScanner.scan(dir)
         return top.isEmpty ? FileScanner.scanRecursive(dir) : top
     }
+    private func unchanged(_ state: ArchiveState, path: String) -> Bool {
+        ArchiveFingerprint(archive: URL(fileURLWithPath: path)) == state.fingerprint
+    }
+    private func completed(_ entry: String, state: ArchiveState) -> URL? {
+        guard state.completedEntries.contains(entry),
+              let file = ArchiveExtractor.containedURL(entry, under: state.dir, requireFile: true),
+              ArchiveExtractor.fileSize(file) > 0 else { return nil }
+        return file
+    }
+    private func materialize(_ state: ArchiveState, path: String, index: Int) -> URL? {
+        state.lock.lock(); defer { state.lock.unlock() }
+        guard state.entries.indices.contains(index), unchanged(state, path: path) else { return nil }
+        let entry = state.entries[index]
+        if let file = completed(entry, state: state) { return file }
+        let success = ArchiveExtractor.extractEntries(URL(fileURLWithPath: path), [entry], into: state.dir)
+        guard unchanged(state, path: path) else { return nil }
+        if success {
+            state.completedEntries.insert(entry)
+            if let file = completed(entry, state: state) { return file }
+            state.completedEntries.remove(entry)
+        }
+        // Failed tools can leave nonempty, corrupt output. It is never published or reused.
+        if let partial = ArchiveExtractor.containedURL(entry, under: state.dir, requireFile: true) {
+            try? FileManager.default.removeItem(at: partial)
+        }
+        guard extractAll(state, path: path), unchanged(state, path: path) else { return nil }
+        return completed(entry, state: state)
+    }
+    private func extractAll(_ state: ArchiveState, path: String) -> Bool {
+        if state.fullyExtracted { return true }
+        guard let staging = try? TemporaryWorkStore.shared.makeURL(directory: true) else { return false }
+        var committed = false
+        defer { if !committed { try? FileManager.default.removeItem(at: staging) } }
+        guard ArchiveExtractor.extractAllInto(URL(fileURLWithPath: path), dir: staging),
+              state.entries.allSatisfy({ entry in
+                  guard let file = ArchiveExtractor.containedURL(entry, under: staging, requireFile: true) else { return false }
+                  return ArchiveExtractor.fileSize(file) > 0
+              }), unchanged(state, path: path) else { return false }
+        // Retain the old directory for any consumer already decoding one of its pages.
+        state.retiredDirectories.append(state.dir)
+        state.dir = staging
+        state.completedEntries = Set(state.entries)
+        state.fullyExtracted = true
+        committed = true
+        return true
+    }
 
-    /// The streaming state for an archive, building it once (list entries, allocate a temp dir).
     private func archiveState(_ path: String) -> ArchiveState? {
-        lock.lock()
-        if let s = archives[path] { lock.unlock(); return s }
-        lock.unlock()
-
+        // Serialize creation; individual page extraction uses the generation's own lock.
+        lock.lock(); defer { lock.unlock() }
         let archive = URL(fileURLWithPath: path)
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("comicviewer-pages-" + CentralStore.sha256(path), isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        var entries: [String]
-        if let listing = ArchiveExtractor.list(archive) {
-            entries = listing.entries
-                .filter { SupportedTypes.extensions.contains(($0 as NSString).pathExtension.lowercased()) }
-                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-        } else {
-            // No 7zz available — fall back to a full extract and read files off disk.
-            guard let ex = ArchiveExtractor.extract(archive) else { return nil }
-            let files = FileScanner.scanRecursive(ex)
-            let state = ArchiveState(entries: files.map(\.lastPathComponent), dir: ex)
-            state.fullyExtracted = true
-            lock.lock(); archives[path] = state; lock.unlock()
+        guard let fingerprint = ArchiveFingerprint(archive: archive) else {
+            archives[path] = nil; order.removeAll { $0 == path }; return nil
+        }
+        if let state = archives[path], state.fingerprint == fingerprint {
+            order.removeAll { $0 == path }; order.append(path)
             return state
         }
-        guard !entries.isEmpty else { return nil }
-        let state = ArchiveState(entries: entries, dir: dir)
-        lock.lock(); archives[path] = state; lock.unlock()
+        archives[path] = nil; order.removeAll { $0 == path }
+        let state: ArchiveState
+        if let listing = ArchiveExtractor.list(archive) {
+            let entries = listing.entries.filter {
+                SupportedTypes.extensions.contains(($0 as NSString).pathExtension.lowercased())
+            }.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+            guard !entries.isEmpty,
+                  let dir = try? TemporaryWorkStore.shared.makeURL(directory: true) else { return nil }
+            state = ArchiveState(fingerprint: fingerprint, entries: entries, dir: dir)
+        } else {
+            guard let dir = ArchiveExtractor.extract(archive) else { return nil }
+            let prefix = dir.standardizedFileURL.path + "/"
+            let entries = FileScanner.scanRecursive(dir).map { String($0.standardizedFileURL.path.dropFirst(prefix.count)) }
+            state = ArchiveState(fingerprint: fingerprint, entries: entries, dir: dir, fullyExtracted: true)
+            guard !entries.isEmpty else { return nil }
+        }
+        guard unchanged(state, path: path) else { return nil }
+        archives[path] = state; order.append(path)
+        while order.count > 8 { archives[order.removeFirst()] = nil }
         return state
     }
 
-    /// Delete and forget all extracted temp dirs (on server stop / quit).
     func clear() {
-        lock.lock()
-        let dirs = archives.values.map(\.dir)
-        archives.removeAll()
-        lock.unlock()
-        for d in dirs { try? FileManager.default.removeItem(at: d) }
+        lock.lock(); defer { lock.unlock() }
+        archives.removeAll(); order.removeAll()
     }
 }

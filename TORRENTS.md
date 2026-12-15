@@ -15,7 +15,7 @@ The creator:
 - creates standard BitTorrent v1 metadata;
 - embeds the configured tracker URLs;
 - validates the generated metadata before saving it; and
-- starts the built-in seeder immediately.
+- verifies the source against the piece hashes in the background, then starts the built-in seeder.
 
 The generated magnet link is copied to the clipboard automatically.
 
@@ -26,6 +26,16 @@ changed in **Preferences → Torrents**.
 
 The seeder serves verified torrent pieces directly from the source files. It does not copy or
 modify the original comic data.
+
+Saved seeds are fully verified before they are advertised again. During seeding, source identity
+checks and whole-piece hash checks protect outgoing blocks. A bounded cache avoids rehashing a
+piece for each block request (up to 8 pieces and 16 MiB per active seed). Verification stays off
+the main thread. The built-in seeder accepts piece sizes up to 16 MiB.
+
+Changed or unreadable sources pause with an explanation in the Torrents panel. **Resume** verifies
+the source again; restore the original bytes or create a new torrent for the edited files. Manual
+pauses survive app restarts. Moving a collection together into a different parent folder is safe
+when its internal names and content remain the same.
 
 For peers outside the local network, the selected TCP port normally needs to be forwarded through
 the router/firewall.

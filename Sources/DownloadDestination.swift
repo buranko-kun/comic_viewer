@@ -95,3 +95,54 @@ struct DownloadQueueButton: View {
         }
     }
 }
+
+/// One place for active file downloads and torrent transfers.
+struct TransfersQueueButton: View {
+    var showLabel = false
+    @State private var downloads = DownloadManager.shared
+    @State private var torrents = TorrentManager.shared
+    @State private var showTransfers = false
+
+    private var activeCount: Int { downloads.activeCount + torrents.activeCount }
+
+    var body: some View {
+        Button { showTransfers = true } label: {
+            HStack(spacing: 12) {
+                Image(systemName: "arrow.down.circle")
+                    .overlay(alignment: .topTrailing) {
+                        if activeCount > 0 {
+                            Text("\(activeCount)")
+                                .font(.system(size: 9, weight: .bold)).foregroundStyle(.white)
+                                .padding(.horizontal, 4).padding(.vertical, 1)
+                                .background(.red, in: Capsule()).offset(x: 8, y: -8)
+                        }
+                    }
+                if showLabel { Text("Transfers"); Spacer(minLength: 0) }
+            }.contentShape(Rectangle())
+        }
+        .buttonStyle(.borderless).pointingHandCursor()
+        .sheet(isPresented: $showTransfers) { TransfersView() }
+    }
+}
+
+private struct TransfersView: View {
+    private enum Tab: String, CaseIterable { case downloads = "Downloads", torrents = "Torrents" }
+    @State private var tab: Tab = .downloads
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Picker("Transfer type", selection: $tab) {
+                ForEach(Tab.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented).frame(maxWidth: 260).padding(.vertical, 10)
+            Divider().overlay(.white.opacity(0.12))
+            Group {
+                switch tab {
+                case .downloads: DownloadsView()
+                case .torrents: TorrentsView()
+                }
+            }
+        }
+        .background(AppSurface()).preferredColorScheme(.dark)
+    }
+}

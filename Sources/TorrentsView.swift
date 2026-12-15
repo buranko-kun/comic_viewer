@@ -24,8 +24,15 @@ struct TorrentsView: View {
             }
         }
         .frame(width: 620, height: 580)
-        .background(Color.black)
+        .background(AppSurface())
+        .clipShape(RoundedRectangle(cornerRadius: 16))
+        .overlay {
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(AppSurface.edge, lineWidth: 1)
+                .allowsHitTesting(false)
+        }
         .tint(.white)
+        .focusedSceneValue(\.sectionRefresh, SectionRefreshAction { Task { await manager.refreshStatuses() } })
         .sheet(isPresented: $showCreate) {
             CreateTorrentSheet(sourceURL: nil)
         }
@@ -51,6 +58,7 @@ struct TorrentsView: View {
                     Text(summary).font(.caption2).foregroundStyle(.white.opacity(0.5))
                 }
                 Spacer()
+                Button { Task { await manager.refreshStatuses() } } label: { Image(systemName: "arrow.clockwise") }.help("Refresh (⌘R)")
 
                 Button {
                     importTorrent()
@@ -100,7 +108,7 @@ struct TorrentsView: View {
         let downloading = manager.items.filter { $0.state == .downloading }.count
         let seeding = manager.items.filter { $0.state == .seeding }.count
         if downloading == 0 && seeding == 0 { return "Idle" }
-        return "(downloading) downloading · (seeding) seeding"
+        return "\(downloading) downloading · \(seeding) seeding"
     }
 
     private var empty: some View {
@@ -486,7 +494,7 @@ struct CreateTorrentSheet: View {
 
                 try result.data.write(to: destination, options: .atomic)
                 TorrentSettingsStore.shared.trackerText = trackers.joined(separator: "\n")
-                try TorrentManager.shared.seed(created: result, torrentURL: destination)
+                try await TorrentManager.shared.seed(created: result, torrentURL: destination)
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(result.magnet, forType: .string)
                 createdTorrentURL = destination
@@ -552,72 +560,20 @@ struct TorrentSettingsTab: View {
     @State private var note: String?
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Torrents").font(.headline)
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Seeder port").font(.body.weight(.medium))
-                    HStack {
-                        TextField("6881", text: $portText)
-                            .textFieldStyle(.roundedBorder)
-                            .frame(width: 120)
-                            .onSubmit(savePort)
-                        Button("Save", action: savePort)
-                            .pointingHandCursor()
-                    }
-                    Text("ComicViewer accepts incoming BitTorrent peers on this TCP port. Router/NAT port forwarding may be required for peers outside your network.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Tracker URLs").font(.body.weight(.medium))
-                    Text("One HTTP(S) or UDP tracker URL per line. Newly created torrents embed these URLs. The built-in seeder announces to HTTP(S) trackers.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-
-                    TextEditor(text: $trackerText)
-                        .font(.system(.body, design: .monospaced))
-                        .frame(minHeight: 150)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 6)
-                                .stroke(.white.opacity(0.12))
-                        )
-                        .onChange(of: trackerText) { _, value in
-                            TorrentSettingsStore.shared.trackerText = value
-                        }
-
-                    HStack {
-                        Button("Reset defaults") {
-                            trackerText = TorrentSettingsStore.defaultTrackers.joined(separator: "\n")
-                        }
-                        .buttonStyle(.borderless)
-                        .pointingHandCursor()
-
-                        Spacer()
-
-                        Button("Refresh") {
-                            trackerText = TorrentSettingsStore.shared.trackerText
-                            portText = String(TorrentSettingsStore.shared.listenPort)
-                        }
-                        .buttonStyle(.borderless)
-                        .pointingHandCursor()
-                    }
-                }
-
-                Text("Public tracker availability changes over time. You can replace these URLs with your own tracker or private tracker settings.")
-                    .font(.caption2)
-                    .foregroundStyle(.secondary)
-
-                if let note {
-                    Text(note)
-                        .font(.caption2)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            .padding(20)
-        }
+        var rows: [NativeSettingsRow] = [
+            .section("seeder", "Seeder port"),
+            .field("seeder-port", "Port", $portText, submit: savePort),
+            .button("save-port", "Save", savePort),
+            .note("port-help", "ComicViewer accepts incoming BitTorrent peers on this TCP port. Router/NAT port forwarding may be required for peers outside your network."),
+            .section("trackers", "Tracker URLs"),
+            .note("trackers-help", "One HTTP(S) or UDP tracker URL per line. Newly created torrents embed these URLs. The built-in seeder announces to HTTP(S) trackers."),
+            .editor("tracker-urls", "Tracker URLs", Binding(get: { trackerText }, set: { trackerText = $0; TorrentSettingsStore.shared.trackerText = $0 })),
+            .button("reset-trackers", "Reset defaults") { trackerText = TorrentSettingsStore.defaultTrackers.joined(separator: "\n"); TorrentSettingsStore.shared.trackerText = trackerText },
+            .button("refresh-torrents", "Refresh") { trackerText = TorrentSettingsStore.shared.trackerText; portText = String(TorrentSettingsStore.shared.listenPort) },
+            .note("tracker-availability", "Public tracker availability changes over time. You can replace these URLs with your own tracker or private tracker settings.")
+        ]
+        if let note { rows.append(.note("torrent-note", note)) }
+        return NativeSettingsForm(title: "Torrents", rows: rows)
     }
 
     private func savePort() {

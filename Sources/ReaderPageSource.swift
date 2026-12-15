@@ -7,10 +7,16 @@ import Foundation
 enum ReaderPageSource: Sendable {
     case local(streamer: ArchiveStreamer?)
     case remote
+    case offline(pages: [URL: URL])
 
     var isRemote: Bool {
         if case .remote = self { return true }
         return false
+    }
+
+    func localURL(for url: URL) -> URL? {
+        if case .offline(let pages) = self { return pages[url] }
+        return url.isFileURL ? url : nil
     }
 
     /// Load one visible page from the current reader source.
@@ -22,6 +28,10 @@ enum ReaderPageSource: Sendable {
         switch self {
         case .remote:
             return await RemotePageCache.shared.image(for: primary, maxPixel: maxPixel)
+
+        case .offline(let pages):
+            guard let local = pages[primary] else { return nil }
+            return await cache.image(for: local, maxPixel: maxPixel)
 
         case .local(let streamer):
             return await loadLocalPage(
@@ -42,12 +52,23 @@ enum ReaderPageSource: Sendable {
         case .remote:
             await RemotePageCache.shared.prefetch(urls, maxPixel: maxPixel)
 
+        case .offline(let pages):
+            await cache.prefetch(urls.compactMap { pages[$0] }, maxPixel: maxPixel)
+
         case .local(let streamer):
-            for url in urls {
-                guard !Task.isCancelled else { return }
-                _ = await streamer?.ensure(url)
+            guard let streamer else { await cache.prefetch(urls, maxPixel: maxPixel); return }
+            // Begin decoding each ready neighbor immediately instead of waiting for every
+            // archive extraction. Extraction remains serialized inside the streamer.
+            await withTaskGroup(of: Void.self) { group in
+                for url in urls.prefix(3) {
+                    guard !Task.isCancelled else { break }
+                    guard await streamer.ensure(url), !Task.isCancelled else { continue }
+                    group.addTask(priority: .utility) {
+                        guard !Task.isCancelled else { return }
+                        _ = await cache.image(for: url, maxPixel: maxPixel, priority: .utility)
+                    }
+                }
             }
-            await cache.prefetch(urls, maxPixel: maxPixel)
         }
     }
 

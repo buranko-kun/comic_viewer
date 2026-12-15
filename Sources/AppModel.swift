@@ -21,6 +21,7 @@ final class AppModel {
     }
 
     var items: [URL] { reader.items }
+    var isLocalSource: Bool { reader.isLocalSource }
     var index: Int { reader.index }
     var current: DisplayImage? { reader.current }
     var renderTick: Int { reader.renderTick }
@@ -31,6 +32,7 @@ final class AppModel {
     var isLoadingPage: Bool { reader.isLoadingPage }
     var canRetryPage: Bool { reader.canRetryPage }
     func retryPage() { reader.retryPage() }
+    func refreshPage() { reader.refreshPage() }
     var openingName: String? { reader.openingName }
     var comicTitle: String? { reader.comicTitle }
     var chapters: Set<String> { reader.chapters }
@@ -47,12 +49,17 @@ final class AppModel {
 
     @discardableResult
     func toggleReadingRotation() -> String { reader.toggleReadingRotation() }
+    func applyComicFormatPreference() { reader.applyComicFormatPreference() }
+    func toggleDefaultReadingRotation() -> String { reader.toggleDefaultReadingRotation() }
     func next() { reader.next() }
     func prev() { reader.prev() }
     func first() { reader.first() }
     func last() { reader.last() }
 
     func goTo(index: Int) { reader.goTo(index: index) }
+    func continuousPage(at index: Int, maxPixel: Int) async -> DisplayImage? {
+        await reader.continuousPage(at: index, maxPixel: maxPixel)
+    }
     func firstOfChapter() { reader.firstOfChapter() }
     func lastOfChapter() { reader.lastOfChapter() }
 
@@ -71,7 +78,10 @@ final class AppModel {
     func jumpToChapter(orderedIndex: Int) { reader.jumpToChapter(orderedIndex: orderedIndex) }
     func renameChapter(atIndex i: Int, to name: String) { reader.renameChapter(atIndex: i, to: name) }
     func deleteChapter(atIndex i: Int) { reader.deleteChapter(atIndex: i) }
+    func recordReadingActivity(seconds: TimeInterval) { reader.recordReadingActivity(seconds: seconds) }
     func flushCurrentState() { reader.flushState() }
+    func resetReading(removingChapters: Bool = false) { reader.resetReading(removingChapters: removingChapters) }
+    func relocatePersistence(to key: String) { reader.relocatePersistence(to: key) }
 
     // MARK: Opening
 

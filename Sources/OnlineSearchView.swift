@@ -9,65 +9,55 @@ import Observation
 final class OnlineSearchState {
     static let shared = OnlineSearchState()
     var query = ""
-    var results: [UnifiedSearchItem] = []
+    var results: [RemoteComic] = []
     var resultsToken = ""
     var resultsQuery = ""
     var windowStart = 0
     var windowCount = 400
     var anchorID: String?
-}
-
-/// A result from any indexed online catalog.
-enum UnifiedSearchItem: Identifiable {
-    case catalog(RemoteComic)
-
-    var id: String {
-        switch self {
-        case .catalog(let comic): return "catalog:" + comic.id
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .catalog(let comic): return comic.title
-        }
-    }
-
-    var coverURL: URL? {
-        switch self {
-        case .catalog(let comic): return comic.coverURL
-        }
-    }
-
-    var coverRequest: PluginResourceRequest? {
-        switch self { case .catalog(let comic): return comic.coverRequest }
-    }
-
-    var sourceName: String {
-        switch self {
-        case .catalog(let comic): return comic.sourceName
-        }
-    }
+    var lastOpenedID: String?
+    var selectedSourceKey: String? = nil
 }
 
 /// Unified search across every loaded online catalog.
 /// The search remains indexed and local after the configured sources have loaded.
 struct OnlineSearchView: View {
+    private static let issueNumberRegex = try! NSRegularExpression(
+        pattern: "#\\s*0*(\\d{1,4})\\b|\\b(?:issue|no\\.?|number)\\s*0*(\\d{1,4})\\b",
+        options: [.caseInsensitive]
+    )
     @Environment(AppRouter.self) private var router
+    @Environment(LibraryModel.self) private var library
     @State private var searchState = OnlineSearchState.shared
+    @AppStorage("grid.coverWidth") private var coverWidth = 200.0
     private let aggregator = CatalogAggregator.shared
 
-    private var results: [UnifiedSearchItem] {
+    private var allResults: [RemoteComic] {
         get { searchState.results }
         nonmutating set { searchState.results = newValue }
     }
+    private var sourceNames: [String] {
+        Array(Set(aggregator.comics.map(\.sourceName))).sorted { $0.localizedCaseInsensitiveCompare($1) == .orderedAscending }
+    }
+    private var results: [RemoteComic] {
+        if searchState.selectedSourceKey == "__library__" { return [] }
+        guard let selected = searchState.selectedSourceKey else { return allResults }
+        let scoped = allResults.filter { $0.sourceName == selected }
+        return hideInLibrary ? scoped.filter { !isInLibrary($0) } : scoped
+    }
+    private var displayedResults: [RemoteComic] {
+        guard hideInLibrary, searchState.selectedSourceKey == nil else { return results }
+        return results.filter { !isInLibrary($0) }
+    }
+    @State private var libraryIdentityKeys: Set<String> = []
+    @State private var hideInLibrary = false
+    @State private var localResults: [Comic] = []
     @State private var searching = false
-    @State private var loaded = false
     @State private var searchTask: Task<Void, Never>?
     @State private var openTask: Task<Void, Never>?
     @State private var opening = false
     @State private var openError: String?
-    @State private var retryItem: UnifiedSearchItem?
+    @State private var retryItem: RemoteComic?
 
     var body: some View {
         @Bindable var state = searchState
@@ -91,11 +81,19 @@ struct OnlineSearchView: View {
             }
         }
         .tint(.white)
-        .onAppear {
-            Task { await ensureIndexesLoaded(); runSearch() }
+        .task {
+            await DownloadManager.shared.refreshCompletedDownloads()
+            await OfflineComicStore.shared.refreshAvailability()
+        }
+        .task(id: library.contentRevision) { rebuildLibraryIdentityIndex() }
+        .onAppear { runSearch() }
+        .task { if !aggregator.loadedOnce { await aggregator.loadRoots() } }
+        .onReceive(NotificationCenter.default.publisher(for: .refreshCurrentSection)) { _ in
+            Task { await aggregator.loadRoots(refresh: true) }
         }
         .onDisappear { searchTask?.cancel(); openTask?.cancel() }
         .onChange(of: state.query) { _, _ in runSearch() }
+        .onChange(of: state.selectedSourceKey) { _, _ in runSearch() }
         .onChange(of: aggregator.revision) { _, _ in runSearch() }
     }
 
@@ -105,11 +103,29 @@ struct OnlineSearchView: View {
             HStack(spacing: 10) {
                 Button { router.escapeBack() } label: { Image(systemName: "chevron.left") }
                     .help("Back to Online").pointingHandCursor()
-                SectionHeading(title: "Online search", detail: "\(results.count) results")
+                SectionHeading(title: "Search", detail: searchState.selectedSourceKey == "__library__" ? "\(localResults.count) books" : "\(results.count) results")
             }
         } search: {
-            NavigationSearchField(prompt: "Search all loaded catalogs", text: $state.query, onlineSuggestions: true, suggestionTitles: aggregator.comics.map(\.title))
-        } actions: { EmptyView() }
+            NavigationSearchField(prompt: "Search all loaded catalogs", text: $state.query, onlineSuggestions: true, suggestionComics: aggregator.comics, suggestionRevision: String(aggregator.revision))
+        } actions: {
+            HStack(spacing: 10) {
+                CoverSizeMenu(width: $coverWidth)
+                NavigationHistoryButtons()
+                Picker("Source", selection: $state.selectedSourceKey) {
+                    Text("All sources").tag(String?.none)
+                    ForEach(sourceNames, id: \.self) { name in Text(name).tag(Optional(name)) }
+                    Text("My Library").tag(Optional("__library__"))
+                }.frame(maxWidth: 170).help("Search online catalogs or your local library")
+                if state.selectedSourceKey != "__library__" {
+                    Menu {
+                        Toggle("Hide books already in My Library", isOn: $hideInLibrary)
+                    } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                    .menuStyle(.borderlessButton).menuIndicator(.hidden)
+                    .help("Filter results already in your library")
+                }
+                Button { NotificationCenter.default.post(name: .refreshCurrentSection, object: nil) } label: { Image(systemName: "arrow.clockwise") }.help("Refresh (⌘R)")
+            }
+        }
     }
 
     @ViewBuilder private var content: some View {
@@ -126,9 +142,13 @@ struct OnlineSearchView: View {
                 }
                 .padding(40)
             }
-        } else if searching {
+        } else if searchState.selectedSourceKey == "__library__" {
+            if localResults.isEmpty {
+                centered { Text("No matches in your library").font(.title3.bold()).foregroundStyle(.white.opacity(0.55)) }
+            } else { localGrid }
+        } else if searching && displayedResults.isEmpty && searchState.selectedSourceKey != "__library__" {
             centered { ProgressView().controlSize(.large) }
-        } else if results.isEmpty {
+        } else if displayedResults.isEmpty {
             centered {
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
@@ -143,18 +163,65 @@ struct OnlineSearchView: View {
         }
     }
 
+    private var localGrid: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 145, maximum: 205))], spacing: 20) {
+                ForEach(localResults) { comic in
+                    Button { router.openComic(comic, origin: .local) } label: {
+                        VStack(alignment: .leading, spacing: 6) {
+                            CoverTile { CollectionCover(item: CollectionItem(library: comic)) }
+                            Text(comic.title).font(.callout.weight(.medium)).lineLimit(2).cardCaptionAlignment()
+                        }
+                    }.buttonStyle(.plain).pointingHandCursor().help("Open \(comic.title)")
+                }
+            }.padding(22)
+        }
+    }
+
     private var grid: some View {
         @Bindable var state = searchState
-        return WindowedCoverGrid(items: results, letters: [], windowStart: $state.windowStart,
-            windowCount: $state.windowCount, resetKey: state.resultsQuery, showRail: false,
+        return WindowedCoverGrid(items: displayedResults, letters: [], windowStart: $state.windowStart,
+            windowCount: $state.windowCount, resetKey: "search:\(state.resultsQuery)|\(state.selectedSourceKey ?? "all")|\(hideInLibrary)", showRail: false,
             restoreID: state.anchorID, onActiveIndex: { index in
-                if results.indices.contains(index) { state.anchorID = results[index].id }
+                if displayedResults.indices.contains(index) { state.anchorID = displayedResults[index].id }
             }, onReset: { state.anchorID = nil }, header: { EmptyView() }, leading: { EmptyView() }) { item in
-                UnifiedSearchCard(item: item) { open(item) }
+                UnifiedSearchCard(item: item, lastOpened: state.lastOpenedID == item.id) { open(item) }
             }
     }
 
-    private func open(_ item: UnifiedSearchItem) {
+    private func titleKey(_ title: String) -> String {
+        TitleCleaner.clean(title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    private func issueIdentity(title: String, series: String?) -> String? {
+        let nsTitle = title as NSString
+        let fullRange = NSRange(location: 0, length: nsTitle.length)
+        guard let match = Self.issueNumberRegex.firstMatch(in: title, range: fullRange) else { return nil }
+        let numberRange = match.range(at: match.range(at: 1).location == NSNotFound ? 2 : 1)
+        guard numberRange.location != NSNotFound, let number = Int(nsTitle.substring(with: numberRange)) else { return nil }
+        let inferred = series ?? nsTitle.substring(to: match.range.location)
+        let seriesKey = titleKey(inferred)
+        guard !seriesKey.isEmpty else { return nil }
+        return "issue:\(seriesKey)#\(number)"
+    }
+
+    private func isInLibrary(_ comic: RemoteComic) -> Bool {
+        if libraryIdentityKeys.contains("title:" + titleKey(comic.title)) { return true }
+        return issueIdentity(title: comic.title, series: comic.series).map(libraryIdentityKeys.contains) ?? false
+    }
+
+    private func rebuildLibraryIdentityIndex() {
+        var keys = Set<String>()
+        for comic in library.comics where !comic.isRemote {
+            keys.insert("title:" + titleKey(comic.title))
+            if let issue = issueIdentity(title: comic.title, series: comic.series) { keys.insert(issue) }
+        }
+        libraryIdentityKeys = keys
+    }
+
+    private func open(_ item: RemoteComic) {
+        searchState.lastOpenedID = item.id
         OnlineSearchHistory.shared.record(searchState.query)
         openTask?.cancel()
         retryItem = item
@@ -162,9 +229,7 @@ struct OnlineSearchView: View {
         opening = true
         openTask = Task { @MainActor in
             do {
-                switch item {
-                case .catalog(let comic): try await PluginComicOpener.open(comic, router: router, origin: .onlineSearch)
-                }
+                try await PluginComicOpener.open(item, router: router, origin: .onlineSearch)
             } catch {
                 guard !Task.isCancelled else { return }
                 openError = error.localizedDescription
@@ -173,76 +238,57 @@ struct OnlineSearchView: View {
         }
     }
 
-    private func ensureIndexesLoaded() async {
-        if !aggregator.loadedOnce {
-            await aggregator.loadRoots()
-        }
-        loaded = true
-    }
-
     private func runSearch() {
         searchTask?.cancel()
         let q = searchState.query.trimmingCharacters(in: .whitespaces)
         if q.isEmpty {
-            results = []; searchState.resultsToken = ""
+            allResults = []; searchState.resultsToken = ""
+            localResults = []
             searching = false
             return
         }
 
         let token = q + "|" + String(aggregator.revision)
         if searchState.resultsToken == token { searching = false; return }
-        if searchState.resultsQuery != q {
-            searchState.windowStart = 0; searchState.windowCount = 400; searchState.anchorID = nil
-            searchState.resultsQuery = q
-        }
         searching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(180))
             if Task.isCancelled { return }
 
-            if !loaded {
-                await ensureIndexesLoaded()
+            let localSnapshot = LibraryModel.shared.comics
+            let localQuery = q.localizedLowercase
+            let matches = await Task.detached(priority: .userInitiated) {
+                localSnapshot.filter { comic in
+                    comic.title.localizedLowercase.contains(localQuery)
+                        || comic.series.localizedLowercase.contains(localQuery)
+                        || (comic.tooltip?.localizedLowercase.contains(localQuery) ?? false)
+                }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+            }.value
+            guard !Task.isCancelled, q == searchState.query.trimmingCharacters(in: .whitespaces) else { return }
+            localResults = matches
+            if searchState.selectedSourceKey == "__library__" {
+                searching = false
+                return
             }
 
             let catalogItems = aggregator.comics
-            let ranked = await Self.rank(catalogItems: catalogItems, query: q)
+            let revision = aggregator.revision
+            let ranked: [RemoteComic]
+            do {
+                ranked = try await CatalogSearchCache.shared.search(comics: catalogItems, scope: "unified",
+                    revision: String(revision), query: q, mode: .unified)
+            } catch { return }
+            guard revision == aggregator.revision else { return }
             if Task.isCancelled { return }
-            results = ranked
+            guard q == searchState.query.trimmingCharacters(in: .whitespaces) else { return }
+            if searchState.resultsQuery != q {
+                searchState.windowStart = 0; searchState.windowCount = 400; searchState.anchorID = nil; searchState.lastOpenedID = nil
+                searchState.resultsQuery = q
+            }
+            allResults = ranked
             searchState.resultsToken = q + "|" + String(aggregator.revision)
             searching = false
         }
-    }
-
-    /// Match titles across all loaded online catalogs, separator-insensitive, then rank the results.
-    private static func rank(catalogItems: [RemoteComic],
-                             query: String) async -> [UnifiedSearchItem] {
-        await Task.detached(priority: .userInitiated) {
-            let nq = SearchRank.normalize(query)
-            guard !nq.isEmpty else { return [] }
-
-            var ranked: [(item: UnifiedSearchItem, score: Int)] = []
-            for comic in catalogItems {
-                let nt = SearchRank.normalize(comic.title)
-                if nt.contains(nq) {
-                    ranked.append((.catalog(comic),
-                                   SearchRank.score(normalizedTitle: nt, normalizedQuery: nq)))
-                }
-                else if let series = comic.series {
-                    let ns = SearchRank.normalize(series)
-                    if ns.contains(nq) {
-                        ranked.append((.catalog(comic), 20))
-                    }
-                }
-            }
-
-            return ranked
-                .sorted { a, b in
-                    if a.score != b.score { return a.score > b.score }
-                    if a.item.title.count != b.item.title.count { return a.item.title.count < b.item.title.count }
-                    return a.item.title.localizedStandardCompare(b.item.title) == .orderedAscending
-                }
-                .map(\.item)
-        }.value
     }
 
     private func centered<V: View>(@ViewBuilder _ content: () -> V) -> some View {
@@ -254,50 +300,49 @@ struct OnlineSearchView: View {
 /// a book badge means the source plugin can stream the comic; the download control marks
 /// catalog entries that have a direct downloadable file.
 private struct UnifiedSearchCard: View {
-    let item: UnifiedSearchItem
+    let item: RemoteComic
+    var lastOpened = false
     let onTap: () -> Void
     private let downloads = DownloadManager.shared
     @State private var hovering = false
 
+    private var dragValue: String {
+        CollectionItem(remote: item).dragValue
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            CoverTile {
-                if case .catalog(let comic) = item {
-                    PluginComicCover(comic: comic)
-                } else {
-                    CoverImage(url: item.coverURL, maxPixel: 320, resource: item.coverRequest) {
-                        Image(systemName: "book.closed")
-                            .font(.largeTitle).foregroundStyle(.white.opacity(0.4))
-                    }
+            CoverTile(borderColor: lastOpened ? .white.opacity(0.65) : GridStyle.hairline, borderWidth: lastOpened ? 2 : 1) {
+                PluginComicCover(comic: item)
+            }
+            .overlay(alignment: .topLeading) {
+                if item.mustRead {
+                    CardCornerBadge(symbol: "star.fill", foreground: .black, background: .yellow)
                 }
-
-                if case .catalog(let comic) = item, comic.canRead {
-                    Image(systemName: "book.fill")
-                        .font(.caption.weight(.bold))
-                        .foregroundStyle(.white)
-                        .padding(6)
-                        .background(.black.opacity(0.7), in: Circle())
-                        .padding(6)
+            }
+            .overlay(alignment: .topTrailing) {
+                if item.canRead {
+                    CardCornerBadge(symbol: "book.fill")
                         .help("Read online")
                 }
-
-                if case .catalog(let comic) = item, comic.hasMirrors {
-                    DownloadOverlay(item: CollectionItem(remote: comic))
-                }
+            }
+            .overlay {
+                DownloadOverlay(item: CollectionItem(remote: item), hovering: hovering)
             }
             .contentShape(Rectangle())
             .pointingHandCursor()
             .onTapGesture(perform: onTap)
 
-            HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3) {
                 Text(TitleCleaner.clean(item.title))
                     .font(.callout.weight(.medium)).foregroundStyle(.white)
-                    .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+                    .lineLimit(2).cardCaptionAlignment()
                 Text(item.sourceName)
                     .font(.caption2).foregroundStyle(.white.opacity(0.4))
-                    .lineLimit(1)
+                    .lineLimit(1).cardCaptionAlignment()
             }
         }
+        .draggable(dragValue)
         .brightness(hovering ? 0.08 : 0)
         .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { hovering = $0 }

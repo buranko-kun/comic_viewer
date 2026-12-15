@@ -91,19 +91,34 @@ final class SourcePluginRuntimeTests: XCTestCase {
         XCTAssertEqual(catalog.comics.first?.coverURL?.absoluteString, "https://fixture.invalid/cover.jpg")
         XCTAssertEqual(catalog.comics.first?.pageURL, url)
     }
+
+    func testIncrementalContextCarriesSavedCatalogAndExplicitFullRefresh() async throws {
+        let runtime = SourcePluginRuntime(); fixture(runtime)
+        let source = SourcePlugin(id: "fixture", name: "Fixture", version: "1", homepage: url.absoluteString,
+            description: nil, tags: nil, capabilities: ["incremental-catalog"], settings: nil,
+            sourceURL: url, fileName: "fixture.js", installedAt: Date(), enabled: true)
+        let saved = RemoteCatalog(name: "Saved", sourceURL: url, comics: [], childCatalogs: [], lastSyncedAt: 1234)
+        let script = script("""
+            if (context.cachedCatalog?.name !== 'Saved' || context.cachedCatalog?.lastSyncedAt !== 1234 || !context.fullRefresh || !context.refresh) throw new Error('missing incremental context');
+            return {comics:[{id:'1',title:'Seed received'}],lastSyncedAt:2345};
+            """)
+        let result = try await runtime.catalog(plugin: source, script: script, at: url, refresh: true, cachedCatalog: saved, fullRefresh: true)
+        XCTAssertEqual(result.comics.first?.title, "Seed received")
+        XCTAssertEqual(result.lastSyncedAt, 2345)
+    }
     func testTimeoutReleasesWorkerAndNextOperationSucceeds() async throws {
         let runtime = SourcePluginRuntime(); fixture(runtime)
         var source = plugin(); source.operationTimeoutSeconds = 1
         do {
-            _ = try await runtime.catalog(plugin: source, script: script("await new Promise(() => {});"), at: url)
+            _ = try await runtime.catalog(plugin: source, script: script("await new Promise(resolve => { globalThis.__fixturePendingResolve = resolve; });"), at: url)
             XCTFail("Expected timeout")
-        } catch { XCTAssertTrue(error.localizedDescription.contains("timed out")) }
+        } catch { XCTAssertTrue(error.localizedDescription.contains("timed out"), error.localizedDescription) }
         let catalog = try await runtime.catalog(plugin: plugin(), script: script("return {comics:[{title:'Recovered'}]};"), at: url)
         XCTAssertEqual(catalog.comics.first?.title, "Recovered")
     }
     func testCancellationReleasesWorker() async throws {
         let runtime = SourcePluginRuntime(); fixture(runtime)
-        let task = Task { try await runtime.catalog(plugin: plugin(), script: script("await new Promise(() => {});"), at: url) }
+        let task = Task { try await runtime.catalog(plugin: plugin(), script: script("await new Promise(resolve => { globalThis.__fixturePendingResolve = resolve; });"), at: url) }
         try await Task.sleep(for: .milliseconds(200))
         task.cancel()
         do { _ = try await task.value; XCTFail("Expected cancellation") } catch { XCTAssertTrue(error is CancellationError) }
@@ -119,7 +134,7 @@ final class SourcePluginRuntimeTests: XCTestCase {
     }
     func testDifferentPluginCanFinishWhileOneIsHung() async throws {
         let runtime = SourcePluginRuntime(); fixture(runtime); fixture(runtime, id: "second")
-        let hanging = Task { try await runtime.catalog(plugin: plugin(), script: script("await new Promise(() => {});"), at: url) }
+        let hanging = Task { try await runtime.catalog(plugin: plugin(), script: script("await new Promise(resolve => { globalThis.__fixturePendingResolve = resolve; });"), at: url) }
         defer { hanging.cancel() }
         try await Task.sleep(for: .milliseconds(100))
         let catalog = try await runtime.catalog(plugin: plugin("second"), script: script("return {comics:[{title:'Second'}]};"), at: url)
@@ -189,6 +204,94 @@ final class SourcePluginRuntimeTests: XCTestCase {
         let updatedPlugin = reopened.load(key: "fixture:newhash:issue2")
         XCTAssertNil(otherIssue)
         XCTAssertNil(updatedPlugin)
+    }
+
+    func testCoverParserAvoidsResolvingEntireBook() async throws {
+        let runtime = SourcePluginRuntime(); fixture(runtime)
+        let source = """
+        globalThis.ComicViewerSource = {
+            parseCover() { return {pages:[{url:'cover.jpg',referrer:'/issue',useBrowserCookies:true}]}; },
+            parsePages() { throw new Error('Entire book must not be loaded for a thumbnail'); }
+        };
+        """
+        let resources = try await runtime.pageResources(plugin: plugin(), script: source, at: url, coverOnly: true)
+        XCTAssertEqual(resources.count, 1)
+        XCTAssertEqual(resources.first?.url, URL(string: "cover.jpg", relativeTo: url)?.absoluteURL)
+        XCTAssertTrue(resources.first?.useBrowserCookies == true)
+        XCTAssertEqual(resources.first?.referrer, URL(string: "https://fixture.invalid/issue"))
+    }
+
+    func testCoverParserFallsBackForExistingPlugins() async throws {
+        let runtime = SourcePluginRuntime(); fixture(runtime)
+        let source = "globalThis.ComicViewerSource = {parsePages() {return {pages:['one.jpg','two.jpg']};}};"
+        let resources = try await runtime.pageResources(plugin: plugin(), script: source, at: url, coverOnly: true)
+        XCTAssertEqual(resources.map(\.url), ["one.jpg", "two.jpg"].map { URL(string: $0, relativeTo: url)!.absoluteURL })
+    }
+
+    func testDeferredPagesKeepDistinctIdentityAndResolveOnlyRequestedPage() async throws {
+        let runtime = SourcePluginRuntime(); fixture(runtime)
+        let source = """
+        globalThis.ComicViewerSource = {
+            parsePages(context) { return {pages:[1,2,3].map(pageNumber=>({url:context.url,pageNumber}))}; },
+            parsePage(context) {
+                globalThis.pageCalls = (globalThis.pageCalls || 0) + 1;
+                if (globalThis.pageCalls > 1) throw new Error('Repeated page should use resolved cache');
+                return {pages:[{url:`image-${context.pageNumber}.jpg`,referrer:context.url,useBrowserCookies:true}]};
+            }
+        };
+        """
+        let pages = try await runtime.pageResources(plugin: plugin(), script: source, at: url)
+        XCTAssertEqual(pages.map(\.pageNumber), [1,2,3])
+        let aliases = pages.map { PluginResourceRegistry.shared.boundURL(for: $0) }
+        XCTAssertEqual(Set(aliases).count, 3)
+        let restored = try JSONDecoder().decode(PluginResourceRequest.self, from: JSONEncoder().encode(pages[1]))
+        XCTAssertEqual(restored.pageNumber, 2)
+        let resolved = try await runtime.resolvePage(restored, plugin: plugin(), script: source)
+        XCTAssertEqual(resolved.url, URL(string: "image-2.jpg", relativeTo: url)?.absoluteURL)
+        XCTAssertTrue(resolved.useBrowserCookies)
+        XCTAssertNil(resolved.pageNumber)
+        let cached = try await runtime.resolvePage(restored, plugin: plugin(), script: source)
+        XCTAssertEqual(cached, resolved)
+    }
+
+    func testDeferredResolverRejectsRecursiveResourcesAndInvalidNumbers() async throws {
+        let runtime = SourcePluginRuntime(); fixture(runtime)
+        let source = "globalThis.ComicViewerSource = {parsePage(context){return {pages:[{url:context.url,pageNumber:1}]};}};"
+        let request = PluginResourceRequest(url: url, pluginID: "fixture", pageNumber: 1)
+        do {
+            _ = try await runtime.resolvePage(request, plugin: plugin(), script: source)
+            XCTFail("A deferred page cannot resolve to another deferred page")
+        } catch SourcePluginRuntime.PluginError.invalidResultDetail {}
+        let result = try SourcePluginContract.pages("""
+            {"pages":[{"url":"one.jpg","pageNumber":0},{"url":"two.jpg","pageNumber":true},
+                {"url":"three.jpg","pageNumber":1.5},"legacy.jpg"]}
+            """, pluginID: "fixture", baseURL: url)
+        XCTAssertEqual(result.resources.count, 1)
+        XCTAssertNil(result.resources.first?.pageNumber)
+        XCTAssertEqual(result.warnings.count, 3)
+    }
+
+    func testReaderRunsBeforeQueuedThumbnailWork() async throws {
+        let runtime = SourcePluginRuntime(); fixture(runtime)
+        let source = """
+        globalThis.order = globalThis.order || [];
+        globalThis.ComicViewerSource = {
+            async parseCover() {
+                globalThis.order.push('cover');
+                await new Promise(resolve=>setTimeout(resolve,100));
+                return {pages:[globalThis.order.join('-')+'.jpg']};
+            },
+            parsePages() { globalThis.order.push('reader'); return {pages:['reader.jpg']}; }
+        };
+        """
+        let first = Task { try await runtime.pageResources(plugin: plugin(), script: source, at: url, coverOnly: true) }
+        await Task.yield()
+        let second = Task { try await runtime.pageResources(plugin: plugin(), script: source, at: url, coverOnly: true) }
+        await Task.yield()
+        _ = try await runtime.pageResources(plugin: plugin(), script: source, at: url)
+        _ = try await first.value
+        let last = try await second.value
+        XCTAssertEqual(last.first?.url.lastPathComponent, "cover-reader-cover.jpg")
     }
 
     func testBrowserRecoveryRetriesOnceAndCancellationPreventsStaleRetry() {

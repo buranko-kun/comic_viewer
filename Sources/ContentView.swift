@@ -7,6 +7,8 @@ struct ContentView: View {
     @State private var keyMonitor = KeyMonitor()
     @State private var readerSettings = ReaderSettings.shared
     @State private var library = LibraryModel.shared
+    @AppStorage("interface.showClock") private var showClock = false
+    @State private var showResetReading = false
 
     // Page counter caption (toggled with H, off by default).
     @State private var captionOpacity = 0.0
@@ -17,11 +19,15 @@ struct ContentView: View {
     @State private var toast = ""
     @State private var toastOpacity = 0.0
     @State private var toastTask: Task<Void, Never>?
+    @State private var numberInput = ReaderNumberInput()
+    @State private var numberTask: Task<Void, Never>?
+    @State private var numberToken = UUID()
+    @State private var numberIssueContext: URL?
+    @State private var numberJumpGeneration: Int?
 
     // Zoom & pan (screen-space transform over the fitted image).
     @State private var zoom: CGFloat = 1
     @State private var showSlowPageLoading = false
-    @State private var readerNavigationVisible = false
     @State private var pan: CGSize = .zero
     @GestureState private var dragOffset: CGSize = .zero
     @State private var containerSize: CGSize = .zero
@@ -47,9 +53,6 @@ struct ContentView: View {
             }
         }
     }
-
-    // Hides the pointer after 3 seconds of mouse inactivity while a comic is open.
-    @State private var cursorHider = CursorAutohider()
 
     // Chapter thumbnail grid (toggled with T).
     @State private var showChapterGrid = false
@@ -77,7 +80,11 @@ struct ContentView: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if model.current != nil {
+            if readerSettings.readingLayout == .continuous, !model.items.isEmpty, !model.isOpening {
+                NativeContinuousComicReader(model: model, makeContextMenu: {
+                    NativeReaderContextMenu(items: readerMenuItems)
+                }).id(model.openGeneration)
+            } else if model.current != nil {
                 GeometryReader { geo in
                     let maxZoom = maximumZoom(container: geo.size)
                     let z = min(max(zoom, 1), maxZoom)
@@ -182,10 +189,25 @@ struct ContentView: View {
 
     private var readerLifecycle: some View {
         readerEvents
+            .task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    guard !Task.isCancelled else { break }
+                    if NSApp.isActive, !model.isOpening, !model.isLoadingPage, model.current != nil {
+                        model.recordReadingActivity(seconds: 1)
+                    }
+                }
+            }
             .onAppear(perform: handleReaderAppear)
+            .sheet(isPresented: $showResetReading) {
+                ResetReadingSheet(title: model.comicTitle ?? "this book") { removingChapters in
+                    router.resetReaderReading(removingChapters: removingChapters)
+                    flashToast("Reading reset")
+                }
+            }
             .onDisappear(perform: handleReaderDisappear)
-            .onChange(of: model.current != nil) { _, _ in
-                handleCurrentChanged()
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                cancelNumberInput()
             }
             .onChange(of: model.openGeneration) { _, _ in
                 handleOpenGenerationChanged()
@@ -238,25 +260,114 @@ struct ContentView: View {
     private var readerSurface: some View {
         readerContent
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .overlay(alignment: .topLeading) {
-                Button { router.escapeBack() } label: {
-                    Label("Back", systemImage: "chevron.left")
-                        .padding(.horizontal, 14).padding(.vertical, 8)
-                        .background(.black.opacity(0.75), in: Capsule())
-                }
-                .buttonStyle(.plain).foregroundStyle(.white)
-                .help("Return to where you opened this comic")
-                .pointingHandCursor()
-                .opacity(readerNavigationVisible ? 1 : 0)
-                .frame(width: 130, height: 56)
-                .contentShape(Rectangle())
-                .onHover { readerNavigationVisible = $0 }
-            }
+            .contentShape(Rectangle())
+            .contextMenu { readerContextMenu }
             .overlay { pinnedOverlays }
             .overlay { rotatedToRead { readingProgressBar } }
-            .overlay { upNextOverlay }
+            .overlay {
+                if model.current != nil {
+                    rotatedToRead {
+                        InterfaceClock()
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
+            .overlay { if readerSettings.readingLayout == .pages { upNextOverlay } }
             .overlay { chapterGridOverlay }
             .overlay { shortcutOverlay }
+    }
+
+    private var readerContextMenu: some View {
+        ReaderContextMenuContent(items: readerMenuItems)
+    }
+
+    private var readerMenuItems: [ReaderMenuItem] {
+        let ready = canUseReaderMenu
+        let paged = ready && readerSettings.readingLayout == .pages
+        return [
+            ReaderMenuItem("Copy page", key: "c", modifiers: .command,
+                enabled: model.current != nil && !model.isLoadingPage) {
+                flashToast(model.copyCurrentPage() ? "Page copied" : "Wait for the page to finish loading")
+            },
+            ReaderMenuItem(model.isCurrentChapter ? "Remove chapter marker" : "Mark chapter start",
+                key: "c", enabled: ready) { flashToast(model.toggleChapter()) },
+            ReaderMenuItem("Chapter thumbnails", key: "t", enabled: ready && !model.chapterEntries.isEmpty) {
+                toggleChapterGrid()
+            },
+            .separator,
+            ReaderMenuItem("Go to", enabled: ready, children: [
+                ReaderMenuItem("Previous page", key: .upArrow) { model.prev() },
+                ReaderMenuItem("Next page", key: .downArrow) { model.next() },
+                .separator,
+                ReaderMenuItem("Start of book", key: "o") { model.first() },
+                ReaderMenuItem("End of book", key: "p") { model.last() },
+                .separator,
+                ReaderMenuItem("Start of chapter", key: "q") { model.firstOfChapter() },
+                ReaderMenuItem("End of chapter", key: "w") { model.lastOfChapter() },
+                ReaderMenuItem("Previous chapter", key: .upArrow, modifiers: .shift) { flashToast(model.prevChapter()) },
+                ReaderMenuItem("Next chapter", key: .downArrow, modifiers: .shift) { flashToast(model.nextChapter()) }
+            ]),
+            ReaderMenuItem("Reading mode", children: ReaderSettings.ReadingLayout.allCases.map { mode in
+                ReaderMenuItem(mode.label, isOn: readerSettings.readingLayout == mode) { readerSettings.readingLayout = mode }
+            }),
+            ReaderMenuItem("Reading direction", children: ReaderSettings.ReadingDirection.allCases.map { direction in
+                ReaderMenuItem(direction.label, isOn: readerSettings.readingDirection == direction) {
+                    readerSettings.readingDirection = direction
+                }
+            }),
+            .separator,
+            ReaderMenuItem("Horizontal comic", enabled: ready && model.currentComicKey != nil,
+                isOn: ComicFormatStore.shared.isHorizontal(model.currentComicKey)) {
+                    if let key = model.currentComicKey {
+                        OrganizationPrompt.perform {
+                            try ComicFormatStore.shared.setHorizontal(!ComicFormatStore.shared.isHorizontal(key), for: key)
+                        }
+                    }
+                },
+            ReaderMenuItem(model.readingPortrait ? "Rotate to horizontal" : "Rotate to vertical",
+                key: "r", enabled: paged) { flashToast(model.toggleReadingRotation()) },
+            ReaderMenuItem("Default rotation: \(readerSettings.defaultView.label)",
+                key: "r", modifiers: .shift, enabled: ready) { flashToast(model.toggleDefaultReadingRotation()) },
+            ReaderMenuItem("Fit and zoom", enabled: paged, children:
+                FitMode.allCases.map { mode in
+                    ReaderMenuItem(mode.label, isOn: fitMode == mode) {
+                        fitMode = mode
+                        applyFitMode(container: containerSize, animated: true)
+                    }
+                } + [
+                    .separator,
+                    ReaderMenuItem("Zoom in", key: "+") { zoomBy(1.25) },
+                    ReaderMenuItem("Zoom out", key: "-") { zoomBy(0.8) },
+                    ReaderMenuItem("Reset zoom") { applyFitMode(container: containerSize, animated: true) }
+                ]),
+            ReaderMenuItem("Display", children: [
+                ReaderMenuItem("Show progress bar", isOn: readerSettings.showProgressBar) { readerSettings.showProgressBar.toggle() },
+                ReaderMenuItem("Show chapter markers", isOn: readerSettings.showChapterMarkers) { readerSettings.showChapterMarkers.toggle() },
+                ReaderMenuItem("Show clock", isOn: showClock) { showClock.toggle() },
+                ReaderMenuItem("Show page number", key: "h", isOn: captionEnabled) { toggleCaption() },
+                .separator,
+                ReaderMenuItem("Progress scope", children: ReaderSettings.TimelineScope.allCases.map { scope in
+                    ReaderMenuItem(scope.label, isOn: readerSettings.timelineScope == scope) { readerSettings.timelineScope = scope }
+                }),
+                ReaderMenuItem("Progress style", children: ReaderSettings.TimelineStyle.allCases.map { style in
+                    ReaderMenuItem(style.label, isOn: readerSettings.timelineStyle == style) { readerSettings.timelineStyle = style }
+                })
+            ]),
+            ReaderMenuItem("Toggle fullscreen") { NSApp.keyWindow?.toggleFullScreen(nil) },
+            .separator,
+            ReaderMenuItem("Reset Reading…", enabled: ready && model.currentComicKey != nil) { showResetReading = true },
+            ReaderMenuItem("Keyboard shortcuts") { router.showShortcuts = true },
+            ReaderMenuItem("Back to browsing") { router.escapeBack() }
+        ]
+    }
+
+    private var canUseReaderMenu: Bool { !model.items.isEmpty && !model.isOpening }
+
+    private func toggleChapterGrid() {
+        guard !model.chapterEntries.isEmpty else { flashToast("No chapters"); return }
+        chapterGridPage = 0
+        withAnimation(.easeInOut(duration: 0.12)) { showChapterGrid.toggle() }
     }
 
     @ViewBuilder
@@ -268,22 +379,19 @@ struct ContentView: View {
 
     private func handleReaderAppear() {
         keyMonitor.start(key: handleKey, scroll: handleScroll)
-        updateReaderState()
     }
 
     private func handleReaderDisappear() {
         keyMonitor.stop()
-        cursorHider.stop()
+        model.flushCurrentState()
         cancelTransientTasks()
         thumbnailTask?.cancel()
         thumbnailTask = nil
     }
 
-    private func handleCurrentChanged() {
-        updateReaderState()
-    }
-
     private func handleOpenGenerationChanged() {
+        // A numeric issue jump keeps its prefix available for the next digit.
+        if numberJumpGeneration != model.openGeneration { cancelNumberInput() }
         resetViewForNewComic()
     }
 
@@ -328,25 +436,35 @@ struct ContentView: View {
             upNextThumbnail = nil
         }
 
-        guard let comic = upNextIssue else {
-            upNextIssueThumbnail = nil
-            return
+        let cover: URL?
+        if let comic = upNextIssue {
+            var localCover = comic.coverURL
+            if localCover == nil, comic.isArchive { localCover = await ArchiveCover.make(for: comic.url) }
+            cover = localCover
+        } else if let comic = upNextRemoteIssue {
+            var issueCover: URL?
+            if let sourceID = comic.sourceID,
+               let plugin = SourcePluginStore.shared.plugin(id: sourceID), plugin.enabled {
+                do {
+                    if let resource = try await SourcePluginRuntime.shared.issueCover(for: plugin, comic: comic) {
+                        issueCover = PluginResourceRegistry.shared.boundURL(for: resource)
+                    }
+                } catch {
+                    // Preserve the existing series-cover fallback if issue-cover discovery fails.
+                }
+            }
+            cover = issueCover
+                ?? comic.coverRequest.map { PluginResourceRegistry.shared.boundURL(for: $0) }
+                ?? comic.coverURL
+        } else {
+            cover = nil
         }
-        var cover = comic.coverURL
-        if cover == nil, comic.isArchive { cover = await ArchiveCover.make(for: comic.url) }
         if let cover { upNextIssueThumbnail = await thumbCache.thumbnail(for: cover, maxPixel: 240) }
         else { upNextIssueThumbnail = nil }
     }
 
-    private func updateReaderState() {
-        if model.current != nil {
-            cursorHider.start()
-        } else {
-            cursorHider.stop()
-        }
-    }
-
     private func cancelTransientTasks() {
+        cancelNumberInput()
         captionTask?.cancel()
         captionTask = nil
         toastTask?.cancel()
@@ -371,7 +489,7 @@ struct ContentView: View {
 
     /// Uses the model's reading orientation for the HUD.
     private var isPortrait: Bool {
-        model.readingPortrait
+        readerSettings.readingLayout == .pages && model.readingPortrait
     }
 
     /// Wrap a full-screen overlay so it is oriented the same way as the page.
@@ -647,7 +765,7 @@ struct ContentView: View {
 
     /// Two-finger trackpad pan when zoomed. Returns true to consume the scroll event.
     private func handleScroll(_ event: NSEvent) -> Bool {
-        guard zoom > 1 else { return false }
+        guard readerSettings.readingLayout == .pages, zoom > 1 else { return false }
 
         let moved = CGSize(
             width: pan.width + event.scrollingDeltaX,
@@ -659,7 +777,7 @@ struct ContentView: View {
 
     /// Keyboard pan when zoomed. dx/dy are direction (+1 / -1); step is a fraction of the view.
     private func panBy(dx: CGFloat = 0, dy: CGFloat = 0) -> Bool {
-        guard zoom > 1 else { return false }
+        guard readerSettings.readingLayout == .pages, zoom > 1 else { return false }
 
         let step: CGFloat = 0.18
         let moved = CGSize(
@@ -757,20 +875,41 @@ struct ContentView: View {
 
     @ViewBuilder
     private var upNextOverlay: some View {
-        if let nextIssue = upNextIssue {
+        if let session = router.readingListSession {
+            if model.index >= session.bounds.upperBound - 1, let next = router.nextReadingListEntry {
+                rotatedToRead {
+                    VStack {
+                        Spacer()
+                        HStack {
+                            Spacer()
+                            Button { openAdjacentReadingListStory(offset: 1) } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text("Up Next · Reading list").font(.caption).foregroundStyle(.secondary)
+                                    Text(next.title).font(.headline).lineLimit(2)
+                                    Text([next.year, next.series ?? ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                        .font(.caption).foregroundStyle(.secondary)
+                                    Label(next.comicPath == nil ? "Needs chapter" : "Continue", systemImage: "chevron.right")
+                                        .font(.caption.weight(.semibold))
+                                }
+                                .padding(16).frame(width: 300, alignment: .leading)
+                                .background(.black.opacity(0.86), in: RoundedRectangle(cornerRadius: 14))
+                                .overlay { RoundedRectangle(cornerRadius: 14).stroke(.white.opacity(0.12), lineWidth: 1) }
+                            }.buttonStyle(.plain).pointingHandCursor()
+                        }.padding(.trailing, 58).padding(.bottom, 78)
+                    }
+                }
+            }
+        } else if let nextIssue = upNextIssuePresentation {
             rotatedToRead {
                 VStack {
                     Spacer()
                     HStack {
                         Spacer()
-                        Button { router.openNextIssue(nextIssue) } label: {
+                        Button { nextIssue.action() } label: {
                             HStack(spacing: 12) {
                                 Group {
                                     if let cg = upNextIssueThumbnail {
-                                        Image(decorative: cg, scale: 1)
-                                            .resizable()
-                                            .interpolation(.medium)
-                                            .scaledToFill()
+                                        CroppedCoverImage(image: cg, comicKey: nextIssue.comicKey)
                                     } else {
                                         Image(systemName: "book.closed.fill")
                                             .font(.title3)
@@ -834,10 +973,7 @@ struct ContentView: View {
                             HStack(spacing: 12) {
                                 Group {
                                     if let cg = upNextThumbnail {
-                                        Image(decorative: cg, scale: 1)
-                                            .resizable()
-                                            .interpolation(.medium)
-                                            .scaledToFill()
+                                        CroppedCoverImage(image: cg, comicKey: model.currentComicKey)
                                     } else {
                                         Image(systemName: "bookmark.fill")
                                             .font(.title3)
@@ -900,7 +1036,7 @@ struct ContentView: View {
                 Spacer(minLength: 0)
 
                 readerTimeline
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, readerSettings.timelineStyle == .minimal ? 0 : 8)
                     .padding(.vertical, 3)
             }
         }
@@ -924,6 +1060,7 @@ struct ContentView: View {
             currentIndex: model.index,
             readingDirection: readerSettings.readingDirection,
             cache: thumbCache,
+            style: readerSettings.timelineStyle,
             showChapterMarkers: readerSettings.showChapterMarkers,
             chapterIndices: model.chapterEntries.map(\.index),
             onSelect: { index in
@@ -940,6 +1077,7 @@ struct ContentView: View {
                 currentIndex: model.index - range.start,
                 readingDirection: readerSettings.readingDirection,
                 cache: thumbCache,
+                style: readerSettings.timelineStyle,
                 showChapterMarkers: false,
                 chapterIndices: [],
                 onSelect: { index in
@@ -964,6 +1102,7 @@ struct ContentView: View {
                 chapterIndices: model.chapterEntries.map(\.index),
                 readingDirection: readerSettings.readingDirection,
                 cache: thumbCache,
+                style: readerSettings.timelineStyle,
                 onSelect: handleSeriesTimelineSelection
             )
         } else {
@@ -994,11 +1133,12 @@ struct ContentView: View {
 
     private var currentLibraryComic: Comic? {
         guard let key = model.currentComicKey else { return nil }
-        return library.comics.first { CentralStore.key(for: $0.url) == key }
+        return library.comics.first { $0.readingKey == key }
     }
 
     private var seriesTimelineComics: [Comic] {
         guard let current = currentLibraryComic else { return [] }
+        guard LibraryIssueNavigation.isSeriesFolder(current.url.deletingLastPathComponent(), roots: library.folders) else { return [current] }
         return library.comics
             .filter { $0.series == current.series }
             .sorted {
@@ -1012,35 +1152,91 @@ struct ContentView: View {
               model.index == model.items.count - 1,
               let current = currentLibraryComic else { return nil }
         let parent = current.url.deletingLastPathComponent().standardizedFileURL
+        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: library.folders) else { return nil }
         let comics = library.comics
             .filter { $0.url.deletingLastPathComponent().standardizedFileURL == parent }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        let currentKey = CentralStore.key(for: current.url)
-        guard let index = comics.firstIndex(where: { CentralStore.key(for: $0.url) == currentKey }),
+        let currentKey = current.readingKey
+        guard let index = comics.firstIndex(where: { $0.readingKey == currentKey }),
               comics.indices.contains(index + 1) else { return nil }
         return comics[index + 1]
+    }
+
+    private var upNextRemoteIssue: RemoteComic? {
+        guard model.current != nil,
+              model.items.indices.contains(model.index),
+              model.index == model.items.count - 1,
+              currentLibraryComic == nil else { return nil }
+        return adjacentRemoteIssue(offset: 1)
+    }
+
+    private var upNextIssuePresentation: (title: String, series: String, comicKey: String, action: () -> Void)? {
+        if let comic = upNextIssue {
+            return (comic.title, comic.series, comic.readingKey, { router.openNextIssue(comic) })
+        }
+        if let comic = upNextRemoteIssue {
+            return (comic.title, comic.series ?? comic.title, comic.readingKey, { openAdjacentRemoteIssue(comic, startIndex: 0) })
+        }
+        return nil
     }
 
     private func adjacentIssue(offset: Int) -> Comic? {
         guard let current = currentLibraryComic else { return nil }
         let parent = current.url.deletingLastPathComponent().standardizedFileURL
+        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: library.folders) else { return nil }
         let siblings = library.comics
             .filter { $0.url.deletingLastPathComponent().standardizedFileURL == parent }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
         guard let currentIndex = siblings.firstIndex(where: {
-            CentralStore.key(for: $0.url) == CentralStore.key(for: current.url)
+            $0.readingKey == current.readingKey
         }) else { return nil }
         let targetIndex = currentIndex + offset
         return siblings.indices.contains(targetIndex) ? siblings[targetIndex] : nil
     }
 
+    private func adjacentRemoteIssue(offset: Int) -> RemoteComic? {
+        guard let currentPage = model.currentComicKey else { return nil }
+        return BrowseState.shared.adjacentIssue(currentPage: currentPage, offset: offset)
+    }
+
+    private func openAdjacentRemoteIssue(_ comic: RemoteComic, startIndex: Int) {
+        let origin = router.readerOrigin
+        Task { @MainActor in
+            do {
+                try await PluginComicOpener.open(comic, router: router, origin: origin, startIndex: startIndex)
+            } catch {
+                flashToast(error.localizedDescription)
+            }
+        }
+    }
+
     private func navigateIssueBoundary(backward: Bool) {
         guard model.items.indices.contains(model.index) else { return }
-        if backward, model.index == 0, let previous = adjacentIssue(offset: -1) {
-            router.openAdjacentIssue(previous, startIndex: -1)
-        } else if !backward, model.index == model.items.count - 1,
-                  let next = adjacentIssue(offset: 1) {
-            router.openAdjacentIssue(next, startIndex: 0)
+        if let session = router.readingListSession {
+            if backward, model.index <= session.bounds.lowerBound {
+                openAdjacentReadingListStory(offset: -1)
+            } else if !backward, model.index >= session.bounds.upperBound - 1 {
+                openAdjacentReadingListStory(offset: 1)
+            } else if backward { model.prev() }
+            else { model.next() }
+            return
+        }
+        if backward, model.index == 0 {
+            if let previous = adjacentIssue(offset: -1) {
+                router.openAdjacentIssue(previous, startIndex: -1)
+            } else if let previous = adjacentRemoteIssue(offset: -1) {
+                openAdjacentRemoteIssue(previous, startIndex: -1)
+            } else {
+                model.prev()
+            }
+        } else if !backward, model.index == model.items.count - 1 {
+            if let next = adjacentIssue(offset: 1) {
+                router.openAdjacentIssue(next, startIndex: 0)
+            } else if let next = adjacentRemoteIssue(offset: 1) {
+                openAdjacentRemoteIssue(next, startIndex: 0)
+            } else {
+                model.next()
+            }
         } else if backward {
             model.prev()
         } else {
@@ -1048,8 +1244,15 @@ struct ContentView: View {
         }
     }
 
+    private func openAdjacentReadingListStory(offset: Int) {
+        Task { @MainActor in
+            do { try await router.openAdjacentReadingListEntry(offset: offset) }
+            catch { flashToast(error.localizedDescription) }
+        }
+    }
+
     private func currentComicKeyForTimeline(_ comic: Comic) -> String {
-        CentralStore.key(for: comic.url)
+        comic.readingKey
     }
 
     private func handleSeriesTimelineSelection(_ comic: Comic, _ fraction: Double) {
@@ -1131,6 +1334,7 @@ struct ContentView: View {
         ChapterGridOverlay(
             entries: model.chapterEntries,
             currentIndex: model.index,
+            totalPageCount: model.items.count,
             cache: thumbCache,
             pageIndex: $chapterGridPage,
             onSelect: { index in
@@ -1320,6 +1524,67 @@ struct ContentView: View {
         }
     }
 
+    private func cancelNumberInput() {
+        numberTask?.cancel()
+        numberTask = nil
+        numberInput.cancel()
+        numberIssueContext = nil
+        numberJumpGeneration = nil
+        numberToken = UUID()
+    }
+
+    private func scheduleNumberJump() {
+        numberTask?.cancel()
+        let token = UUID()
+        numberToken = token
+        let generation = model.openGeneration
+        guard let window = NSApp.keyWindow else { cancelNumberInput(); return }
+        numberTask = Task { @MainActor in
+            guard !Task.isCancelled, token == numberToken else { return }
+            guard router.route == .reader, generation == model.openGeneration,
+                  NSApp.isActive, NSApp.keyWindow === window, NSApp.modalWindow == nil,
+                  !(window.firstResponder is NSTextView), !showChapterGrid, !router.showShortcuts,
+                  (!model.isOpening || numberJumpGeneration == model.openGeneration) else { cancelNumberInput(); return }
+            guard var number = numberInput.resolve(maximum: Int.max) else { return }
+            let chapters = model.chapterEntries
+            if numberIssueContext == nil, !chapters.isEmpty {
+                guard let resolved = numberInput.resolve(maximum: chapters.count) else { return }
+                number = resolved
+                model.jumpToChapter(orderedIndex: number - 1)
+                flashToast("Chapter \(number) of \(chapters.count)")
+                return
+            }
+            guard model.isLocalSource, let current = numberIssueContext else {
+                flashToast("No chapters or local issue folder available."); return
+            }
+            do {
+                let target: URL
+                do {
+                    target = try await NumberedIssueNavigator.shared.target(number: number, current: current, libraryRoots: library.folders)
+                } catch NumberedIssueNavigator.Failure.outsideRange(let count) {
+                    guard !Task.isCancelled, token == numberToken, generation == model.openGeneration,
+                          let resolved = numberInput.resolve(maximum: count) else { return }
+                    number = resolved
+                    target = try await NumberedIssueNavigator.shared.target(number: number, current: current, libraryRoots: library.folders)
+                }
+                guard !Task.isCancelled, token == numberToken, generation == model.openGeneration,
+                      router.route == .reader, NSApp.isActive, NSApp.keyWindow === window,
+                      NSApp.modalWindow == nil, !(window.firstResponder is NSTextView),
+                      !showChapterGrid, !router.showShortcuts, model.chapterEntries.isEmpty else { return }
+                if target.path != model.currentComicKey || model.isOpening {
+                    numberJumpGeneration = model.openGeneration + 1
+                    router.openAdjacentIssue(ReadingListSupport.comic(at: target.path), startIndex: 0)
+                } else { model.first() }
+                flashToast("Issue \(number): \(target.deletingPathExtension().lastPathComponent)")
+            } catch is CancellationError {
+                // Leaving the reader or entering another number supersedes this request.
+            } catch {
+                guard !Task.isCancelled, token == numberToken else { return }
+                flashToast(error.localizedDescription)
+            }
+        }
+    }
+
     // MARK: Keys
 
     /// Handles navigation and reader shortcuts. Printable shortcuts use the actual characters
@@ -1333,7 +1598,9 @@ struct ContentView: View {
             flashToast(model.copyCurrentPage() ? "Page copied" : "Wait for the page to finish loading")
             return true
         }
-        guard !flags.contains(.command) else { return false }
+        guard !flags.contains(.command), !flags.contains(.option), !flags.contains(.control),
+              router.route == .reader, NSApp.modalWindow == nil,
+              !(NSApp.keyWindow?.firstResponder is NSTextView) else { return false }
 
         let shift = flags.contains(.shift)
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
@@ -1362,6 +1629,38 @@ struct ContentView: View {
             }
 
             return true
+        }
+
+        if let deadline = numberInput.deadline, ProcessInfo.processInfo.systemUptime >= deadline { cancelNumberInput() }
+        if router.showShortcuts {
+            cancelNumberInput()
+        } else if !shift, key.utf8.count == 1, let byte = key.utf8.first, (48...57).contains(byte) {
+            guard !event.isARepeat, (!model.isOpening || numberJumpGeneration == model.openGeneration),
+                  !model.items.isEmpty || numberJumpGeneration == model.openGeneration else { return true }
+            let now = ProcessInfo.processInfo.systemUptime
+            if let deadline = numberInput.deadline, now >= deadline { cancelNumberInput() }
+            if numberInput.digits.isEmpty, model.chapterEntries.isEmpty, model.isLocalSource,
+               let key = model.currentComicKey {
+                numberIssueContext = URL(fileURLWithPath: key)
+            }
+            numberInput.append(Int(byte - 48), at: now)
+            scheduleNumberJump()
+            return true
+        } else if !numberInput.digits.isEmpty {
+            if event.keyCode == 53 { cancelNumberInput(); flashToast("Number entry cleared"); return true }
+            if event.keyCode == 36 || event.keyCode == 76 { cancelNumberInput(); return true }
+            if event.keyCode == 51 {
+                numberInput.removeLast(at: ProcessInfo.processInfo.systemUptime)
+                if numberInput.digits.isEmpty { cancelNumberInput(); flashToast("Number entry cleared") }
+                else {
+                    scheduleNumberJump()
+                }
+                return true
+            }
+            cancelNumberInput()
+        } else {
+            // Also stop an issue inspection when another navigation command arrives.
+            cancelNumberInput()
         }
 
         // Navigation/function keys remain key-code based because they are not layout-dependent.
@@ -1438,26 +1737,19 @@ struct ContentView: View {
         // Layout-aware printable shortcuts.
         switch key {
         case "t": // Chapter thumbnail grid
-            if model.chapterEntries.isEmpty {
-                flashToast("No chapters")
-            } else {
-                chapterGridPage = 0
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    showChapterGrid = true
-                }
-            }
+            toggleChapterGrid()
             return true
 
-        case "1": // Start of the comic
-            model.first()
-            return true
-
-        case "2": // Start of current chapter
+        case "q": // Start of current chapter
             model.firstOfChapter()
             return true
 
-        case "9": // End of current chapter
+        case "w": // End of current chapter
             model.lastOfChapter()
+            return true
+
+        case "o": // Start of the comic
+            model.first()
             return true
 
         case "c": // Toggle chapter
@@ -1469,7 +1761,7 @@ struct ContentView: View {
             return true
 
         case "r": // Reading rotation
-            flashToast(model.toggleReadingRotation())
+            flashToast(shift ? model.toggleDefaultReadingRotation() : model.toggleReadingRotation())
             return true
 
         case "z": // Fit mode
@@ -1484,7 +1776,7 @@ struct ContentView: View {
             zoomBy(0.8)
             return true
 
-        case "0": // End of the comic
+        case "p": // End of the comic
             model.last()
             return true
 
@@ -1506,20 +1798,17 @@ struct ContentView: View {
 
 }
 
-/// Hides the mouse pointer after exactly 3 seconds of mouse inactivity while the comic reader
-/// is active. It works in both windowed and fullscreen mode because it is tied to the reader view,
-/// not to the window style mask.
+/// Hides the mouse pointer after 3 seconds of mouse inactivity while the app is active.
 ///
 /// Mouse movement immediately reveals the cursor and restarts the three-second countdown. The
-/// settings changed on the app's visible windows are restored when the reader disappears.
+/// mouse-moved settings changed on the app's windows are restored when the app view disappears.
 @MainActor
 final class CursorAutohider {
     private var monitor: Any?
     private var idle: Task<Void, Never>?
     private let idleSeconds: Double = 3
 
-    // Only windows active during the reader session are changed, and their original settings
-    // are restored when the reader disappears. This keeps cursor handling local to the reader.
+    // Mouse-moved events are enabled on visible app windows and restored when this view disappears.
     private var trackedWindows: [(window: NSWindow, acceptsMouseMovedEvents: Bool)] = []
     private var keyWindowObserver: NSObjectProtocol?
     private var activationObserver: NSObjectProtocol?
@@ -1529,7 +1818,7 @@ final class CursorAutohider {
         stop(reveal: true)
         NSCursor.setHiddenUntilMouseMoves(false)
 
-        trackWindow(NSApp.keyWindow ?? NSApp.mainWindow)
+        NSApp.windows.filter(\.isVisible).forEach(trackWindow)
 
         monitor = NSEvent.addLocalMonitorForEvents(
             matching: [
@@ -1626,8 +1915,8 @@ final class CursorAutohider {
     }
 
     private func mouseMoved(_ event: NSEvent) {
-        guard NSApp.isActive, let window = event.window else { return }
-        guard trackedWindows.contains(where: { $0.window === window }) else { return }
+        guard NSApp.isActive else { return }
+        trackWindow(event.window)
         bump()
     }
 
@@ -1653,4 +1942,289 @@ final class CursorAutohider {
             NSCursor.setHiddenUntilMouseMoves(true)
         }
     }
+}
+
+/// A virtualized strip of upright pages. Scroll position and keyboard/chapter jumps share the
+/// existing reader index, so switching layouts and leaving the reader retain the same progress.
+/// Native scrolling keeps large page surfaces composited and retains only nearby image views.
+private struct NativeContinuousComicReader: NSViewRepresentable {
+    let model: AppModel
+    let makeContextMenu: () -> NSMenu
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, makeContextMenu: makeContextMenu) }
+    func makeNSView(context: Context) -> ContinuousReaderScrollView {
+        let scroll = ContinuousReaderScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.drawsBackground = true
+        scroll.backgroundColor = .black
+        scroll.automaticallyAdjustsContentInsets = false
+        let document = ContinuousReaderDocument()
+        document.wantsLayer = true
+        document.layer?.backgroundColor = NSColor.black.cgColor
+        scroll.documentView = document
+        scroll.contentView.postsBoundsChangedNotifications = true
+        context.coordinator.scroll = scroll
+        scroll.didLayout = { [weak coordinator = context.coordinator] in coordinator?.layoutPages() }
+        context.coordinator.observer = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main
+        ) { [weak coordinator = context.coordinator] _ in
+            MainActor.assumeIsolated { coordinator?.scrolled() }
+        }
+        scroll.makeContextMenu = makeContextMenu
+        document.makeContextMenu = makeContextMenu
+        scroll.setAccessibilityLabel("Continuous comic reader")
+        return scroll
+    }
+    func updateNSView(_ scroll: ContinuousReaderScrollView, context: Context) {
+        context.coordinator.makeContextMenu = makeContextMenu
+        scroll.makeContextMenu = makeContextMenu
+        (scroll.documentView as? ContinuousReaderDocument)?.makeContextMenu = makeContextMenu
+        context.coordinator.synchronize()
+    }
+    static func dismantleNSView(_ scroll: ContinuousReaderScrollView, coordinator: Coordinator) {
+        if let observer = coordinator.observer { NotificationCenter.default.removeObserver(observer) }
+        for task in coordinator.tasks.values { task.cancel() }
+        scroll.didLayout = nil
+    }
+
+    @MainActor final class Coordinator {
+        let model: AppModel
+        var makeContextMenu: () -> NSMenu
+        weak var scroll: ContinuousReaderScrollView?
+        var observer: NSObjectProtocol?
+        var tasks: [Int: Task<Void, Never>] = [:]
+        private var hosts: [Int: ContinuousReaderPageHost] = [:]
+        private var aspects: [CGFloat] = []
+        private var starts: [CGFloat] = []
+        private var heights: [CGFloat] = []
+        private var contentWidth: CGFloat = 0
+        private var viewportWidth: CGFloat = 0
+        private var pendingJump: Int?
+        private var visiblePage: Int
+        private var updating = false
+
+        init(model: AppModel, makeContextMenu: @escaping () -> NSMenu) {
+            self.model = model
+            self.makeContextMenu = makeContextMenu
+            visiblePage = model.index
+            pendingJump = model.index
+        }
+        func synchronize() {
+            if aspects.count != model.items.count {
+                aspects = Array(aspects.prefix(model.items.count))
+                aspects += Array(repeating: 2.0 / 3.0, count: model.items.count - aspects.count)
+            }
+            if model.index != visiblePage { pendingJump = model.index; visiblePage = model.index }
+            layoutPages()
+        }
+        private func page(at y: CGFloat) -> Int {
+            guard !starts.isEmpty else { return 0 }
+            var low = 0, high = starts.count
+            while low + 1 < high {
+                let mid = (low + high) / 2
+                if starts[mid] <= y { low = mid } else { high = mid }
+            }
+            return low
+        }
+        func layoutPages() {
+            guard !updating, let scroll, let document = scroll.documentView,
+                  scroll.contentSize.width > 0, !aspects.isEmpty else { return }
+            updating = true
+            defer { updating = false }
+            let offset = scroll.contentView.bounds.minY
+            let anchor = page(at: offset)
+            let fraction = heights.indices.contains(anchor) ? max(0, (offset - starts[anchor]) / heights[anchor]) : 0
+            viewportWidth = scroll.contentSize.width
+            contentWidth = min(1000, viewportWidth)
+            heights = aspects.map { contentWidth / max(0.01, $0) }
+            starts = []; starts.reserveCapacity(heights.count)
+            var total: CGFloat = 0
+            for height in heights { starts.append(total); total += height }
+            document.setFrameSize(NSSize(width: viewportWidth, height: max(total, scroll.contentSize.height)))
+            let destination: CGFloat
+            if let pendingJump, starts.indices.contains(pendingJump) {
+                destination = starts[pendingJump]
+                self.pendingJump = nil
+            } else { destination = starts[anchor] + heights[anchor] * fraction }
+            let limit = max(0, document.frame.height - scroll.contentSize.height)
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: min(max(0, destination), limit)))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            updateHosts()
+        }
+        func scrolled() {
+            guard !updating, let scroll, !starts.isEmpty else { return }
+            let line = scroll.contentView.bounds.minY + min(100, scroll.contentSize.height * 0.15)
+            let current = page(at: line)
+            visiblePage = current
+            if model.index != current { model.goTo(index: current) }
+            updateHosts()
+        }
+        private func updateHosts() {
+            guard let scroll, let document = scroll.documentView, !starts.isEmpty else { return }
+            let bounds = scroll.contentView.bounds
+            let first = max(0, page(at: bounds.minY) - 1)
+            let last = min(starts.count - 1, page(at: bounds.maxY) + 1)
+            let wanted = Set(first...last)
+            for index in Array(hosts.keys) where !wanted.contains(index) {
+                hosts.removeValue(forKey: index)?.removeFromSuperview()
+                tasks.removeValue(forKey: index)?.cancel()
+            }
+            for index in first...last {
+                let host: ContinuousReaderPageHost
+                if let existing = hosts[index] { host = existing }
+                else {
+                    host = ContinuousReaderPageHost(page: index)
+                    host.image.makeContextMenu = { [weak self] in self?.makeContextMenu() }
+                    host.retry = { [weak self] in self?.load(index) }
+                    hosts[index] = host
+                    document.addSubview(host)
+                    load(index)
+                }
+                host.frame = CGRect(x: (viewportWidth - contentWidth) / 2,
+                    y: starts[index], width: contentWidth, height: heights[index])
+            }
+        }
+        private func load(_ index: Int) {
+            guard tasks[index] == nil, let host = hosts[index] else { return }
+            host.showLoading()
+            let pixels = min(4096, Int(max(1, contentWidth) * (scroll?.window?.backingScaleFactor ?? 2) * 2))
+            tasks[index] = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let image = await model.continuousPage(at: index, maxPixel: pixels)
+                guard !Task.isCancelled, let host = hosts[index] else { return }
+                tasks[index] = nil
+                if let image {
+                    host.show(image.cgImage)
+                    aspects[index] = CGFloat(image.cgImage.width) / CGFloat(image.cgImage.height)
+                    layoutPages()
+                } else { host.showFailure() }
+            }
+        }
+    }
+}
+
+private final class ContinuousReaderDocument: NSView {
+    var makeContextMenu: (() -> NSMenu)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu?() }
+    override var isFlipped: Bool { true }
+}
+private final class ContinuousReaderScrollView: NSScrollView {
+    var makeContextMenu: (() -> NSMenu)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu?() }
+    var didLayout: (() -> Void)?
+    override func layout() { super.layout(); didLayout?() }
+}
+private final class ContinuousReaderPageHost: NSView {
+    let image = ContinuousReaderImageView()
+    let label = NSTextField(labelWithString: "")
+    let retryButton = NSButton(title: "Retry page", target: nil, action: nil)
+    var retry: (() -> Void)?
+    init(page: Int) {
+        super.init(frame: .zero)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.setAccessibilityLabel("Page \(page + 1)")
+        label.stringValue = "Loading page \(page + 1)…"
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        retryButton.target = self; retryButton.action = #selector(retryClicked)
+        retryButton.isHidden = true
+        addSubview(image); addSubview(label); addSubview(retryButton)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layout() {
+        super.layout()
+        image.frame = bounds
+        label.frame = CGRect(x: 0, y: bounds.midY, width: bounds.width, height: 24)
+        retryButton.frame = CGRect(x: bounds.midX - 50, y: bounds.midY - 34, width: 100, height: 28)
+    }
+    func showLoading() { label.isHidden = false; retryButton.isHidden = true }
+    func show(_ cg: CGImage) {
+        image.image = NSImage(cgImage: cg, size: CGSize(width: cg.width, height: cg.height))
+        label.isHidden = true; retryButton.isHidden = true
+    }
+    func showFailure() { label.stringValue = "This page couldn't load"; label.isHidden = false; retryButton.isHidden = false }
+    @objc private func retryClicked() { retry?() }
+}
+
+/// Native and SwiftUI readers build their menus from the same actions and current settings.
+private final class ContinuousReaderImageView: NSImageView {
+    var makeContextMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu?() }
+}
+
+@MainActor
+private struct ReaderMenuItem: Identifiable {
+    let id = UUID()
+    let title: String
+    var key: KeyEquivalent?
+    var modifiers: EventModifiers
+    var enabled: Bool
+    var isOn: Bool?
+    var children: [ReaderMenuItem]?
+    var action: () -> Void
+    var isSeparator = false
+
+    init(_ title: String, key: KeyEquivalent? = nil, modifiers: EventModifiers = [],
+         enabled: Bool = true, isOn: Bool? = nil, children: [ReaderMenuItem]? = nil,
+         action: @escaping () -> Void = {}) {
+        self.title = title; self.key = key; self.modifiers = modifiers
+        self.enabled = enabled; self.isOn = isOn; self.children = children; self.action = action
+    }
+    static var separator: ReaderMenuItem {
+        var item = ReaderMenuItem(""); item.isSeparator = true; return item
+    }
+    var shortcut: KeyboardShortcut? { key.map { KeyboardShortcut($0, modifiers: modifiers) } }
+}
+
+private struct ReaderContextMenuContent: View {
+    let items: [ReaderMenuItem]
+    var body: some View {
+        ForEach(items) { item in
+            if item.isSeparator {
+                Divider()
+            } else if let children = item.children {
+                Menu(item.title) { ReaderContextMenuContent(items: children) }.disabled(!item.enabled)
+            } else if let isOn = item.isOn {
+                Toggle(item.title, isOn: Binding(get: { isOn }, set: { _ in item.action() }))
+                    .keyboardShortcut(item.shortcut).disabled(!item.enabled)
+            } else {
+                Button(item.title, action: item.action).keyboardShortcut(item.shortcut).disabled(!item.enabled)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class NativeReaderContextMenu: NSMenu {
+    init(items: [ReaderMenuItem]) {
+        super.init(title: "")
+        autoenablesItems = false
+        for entry in items {
+            if entry.isSeparator { addItem(.separator()); continue }
+            let item = ReaderActionMenuItem(entry)
+            if let children = entry.children { item.submenu = NativeReaderContextMenu(items: children) }
+            addItem(item)
+        }
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+}
+
+@MainActor
+private final class ReaderActionMenuItem: NSMenuItem {
+    private let performAction: () -> Void
+    init(_ entry: ReaderMenuItem) {
+        performAction = entry.action
+        super.init(title: entry.title, action: #selector(invoke), keyEquivalent: entry.key.map { String($0.character) } ?? "")
+        target = self
+        isEnabled = entry.enabled
+        if let isOn = entry.isOn { state = isOn ? .on : .off }
+        var flags: NSEvent.ModifierFlags = []
+        if entry.modifiers.contains(.command) { flags.insert(.command) }
+        if entry.modifiers.contains(.shift) { flags.insert(.shift) }
+        if entry.modifiers.contains(.option) { flags.insert(.option) }
+        if entry.modifiers.contains(.control) { flags.insert(.control) }
+        keyEquivalentModifierMask = flags
+    }
+    required init(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    @objc private func invoke() { performAction() }
 }

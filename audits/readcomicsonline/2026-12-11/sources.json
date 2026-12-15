@@ -1,0 +1,155 @@
+[
+  {
+    "id": "eisner-1980s",
+    "kind": "eisner",
+    "label": "Eisner winners 1980s",
+    "url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipients-1980s/",
+    "bytes": 117453,
+    "sha256": "0f72a001c8d35587e5099da415219c703fcf16caceba64c8df242f76c517ef49",
+    "retrieved_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipients-1980s/"
+  },
+  {
+    "id": "eisner-1990s",
+    "kind": "eisner",
+    "label": "Eisner winners 1990s",
+    "url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipients-1990s/",
+    "bytes": 142633,
+    "sha256": "6daa7a093119f4aadb27f9a9cd08e381293cceb5342b7885954af97b3edd552a",
+    "retrieved_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipients-1990s/"
+  },
+  {
+    "id": "eisner-2000s",
+    "kind": "eisner",
+    "label": "Eisner winners 2000s",
+    "url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipients-2000s/",
+    "bytes": 151199,
+    "sha256": "3657e3f99e62924325dc93c5bc49ba8d6d7b4537b2fb545a5fdf356d0746e3ef",
+    "retrieved_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipients-2000s/"
+  },
+  {
+    "id": "eisner-2010s",
+    "kind": "eisner",
+    "label": "Eisner winners 2010s",
+    "url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipenties-2010s/",
+    "bytes": 160838,
+    "sha256": "616ecb218c1dae476d681a95352b83f08923d9a9956523497c01730469f2d956",
+    "retrieved_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipenties-2010s/"
+  },
+  {
+    "id": "eisner-2020s",
+    "kind": "eisner",
+    "label": "Eisner winners 2020s",
+    "url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipenties-2020s/",
+    "bytes": 143969,
+    "sha256": "551e2efa55b09280389f00921a4e57afc07ade90b5b399f1038d34b1702ddb85",
+    "retrieved_url": "https://www.comic-con.org/awards/eisner-awards/past-recipients/past-recipenties-2020s/"
+  },
+  {
+    "id": "eisner-2026",
+    "kind": "eisner-current",
+    "label": "Eisner winners 2026",
+    "url": "https://www.comic-con.org/awards/eisner-awards/",
+    "bytes": 343717,
+    "sha256": "32617d2b640889c35fbce7be3b20be3c09bd0747c420ee9588e8a6df7326e9d1",
+    "retrieved_url": "https://www.comic-con.org/awards/eisner-awards/"
+  },
+  {
+    "id": "ala-2021",
+    "kind": "ala",
+    "label": "ALA Best Graphic Novels for Adults 2021",
+    "url": "https://www.ala.org/gncrt/lists/bgna-2021",
+    "bytes": 153711,
+    "sha256": "277b31e82fe79efa0fec83f78444b16d7cad505d7db9893e1d32971b4240c117",
+    "retrieved_url": "https://www.ala.org/gncrt/lists/bgna-2021"
+  },
+  {
+    "id": "ala-2022",
+    "kind": "ala",
+    "label": "ALA Best Graphic Novels for Adults 2022",
+    "url": "https://www.ala.org/gncrt/lists/bgna-2022",
+    "bytes": 159575,
+    "sha256": "43f9adb5a3b1e6c15b7ef6c02b79427efba8e18f0ccbbbad7470b8fe378298ac",
+    "retrieved_url": "https://www.ala.org/gncrt/lists/bgna-2022"
+  },
+  {
+    "id": "ala-2023",
+    "kind": "ala",
+    "label": "ALA Best Graphic Novels for Adults 2023",
+    "url": "https://www.ala.org/gncrt/lists/bgna-2023",
+    "bytes": 154810,
+    "sha256": "c5be606edac835037a777fd8f7e8427a92c4e85afa0b8c05600111318aef3ae8",
+    "retrieved_url": "https://www.ala.org/gncrt/lists/bgna-2023"
+  },
+  {
+    "id": "ala-2024",
+    "kind": "ala",
+    "label": "ALA Best Graphic Novels for Adults 2024",
+    "url": "https://www.ala.org/gncrt/lists/bgna-2024",
+    "bytes": 148071,
+    "sha256": "5c67e84bb2513e687d264d3c973298dc2538d746c4f95432fbc18e7304c5d1d8",
+    "retrieved_url": "https://www.ala.org/gncrt/lists/bgna-2024"
+  },
+  {
+    "id": "harvey-previous",
+    "kind": "harvey",
+    "label": "Harvey Award winners",
+    "url": "https://www.harveyawards.com/en-us/winners/previous-winners.html",
+    "bytes": 134995,
+    "sha256": "9d2c58a748e648a4d67e6a7349ad47395c2ed0c8b3b89fea8759a5605e0f77b7",
+    "retrieved_url": "https://www.harveyawards.com/en-us/winners/previous-winners.html"
+  },
+  {
+    "id": "harvey-2025",
+    "kind": "harvey",
+    "label": "Harvey Awards 2025",
+    "url": "https://www.harveyawards.com/en-us/about/news/harvey-awards-reveal-2025-winners.html",
+    "bytes": 74898,
+    "sha256": "9acb8a30fb1531c8e7c922a13173d9c496d99d338cd43e1520d729e1ff3bb4f3",
+    "retrieved_url": "https://www.harveyawards.com/en-us/about/news/harvey-awards-reveal-2025-winners.html"
+  },
+  {
+    "id": "consensus-2024",
+    "kind": "consensus",
+    "label": "Jamie Coville combined critics lists 2024",
+    "url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/",
+    "bytes": 200634,
+    "sha256": "0cdde8f07819e05ace0478a88ab852a69a6db80f40374ca2662062592bf4147e",
+    "retrieved_url": "https://jamiecoville.com/blog/blog/2025/02/15/the-combined-best-comics-graphic-novels-of-2024/"
+  },
+  {
+    "id": "consensus-2021",
+    "kind": "consensus",
+    "label": "Jamie Coville combined critics lists 2021",
+    "url": "https://jamiecoville.com/blog/blog/2022/01/31/the-combined-best-comics-graphic-novels-of-2021/",
+    "bytes": 265148,
+    "sha256": "6a5a128749d8ba2a6c8efe3c344e2fa9da91e4ef3b4a5662d334a259f6e8209b",
+    "retrieved_url": "https://jamiecoville.com/blog/blog/2022/01/31/the-combined-best-comics-graphic-novels-of-2021/"
+  },
+  {
+    "id": "consensus-2022",
+    "kind": "consensus",
+    "label": "Jamie Coville combined critics lists 2022",
+    "url": "https://jamiecoville.com/blog/blog/2023/03/04/the-combined-best-comics-graphic-novels-of-2022/",
+    "bytes": 165527,
+    "sha256": "abcbca37727a7a62dcb761d1c911c284b2b9127f838d973aa5cd1d0c2d4fdff6",
+    "retrieved_url": "https://jamiecoville.com/blog/blog/2023/03/04/the-combined-best-comics-graphic-novels-of-2022/"
+  },
+  {
+    "id": "consensus-2023",
+    "kind": "consensus",
+    "label": "Jamie Coville combined critics lists 2023",
+    "url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/",
+    "bytes": 178547,
+    "sha256": "c2ff9e9369e68a8fce792fc16c4e89681083a071a2e7e5342b8c077e46ec361a",
+    "retrieved_url": "https://jamiecoville.com/blog/blog/2024/02/24/the-combined-best-comics-graphic-novels-of-2023/?amp=1"
+  },
+  {
+    "id": "consensus-2025",
+    "kind": "consensus",
+    "label": "Jamie Coville combined critics lists 2025",
+    "url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/",
+    "bytes": 206041,
+    "sha256": "10a17a402fa7e606d29af18507355b022b41a04960a6209e6d550f9d0883a522",
+    "retrieved_url": "https://jamiecoville.com/blog/blog/2026/03/15/the-combined-best-comics-graphic-novels-of-2025/"
+  }
+]

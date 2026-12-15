@@ -46,11 +46,16 @@ final class SourcePluginStore {
     @discardableResult
     func install(from url: URL, expectedID: String? = nil) async throws -> SourcePlugin {
         let normalized = Self.normalizeSourceURL(url)
-        guard ["http", "https"].contains(normalized.scheme?.lowercased() ?? "") else {
+        guard Self.isSecureRemoteURL(normalized) else {
             throw SourcePluginStoreError.invalidURL
         }
 
-        let (data, response) = try await URLSession.shared.data(from: normalized)
+        let session = URLSession(configuration: .ephemeral, delegate: SecurePluginRedirects(), delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(from: normalized)
+        guard response.url.map(Self.isSecureRemoteURL) == true else {
+            throw SourcePluginStoreError.invalidURL
+        }
         if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) {
             throw SourcePluginStoreError.badResponse(http.statusCode)
         }
@@ -105,7 +110,7 @@ final class SourcePluginStore {
     nonisolated static func makeURL(from input: String) -> URL? {
         let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: value) else { return nil }
-        guard url.scheme?.lowercased() == "http" || url.scheme?.lowercased() == "https" else {
+        guard isSecureRemoteURL(url) else {
             return nil
         }
         return normalizeSourceURL(url)
@@ -132,6 +137,18 @@ final class SourcePluginStore {
         plugin.scriptHash = hash
         plugin.apiVersion = manifest.apiVersion
         plugin.operationTimeoutSeconds = manifest.operationTimeoutSeconds
+        // An incremental source can carry its baseline across compatible script upgrades.
+        // Isolated stores use their own cache directory, just like their plugin registry.
+        if let old, plugin.capabilities?.contains("incremental-catalog") == true {
+            let oldSettings = SourcePluginSettingsStore.shared.settingsJSON(for: old)
+            let newSettings = SourcePluginSettingsStore.shared.settingsJSON(for: plugin)
+            if oldSettings == newSettings {
+                let cache = CatalogSnapshotCache(directory: baseDirectory.appendingPathComponent("catalog-snapshots"))
+                if let baseline = await cache.load(key: CatalogSnapshotCache.pluginKey(old, settings: oldSettings), allowStale: true) {
+                    await cache.save(baseline, key: CatalogSnapshotCache.pluginKey(plugin, settings: newSettings))
+                }
+            }
+        }
         var candidate = plugins.filter { $0.id != plugin.id }
         candidate.append(plugin)
         candidate.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -162,6 +179,10 @@ final class SourcePluginStore {
         try JSONEncoder().encode(candidate).write(to: fileURL, options: .atomic)
     }
 
+    nonisolated static func isSecureRemoteURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https" && url.host != nil && url.user == nil && url.password == nil
+    }
+
     nonisolated static func normalizeSourceURL(_ url: URL) -> URL {
         guard url.host?.lowercased() == "github.com" else { return url }
         let parts = url.pathComponents.filter { $0 != "/" }
@@ -188,10 +209,19 @@ enum SourcePluginStoreError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .identityChanged(let old, let new): return "Update changed plugin ID from \(old) to \(new). Install it separately instead."
-        case .invalidURL: return "Enter a valid HTTP(S) plugin URL."
+        case .invalidURL: return "Enter an HTTPS plugin URL without embedded credentials."
         case .badResponse(let code): return "Plugin server returned HTTP \(code)."
         case .tooLarge: return "Plugin file is larger than the 1 MB limit."
         case .notUTF8: return "Plugin file isn't valid UTF-8."
         }
+    }
+}
+
+
+private final class SecurePluginRedirects: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping (URLRequest?) -> Void) {
+        completionHandler(request.url.map(SourcePluginStore.isSecureRemoteURL) == true ? request : nil)
     }
 }

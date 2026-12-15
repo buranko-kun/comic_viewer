@@ -7,6 +7,7 @@ struct AppInfo: Codable { let name: String; let version: String }
 struct LibraryLevel: Codable {
     let groups: [GroupSummary]
     let comics: [ComicSummary]
+    var scanning: Bool? = nil
 }
 
 struct GroupSummary: Codable, Identifiable, Hashable {
@@ -21,6 +22,7 @@ struct ComicSummary: Codable, Identifiable, Hashable {
     let isArchive: Bool
     let pageCount: Int
     let progress: Progress?
+    var opensCatalog: Bool? = nil
 }
 
 struct Progress: Codable, Hashable {
@@ -46,7 +48,8 @@ struct CollectionEntry: Codable, Identifiable, Hashable {
     let title: String
     let kind: String          // "online" | "library"
     let cover: String?
-    let comicId: String?      // set for library items → openable/readable
+    let comicId: String?      // local comic or an opaque online source id
+    var opensCatalog: Bool? = nil
     let mustRead: Bool?
 }
 

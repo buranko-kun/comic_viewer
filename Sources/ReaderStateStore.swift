@@ -9,16 +9,45 @@ final class ReaderStateStore {
         let migratedFromLegacy: Bool
     }
 
+    struct SaveResult {
+        let succeeded: Bool
+        let removedEmptyState: Bool
+    }
+
+    private var comicKey: String?
     private var stateURL: URL?
     private var legacyStateURLs: [URL] = []
     private var saveTask: Task<Void, Never>?
     private var pendingState: ComicState?
+    private var activeSeconds: TimeInterval = 0
+    private var visitedPages: Set<Int> = []
+    private var previousReadAt: Date?
+    private var previouslyQualified = false
+
+    func recordActivity(seconds: TimeInterval, page: Int) {
+        activeSeconds += max(0, min(seconds, 1))
+        visitedPages.insert(page)
+    }
+
+    var qualifiesAsReading: Bool {
+        activeSeconds >= 30 || (activeSeconds >= 10 && visitedPages.count >= 3)
+    }
 
     /// Flush the previous comic before switching destinations, so rapid navigation is not lost.
     func configure(comicKey: String?, legacyStateURLs: [URL]) {
         flush()
+        self.comicKey = comicKey
         stateURL = comicKey.map { CentralStore.stateURL(for: $0) }
         self.legacyStateURLs = legacyStateURLs
+        activeSeconds = 0
+        visitedPages = []
+        let previous = load().state
+        previousReadAt = previous?.lastReadAt
+        if previous?.readingQualified == nil, let stateURL {
+            previousReadAt = previousReadAt ?? ((try? FileManager.default.attributesOfItem(atPath: stateURL.path))?[.modificationDate] as? Date)
+        }
+        previouslyQualified = previous?.readingQualified ?? (previous?.lastPage != nil)
+
     }
 
     func load() -> LoadResult {
@@ -58,20 +87,52 @@ final class ReaderStateStore {
         }
     }
 
-    func save(_ input: ComicState) {
+    @discardableResult
+    func save(_ input: ComicState) -> SaveResult {
         cancelScheduledSave()
-        pendingState = nil
         var state = input
-        state.lastReadAt = Date()
-        guard let stateURL else { return }
+        state.readingQualified = previouslyQualified || qualifiesAsReading
+        state.lastReadAt = qualifiesAsReading ? Date() : previousReadAt
+        guard let stateURL else { return SaveResult(succeeded: false, removedEmptyState: false) }
+        // Reader navigation doesn't own the user's chosen artwork.
+        let stored = load().state
+        state.customCover = stored?.customCover
+        state.progressVersions = stored?.progressVersions
+        state.horizontalFormat = stored?.horizontalFormat
 
-        if state.chapters.isEmpty && state.lastPage == nil {
-            try? FileManager.default.removeItem(at: stateURL)
-            return
+        if state.chapters.isEmpty && state.lastPage == nil && state.customCover == nil && state.horizontalFormat == nil {
+            do {
+                if FileManager.default.fileExists(atPath: stateURL.path) {
+                    try FileManager.default.removeItem(at: stateURL)
+                }
+                pendingState = nil
+                ReadingStateRevision.shared.changed()
+                return SaveResult(succeeded: true, removedEmptyState: true)
+            } catch {
+                pendingState = input
+                return SaveResult(succeeded: false, removedEmptyState: false)
+            }
         }
 
-        guard let data = try? JSONEncoder().encode(state) else { return }
-        try? data.write(to: stateURL, options: .atomic)
+        do {
+            let data = try JSONEncoder().encode(state)
+            try data.write(to: stateURL, options: .atomic)
+            pendingState = nil
+            ReadingStateRevision.shared.changed()
+            if qualifiesAsReading, let comicKey, !NotionTracker.isTestHost { NotionTracker.shared.capture(key: comicKey, state: state) }
+            return SaveResult(succeeded: true, removedEmptyState: false)
+        } catch {
+            pendingState = input
+            return SaveResult(succeeded: false, removedEmptyState: false)
+        }
+    }
+
+    func relocateDestination(to key: String) {
+        cancelScheduledSave()
+        pendingState = nil
+        comicKey = key
+        stateURL = CentralStore.stateURL(for: key)
+        legacyStateURLs = []
     }
 
     func removeLegacyStateFiles() {
@@ -87,8 +148,35 @@ final class ReaderStateStore {
 
     func cancel() { flush() }
 
+    /// Drop pending progress and restart reading qualification for an explicit reset.
+    func resetReading(_ input: ComicState) {
+        cancelScheduledSave()
+        pendingState = nil
+        activeSeconds = 0
+        visitedPages = []
+        previousReadAt = nil
+        previouslyQualified = false
+        var state = input
+        state.lastPage = nil
+        state.lastIndex = nil
+        state.pageCount = nil
+        state.lastReadAt = nil
+        state.readingQualified = false
+        let result = save(state)
+        if result.succeeded { removeLegacyStateFiles() }
+    }
+
     private func cancelScheduledSave() {
         saveTask?.cancel()
         saveTask = nil
     }
+}
+
+/// Invalidates prepared library data after a successful save, without rebuilding hidden views.
+@MainActor
+@Observable
+final class ReadingStateRevision {
+    static let shared = ReadingStateRevision()
+    private(set) var value = 0
+    func changed() { value &+= 1 }
 }

@@ -37,7 +37,9 @@ final class SourcePluginRuntime {
     private var browsers: [String: WKWebView] = [:]
     private var fixtures: [String: Fixture] = [:]
     private var active: [String: UUID] = [:]
+    private var waitingReaders: [String: Int] = [:]
     private var generations: [String: Int] = [:]
+    private var resolvedPages: [String: (resource: PluginResourceRequest, expires: Date)] = [:]
 
     func sessionWebView(for plugin: SourcePlugin) -> WKWebView {
         if let view = browsers[plugin.id] { return view }
@@ -52,6 +54,7 @@ final class SourcePluginRuntime {
         sessionWebView(for: plugin).load(URLRequest(url: url))
     }
     func invalidate(pluginID: String) {
+        resolvedPages = resolvedPages.filter { $0.value.resource.pluginID != pluginID }
         generations[pluginID, default: 0] += 1
         workers.removeValue(forKey: pluginID)?.stop(CancellationError())
         PluginResourceRegistry.shared.invalidateSession(pluginID: pluginID)
@@ -101,13 +104,13 @@ final class SourcePluginRuntime {
         }
     }
 
-    func catalog(plugin: SourcePlugin, refresh: Bool = false) async throws -> RemoteCatalog {
-        try await catalog(plugin: plugin, script: installedScript(plugin), at: nil, refresh: refresh)
+    func catalog(plugin: SourcePlugin, refresh: Bool = false, cachedCatalog: RemoteCatalog? = nil, fullRefresh: Bool = false) async throws -> RemoteCatalog {
+        try await catalog(plugin: plugin, script: installedScript(plugin), at: nil, refresh: refresh, cachedCatalog: cachedCatalog, fullRefresh: fullRefresh)
     }
-    func catalog(plugin: SourcePlugin, at url: URL, refresh: Bool = false) async throws -> RemoteCatalog {
-        try await catalog(plugin: plugin, script: installedScript(plugin), at: url, refresh: refresh)
+    func catalog(plugin: SourcePlugin, at url: URL, refresh: Bool = false, cachedCatalog: RemoteCatalog? = nil, fullRefresh: Bool = false) async throws -> RemoteCatalog {
+        try await catalog(plugin: plugin, script: installedScript(plugin), at: url, refresh: refresh, cachedCatalog: cachedCatalog, fullRefresh: fullRefresh)
     }
-    func catalog(plugin: SourcePlugin, script: String, at explicitURL: URL?, refresh: Bool = false) async throws -> RemoteCatalog {
+    func catalog(plugin: SourcePlugin, script: String, at explicitURL: URL?, refresh: Bool = false, cachedCatalog: RemoteCatalog? = nil, fullRefresh: Bool = false) async throws -> RemoteCatalog {
         try await run(plugin: plugin, script: script, operation: "catalog", target: explicitURL, refresh: refresh) { worker, report in
             if explicitURL == nil {
                 try await self.prepare(worker, plugin: plugin, url: nil, script: script)
@@ -120,7 +123,9 @@ final class SourcePluginRuntime {
                 target = url
             }
             try await self.prepare(worker, plugin: plugin, url: target, script: script)
-            let json = try await self.invoke(worker, hook: "parseCatalog", url: target, refresh: refresh, operationID: report.id)
+            let seed = plugin.capabilities?.contains("incremental-catalog") == true ? cachedCatalog : nil
+            let json = try await self.invoke(worker, hook: "parseCatalog", url: target, refresh: refresh, operationID: report.id,
+                                             cachedCatalog: seed, fullRefresh: fullRefresh)
             report.rawJSON = json
             let normalizationStarted = Date()
             defer { report.stageDurations["normalization"] = Date().timeIntervalSince(normalizationStarted) }
@@ -141,10 +146,42 @@ final class SourcePluginRuntime {
         guard comic.canRead, let url = comic.pageURL else { throw PluginError.invalidPlugin("comic is not readable") }
         return try await pageResources(plugin: plugin, script: installedScript(plugin), at: url)
     }
-    func pageResources(plugin: SourcePlugin, script: String, at url: URL) async throws -> [PluginResourceRequest] {
-        try await run(plugin: plugin, script: script, operation: "pages", target: url) { worker, report in
+    /// Deferred page lists let a reader open without resolving or downloading the entire book.
+    func resolvePage(_ request: PluginResourceRequest) async throws -> PluginResourceRequest {
+        guard let number = request.pageNumber, number > 0, let id = request.pluginID,
+              let plugin = SourcePluginStore.shared.plugin(id: id), plugin.enabled else {
+            throw PluginError.invalidPlugin("Deferred page requires an enabled source and positive page number")
+        }
+        return try await resolvePage(request, plugin: plugin, script: installedScript(plugin))
+    }
+    func resolvePage(_ request: PluginResourceRequest, plugin: SourcePlugin, script: String) async throws -> PluginResourceRequest {
+        guard let number = request.pageNumber, (1...100_000).contains(number), request.pluginID == plugin.id else {
+            throw PluginError.invalidResultDetail("Invalid deferred page")
+        }
+        let key = request.cacheKey(maxPixel: 0) + CentralStore.sha256(script)
+        return try await run(plugin: plugin, script: script, operation: "page", target: request.url) { worker, report in
+            if let hit = self.resolvedPages[key], hit.expires > Date() { return hit.resource }
+            try await self.prepare(worker, plugin: plugin, url: request.url, script: script, reusePage: true)
+            let json = try await self.invoke(worker, hook: "parsePage", url: request.url, refresh: false,
+                                             operationID: report.id, pageNumber: number)
+            let result = try SourcePluginContract.pages(json, pluginID: plugin.id, baseURL: request.url)
+            report.warnings += result.warnings
+            guard result.resources.count == 1, let resource = result.resources.first, resource.pageNumber == nil else {
+                throw PluginError.invalidResultDetail("parsePage must return exactly one resolved image resource")
+            }
+            self.resolvedPages = self.resolvedPages.filter { $0.value.expires > Date() }
+            self.resolvedPages[key] = (resource, Date().addingTimeInterval(300))
+            return resource
+        }
+    }
+    func pageResources(plugin: SourcePlugin, script: String, at url: URL, coverOnly: Bool = false) async throws -> [PluginResourceRequest] {
+        try await run(plugin: plugin, script: script, operation: coverOnly ? "cover" : "pages", target: url) { worker, report in
             try await self.prepare(worker, plugin: plugin, url: url, script: script)
-            let json = try await self.invoke(worker, hook: "parsePages", url: url, refresh: false, operationID: report.id)
+            var hasCoverParser = false
+            if coverOnly {
+                hasCoverParser = (try await worker.call("return typeof ComicViewerSource.parseCover === 'function';")) as? Bool == true
+            }
+            let json = try await self.invoke(worker, hook: hasCoverParser ? "parseCover" : "parsePages", url: url, refresh: false, operationID: report.id)
             report.rawJSON = json
             let normalizationStarted = Date()
             defer { report.stageDurations["normalization"] = Date().timeIntervalSince(normalizationStarted) }
@@ -163,7 +200,7 @@ final class SourcePluginRuntime {
         }
     }
 
-    /// Opt-in issue thumbnails resolve through the same page parser as the reader.
+    /// Sources may resolve only the cover; older plugins fall back to their reader page parser.
     func issueCover(for plugin: SourcePlugin, comic: RemoteComic) async throws -> PluginResourceRequest? {
         guard comic.canRead, plugin.capabilities?.contains("first-page-covers") == true,
               let url = comic.pageURL else { return comic.coverRequest }
@@ -172,7 +209,7 @@ final class SourcePluginRuntime {
             PluginResourceRegistry.shared.register(cached)
             return cached
         }
-        guard let cover = try await pageResources(for: plugin, comic: comic).first else { return nil }
+        guard let cover = try await pageResources(plugin: plugin, script: installedScript(plugin), at: url, coverOnly: true).first else { return nil }
         PluginIssueCoverCache.shared.save(cover, key: key)
         return cover
     }
@@ -180,7 +217,7 @@ final class SourcePluginRuntime {
         guard let script = SourcePluginStore.shared.script(for: plugin) else { throw PluginError.invalidPlugin("installed script is missing") }
         return script
     }
-    private func prepare(_ worker: SourcePluginWorker, plugin: SourcePlugin, url: URL?, script: String) async throws {
+    private func prepare(_ worker: SourcePluginWorker, plugin: SourcePlugin, url: URL?, script: String, reusePage: Bool = false) async throws {
         if let fixture = fixtures[plugin.id] {
             if !worker.fixtureLoaded { try await worker.loadFixture(fixture) }
         } else if plugin.capabilities?.contains("browser-session") == true {
@@ -194,31 +231,48 @@ final class SourcePluginRuntime {
                     try await worker.load(homepage)
                 }
             }
-        } else if let url { try await worker.load(url) }
+        } else if let url {
+            func documentURL(_ url: URL?) -> URL? {
+                guard let url else { return nil }
+                var parts = URLComponents(url: url, resolvingAgainstBaseURL: true)
+                parts?.fragment = nil
+                return parts?.url
+            }
+            if !reusePage || documentURL(worker.webView.url) != documentURL(url) { try await worker.load(url) }
+        }
         else { try await worker.loadHTML("<!doctype html><html></html>", baseURL: nil) }
         try await worker.install(script)
         let settings = fixtures[plugin.id]?.settingsJSON ?? SourcePluginSettingsStore.shared.settingsJSON(for: plugin)
         _ = try await worker.call("ComicViewerSource.settings = JSON.parse(settings); return true;", arguments: ["settings": settings])
     }
-    private func invoke(_ worker: SourcePluginWorker, hook: String, url: URL, refresh: Bool, operationID: UUID) async throws -> String {
+    private func invoke(_ worker: SourcePluginWorker, hook: String, url: URL, refresh: Bool, operationID: UUID, pageNumber: Int? = nil,
+                        cachedCatalog: RemoteCatalog? = nil, fullRefresh: Bool = false) async throws -> String {
         let began = Date()
         defer { worker.timings["parse", default: 0] += Date().timeIntervalSince(began) }
+        let cachedJSON = try cachedCatalog.map { String(decoding: try JSONEncoder().encode($0), as: UTF8.self) } ?? "null"
         return try await worker.json("""
         const source = ComicViewerSource;
         if (typeof source[hook] !== 'function') throw new Error(hook + '() is missing');
         globalThis.__operationAbort = new AbortController();
-        const context = {url, settings:source.settings, refresh, operationID,
+        const context = {url, settings:source.settings, refresh, fullRefresh, cachedCatalog:JSON.parse(cachedCatalogJSON), operationID, pageNumber,
             signal:globalThis.__operationAbort.signal,
             diagnostic: event => { if (globalThis.__pluginEvents.length < 100) globalThis.__pluginEvents.push(String(JSON.stringify(event)).slice(0,2048)); }};
         const result = await source[hook](context);
         if (!result || typeof result !== 'object' || Array.isArray(result)) throw new Error(hook + ' must return an object');
         return JSON.stringify(result);
-        """, arguments: ["hook": hook, "url": url.absoluteString, "refresh": refresh, "operationID": operationID.uuidString])
+        """, arguments: ["hook": hook, "url": url.absoluteString, "refresh": refresh, "operationID": operationID.uuidString,
+                         "pageNumber": pageNumber.map { $0 as Any } ?? NSNull(),
+                         "cachedCatalogJSON": cachedJSON, "fullRefresh": fullRefresh])
     }
     private func run<T>(plugin: SourcePlugin, script: String, operation: String, target: URL?, refresh: Bool = false,
                         body: @escaping (SourcePluginWorker, inout SourcePluginRunReport) async throws -> T) async throws -> T {
         let id = UUID(), queued = Date(), generation = generations[plugin.id, default: 0]
-        while active[plugin.id] != nil || active.count >= 2 {
+        let isReader = operation == "pages" || operation == "page"
+        if isReader { waitingReaders[plugin.id, default: 0] += 1 }
+        var readerWaiting = isReader
+        defer { if readerWaiting { waitingReaders[plugin.id, default: 0] -= 1 } }
+        while active[plugin.id] != nil || active.count >= 2 ||
+                (operation == "cover" && waitingReaders[plugin.id, default: 0] > 0) {
             try Task.checkCancellation()
             guard generations[plugin.id, default: 0] == generation else { throw CancellationError() }
             try await Task.sleep(for: .milliseconds(20))
@@ -226,6 +280,7 @@ final class SourcePluginRuntime {
         try Task.checkCancellation()
         guard generations[plugin.id, default: 0] == generation else { throw CancellationError() }
         active[plugin.id] = id
+        if readerWaiting { waitingReaders[plugin.id, default: 0] -= 1; readerWaiting = false }
         let worker = workers[plugin.id] ?? SourcePluginWorker(persistent: fixtures[plugin.id] == nil)
         workers[plugin.id] = worker
         let began = Date()
@@ -279,7 +334,8 @@ private final class SourcePluginWorker: NSObject, WKNavigationDelegate {
     init(persistent: Bool) {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = persistent ? .default() : .nonPersistent()
-        webView = WKWebView(frame: .zero, configuration: config)
+        // A zero-sized viewport prevents some lazy-loaded readers from initializing.
+        webView = WKWebView(frame: CGRect(x: 0, y: 0, width: 1024, height: 768), configuration: config)
         super.init()
         webView.navigationDelegate = self
     }

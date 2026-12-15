@@ -182,11 +182,11 @@ final class ArchiveOpener {
         generation: Int
     ) async {
         let startedAt = ReaderPerformance.now()
-        let dir = await Task.detached(
-            priority: .userInitiated
-        ) {
-            ArchiveExtractor.extract(archive)
+        let extracted = await Task.detached(priority: .userInitiated) { () -> (URL, [URL])? in
+            guard let dir = ArchiveExtractor.extract(archive) else { return nil }
+            return (dir, FileScanner.scanRecursive(dir))
         }.value
+        let dir = extracted?.0
         ReaderPerformance.metric(
             "archive_full_extract",
             milliseconds: ReaderPerformance.milliseconds(since: startedAt)
@@ -208,7 +208,7 @@ final class ArchiveOpener {
             return
         }
 
-        let images = FileScanner.scanRecursive(dir)
+        let images = extracted?.1 ?? []
         guard !images.isEmpty else {
             try? FileManager.default.removeItem(at: dir)
             guard reader.openGeneration == generation else { return }
@@ -264,7 +264,7 @@ final class ArchiveOpener {
     /// Off-main planning for a streamed open: list the archive, choose priority pages, and
     /// extract them. Returns the temp dir + ordered pages on success, or nil to fall back to
     /// a full extract.
-    private nonisolated static func planStreamedArchive(
+    nonisolated static func planStreamedArchive(
         _ archive: URL,
         startIndex: Int?
     ) -> (dir: URL, pages: [(url: URL, entry: String)], startIndex: Int)? {
@@ -287,13 +287,12 @@ final class ArchiveOpener {
 
         guard !imageEntries.isEmpty else { return nil }
 
-        let dir = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ComicViewer-\(UUID().uuidString)", isDirectory: true)
+        guard let dir = try? TemporaryWorkStore.shared.makeURL(directory: true) else { return nil }
         let pages = imageEntries.map {
             (url: dir.appendingPathComponent($0).standardizedFileURL, entry: $0)
         }
 
-        // Priority: first page, resume page + neighbour, manual chapters, and ComicInfo.xml.
+        // Priority is bounded: cover, resume page + neighbor, and chapter metadata.
         let state = CentralStore.loadState(forKey: CentralStore.key(for: archive))
         var priority: [String] = [pages[0].entry]
 
@@ -323,12 +322,6 @@ final class ArchiveOpener {
             priority.append(imageEntries[i])
         }
 
-        for chapter in state?.chapters ?? [] {
-            if let entry = entry(forStoredKey: chapter) {
-                priority.append(entry)
-            }
-        }
-
         guard !Task.isCancelled else {
             try? FileManager.default.removeItem(at: dir)
             return nil
@@ -345,17 +338,8 @@ final class ArchiveOpener {
             return nil
         }
 
-        if let info = ComicInfo.load(fromFolder: dir) {
-            let bookmarkEntries = info.bookmarks
-                .filter { imageEntries.indices.contains($0.imageIndex) }
-                .map { imageEntries[$0.imageIndex] }
-
-            ArchiveExtractor.extractEntries(
-                archive,
-                bookmarkEntries,
-                into: dir
-            )
-        }
+        // Chapter images are loaded lazily by thumbnail requests. Extracting every marked
+        // chapter here delays the first visible page in large omnibus/anthology archives.
 
         guard !Task.isCancelled else {
             try? FileManager.default.removeItem(at: dir)
@@ -372,7 +356,8 @@ final class ArchiveOpener {
             if ArchiveExtractor.fileSize(page.url) == 0 {
                 ArchiveExtractor.extractEntries(archive, [page.entry], into: dir)
             }
-            if ImageLoader.probe(page.url) != nil {
+            if ArchiveExtractor.containedURL(page.entry, under: dir, requireFile: true) != nil,
+               ImageLoader.probe(page.url) != nil {
                 readableStartIndex = candidate
                 break
             }

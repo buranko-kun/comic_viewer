@@ -60,8 +60,16 @@ enum SourcePluginContract {
         }
         let referrer = (object?["referrer"] as? String).flatMap { httpURL($0, relativeTo: baseURL) }
         if object?["referrer"] != nil && referrer == nil { warnings.append("\(path).referrer: invalid URL") }
+        var pageNumber: Int?
+        if let rawPage = object?["pageNumber"] {
+            guard let number = rawPage as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+                  number.doubleValue == Double(number.intValue), (1...100_000).contains(number.intValue) else {
+                warnings.append("\(path).pageNumber: discarded invalid page number"); return nil
+            }
+            pageNumber = number.intValue
+        }
         let request = PluginResourceRequest(url: url, referrer: referrer,
-            useBrowserCookies: object?["useBrowserCookies"] as? Bool ?? false, pluginID: pluginID)
+            useBrowserCookies: object?["useBrowserCookies"] as? Bool ?? false, pluginID: pluginID, pageNumber: pageNumber)
         PluginResourceRegistry.shared.register(request)
         return request
     }
@@ -137,7 +145,9 @@ enum SourcePluginContract {
             }
             continuation = url
         } else { continuation = nil }
-        return (RemoteCatalog(name: name, sourceURL: baseURL, sourceID: plugin.id, comics: comics, childCatalogs: folders, continuationURL: continuation), warnings, stringify(normalized))
+        let synced = (object["lastSyncedAt"] as? NSNumber)?.doubleValue
+        return (RemoteCatalog(name: name, sourceURL: baseURL, sourceID: plugin.id, comics: comics, childCatalogs: folders,
+                              continuationURL: continuation, lastSyncedAt: synced.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }), warnings, stringify(normalized))
     }
     static func pages(_ json: String, pluginID: String, baseURL: URL) throws -> (pages: [URL], resources: [PluginResourceRequest], warnings: [String], json: String) {
         let object = try object(json, limit: 4_000_000)

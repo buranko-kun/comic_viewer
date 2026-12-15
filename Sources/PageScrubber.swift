@@ -1,13 +1,15 @@
 import SwiftUI
 import CoreGraphics
+import AppKit
 
-/// Interactive page timeline with a thumbnail preview while scrubbing.
+/// Interactive page timeline with a thumbnail preview while hovering or scrubbing.
 /// The timeline mirrors the physical direction of the reader for RTL comics.
 struct PageScrubber: View {
     let urls: [URL]
     let currentIndex: Int
     let readingDirection: ReaderSettings.ReadingDirection
     let cache: ThumbnailCache
+    let style: ReaderSettings.TimelineStyle
     let showChapterMarkers: Bool
     let chapterIndices: [Int]
     let onSelect: (Int) -> Void
@@ -17,6 +19,7 @@ struct PageScrubber: View {
         currentIndex: Int,
         readingDirection: ReaderSettings.ReadingDirection,
         cache: ThumbnailCache,
+        style: ReaderSettings.TimelineStyle = .classic,
         showChapterMarkers: Bool = false,
         chapterIndices: [Int] = [],
         onSelect: @escaping (Int) -> Void
@@ -25,29 +28,36 @@ struct PageScrubber: View {
         self.currentIndex = currentIndex
         self.readingDirection = readingDirection
         self.cache = cache
+        self.style = style
         self.showChapterMarkers = showChapterMarkers
         self.chapterIndices = chapterIndices
         self.onSelect = onSelect
     }
 
     @State private var isScrubbing = false
+    @State private var isHovering = false
     @State private var previewIndex: Int?
     @State private var previewImage: CGImage?
     @State private var previewTask: Task<Void, Never>?
 
-    private let trackHeight: CGFloat = 8
+    private var trackHeight: CGFloat { style == .minimal ? 1 : 8 }
     private let previewWidth: CGFloat = 116
     private let previewMaxPixel = 260
 
     var body: some View {
         GeometryReader { geometry in
             ZStack(alignment: .leading) {
+                // Keep interaction on one continuous surface instead of the individual
+                // rendered segments/markers, which can leave tiny hit-test seams.
+                Rectangle()
+                    .fill(.clear)
+
                 Capsule()
                     .fill(.white.opacity(0.18))
                     .frame(height: trackHeight)
 
                 Capsule()
-                    .fill(Color.red)
+                    .fill(style == .minimal ? Color.white.opacity(0.8) : Color.red)
                     .frame(
                         width: geometry.size.width * progress(for: currentIndex),
                         height: trackHeight
@@ -57,7 +67,7 @@ struct PageScrubber: View {
                     ForEach(chapterIndices, id: \.self) { marker in
                         Capsule()
                             .fill(.white.opacity(0.72))
-                            .frame(width: 2, height: trackHeight + 5)
+                            .frame(width: style == .minimal ? trackHeight : 2, height: style == .minimal ? trackHeight : trackHeight + 5)
                             .position(
                                 x: geometry.size.width * progress(for: marker),
                                 y: geometry.size.height / 2
@@ -65,47 +75,77 @@ struct PageScrubber: View {
                     }
                 }
 
-                if isScrubbing, let previewIndex {
+                if isHovering || isScrubbing, let previewIndex {
                     previewBubble(index: previewIndex, width: geometry.size.width)
                 }
 
-                Circle()
-                    .fill(.white)
-                    .frame(width: isScrubbing ? 12 : 8, height: isScrubbing ? 12 : 8)
-                    .shadow(radius: 2)
-                    .position(
-                        x: geometry.size.width * progress(for: isScrubbing ? (previewIndex ?? currentIndex) : currentIndex),
-                        y: geometry.size.height / 2
-                    )
+                if style == .classic {
+                    Circle()
+                        .fill(Color.white)
+                        .frame(width: isScrubbing ? 12 : 8, height: isScrubbing ? 12 : 8)
+                        .shadow(radius: 2)
+                        .position(
+                            x: geometry.size.width * progress(for: isScrubbing ? (previewIndex ?? currentIndex) : currentIndex),
+                            y: geometry.size.height / 2
+                        )
+                }
             }
-            .contentShape(Rectangle().inset(by: -12))
+            .contentShape(Rectangle())
+            .onContinuousHover { phase in
+                switch phase {
+                case .active(let location):
+                    NSCursor.pointingHand.set()
+                    isHovering = true
+                    guard !isScrubbing, !urls.isEmpty else { return }
+                    updatePreview(index: index(for: location.x, width: geometry.size.width))
+                case .ended:
+                    NSCursor.arrow.set()
+                    isHovering = false
+                    if !isScrubbing { clearPreview() }
+                }
+            }
             .gesture(
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         guard !urls.isEmpty else { return }
                         isScrubbing = true
                         let index = index(for: value.location.x, width: geometry.size.width)
-                        if previewIndex != index {
-                            previewIndex = index
-                            loadPreview(index: index)
-                        }
+                        updatePreview(index: index)
                     }
                     .onEnded { value in
                         guard !urls.isEmpty else { return }
                         let index = index(for: value.location.x, width: geometry.size.width)
                         isScrubbing = false
-                        previewIndex = nil
-                        previewTask?.cancel()
-                        previewTask = nil
+                        if isHovering { updatePreview(index: index) }
+                        else { clearPreview() }
                         onSelect(clampedIndex(index))
                     }
             )
         }
         .frame(height: 18)
-        .onDisappear {
-            previewTask?.cancel()
-            previewTask = nil
+        .contentShape(Rectangle())
+        .onChange(of: urls) { _, _ in
+            isScrubbing = false
+            clearPreview()
         }
+        .onDisappear {
+            isHovering = false
+            isScrubbing = false
+            clearPreview()
+        }
+    }
+
+    private func updatePreview(index: Int) {
+        guard previewIndex != index else { return }
+        previewIndex = index
+        loadPreview(index: index)
+    }
+
+    private func clearPreview() {
+        previewIndex = nil
+        previewImage = nil
+        previewTask?.cancel()
+        previewTask = nil
     }
 
     private func previewBubble(index: Int, width: CGFloat) -> some View {
@@ -152,8 +192,6 @@ struct PageScrubber: View {
 
         previewTask = Task {
             let first = await cache.thumbnail(for: firstURL, maxPixel: maxPixel)
-            guard !Task.isCancelled else { return }
-
             guard !Task.isCancelled else { return }
             previewImage = first
         }

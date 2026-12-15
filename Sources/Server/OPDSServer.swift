@@ -19,7 +19,7 @@ enum OPDSServer {
 
         // Root: the library's top level.
         let root: (HttpRequest) -> HttpResponse = { _ in
-            guard let level = onMainSync({ opdsLevel(dirToken: nil) }) else { return .raw(404, "Not Found", nil, nil) }
+            guard let level = onMainSync({ opdsLevel(dirToken: nil) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             return xml(feed(level, selfHref: q("/opds"), code: code))
         }
         s["/opds"] = root
@@ -28,25 +28,26 @@ enum OPDSServer {
         // A drilled-in folder level.
         s["/opds/library"] = { req in
             let dir = req.queryParams.first { $0.0 == "dir" }?.1
-            guard let dir, let level = onMainSync({ opdsLevel(dirToken: dir) }) else { return .raw(404, "Not Found", nil, nil) }
+            guard let dir, let level = onMainSync({ opdsLevel(dirToken: dir) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             return xml(feed(level, selfHref: q("/opds/library?dir=\(dir)"), code: code))
         }
 
         // Download a comic as CBZ.
         s["/opds/comic/:id/file.cbz"] = { req in
-            guard let id = req.params[":id"], let rc = resolveComic(id) else { return .raw(404, "Not Found", nil, nil) }
+            guard let id = req.params[":id"], let rc = resolveComic(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             guard let file = CBZBuilder.shared.cbz(forComicPath: rc.path, isArchive: rc.isArchive) else {
-                return .raw(404, "Not Found", nil, nil)
+                return .raw(404, "Not Found", ["Content-Length": "0"], nil)
             }
             return streamFile(file.url, downloadName: file.name)
         }
 
         // Cover thumbnail.
         s["/opds/comic/:id/cover"] = { req in
-            guard let id = req.params[":id"], let rc = resolveComic(id) else { return .raw(404, "Not Found", nil, nil) }
-            guard let cu = PageIndex.shared.coverFile(forComicPath: rc.path, isArchive: rc.isArchive),
-                  let data = ServerImage.jpegData(from: cu, maxPixel: 500) else {
-                return .raw(404, "Not Found", nil, nil)
+            guard let id = req.params[":id"], let rc = resolveComic(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let data = PageIndex.shared.withPageFile(forComicPath: rc.path, isArchive: rc.isArchive, index: 0, {
+                ServerImage.jpegData(from: $0, maxPixel: 500)
+            }) else {
+                return .raw(404, "Not Found", ["Content-Length": "0"], nil)
             }
             return .ok(.data(data, contentType: "image/jpeg"))
         }
@@ -126,15 +127,17 @@ enum OPDSServer {
     // MARK: - Responses
 
     private static func xml(_ s: String) -> HttpResponse {
-        .raw(200, "OK", ["Content-Type": "application/atom+xml;charset=utf-8"]) { writer in
+        .raw(200, "OK", ["Content-Type": "application/atom+xml;charset=utf-8", "Content-Length": String(Data(s.utf8).count)]) { writer in
             try writer.write(Data(s.utf8))
         }
     }
 
     /// Stream a file to the client in chunks, so a multi-GB CBZ never loads fully into memory.
     private static func streamFile(_ url: URL, downloadName: String) -> HttpResponse {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return .raw(404, "Not Found", nil, nil) }
-        let size = ArchiveExtractor.fileSize(url)
+        guard let handle = try? FileHandle(forReadingFrom: url) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+        let size: UInt64
+        do { size = try handle.seekToEnd(); try handle.seek(toOffset: 0) }
+        catch { try? handle.close(); return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
         let headers = [
             "Content-Type": cbzType,
             "Content-Length": String(size),
@@ -143,7 +146,7 @@ enum OPDSServer {
         return .raw(200, "OK", headers) { writer in
             defer { try? handle.close() }
             while true {
-                let chunk = handle.readData(ofLength: 256 * 1024)
+                let chunk = try handle.read(upToCount: 256 * 1024) ?? Data()
                 if chunk.isEmpty { break }
                 try writer.write(chunk)
             }
@@ -168,39 +171,60 @@ enum OPDSServer {
 
 /// Builds and caches a CBZ for a comic so OPDS readers always get a clean zip. Existing `.cbz`/`.zip`
 /// files are returned as-is (streamed raw by the caller). Folders and other archives are packed once
-/// into `…/opds-cbz/<sha>.cbz` and reused. Thread-safe (server handlers run off the main actor).
+/// into managed, generation-specific temporary directories. A bounded cache retains completed
+/// packages; active callers keep their package alive across cache invalidation.
 final class CBZBuilder {
     static let shared = CBZBuilder()
     private let lock = NSLock()
-    private var built: [String: URL] = [:]
-
-    private var dir: URL {
-        let d = CentralStore.baseDir.appendingPathComponent("opds-cbz", isDirectory: true)
-        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
-        return d
-    }
-
-    /// Returns a CBZ URL + download filename for a comic, building it if needed.
-    func cbz(forComicPath path: String, isArchive: Bool) -> (url: URL, name: String)? {
-        let comicURL = URL(fileURLWithPath: path)
-        let baseName = comicURL.deletingPathExtension().lastPathComponent
-        let ext = comicURL.pathExtension.lowercased()
-
-        // Already a zip container — serve the original file directly.
-        if isArchive, ext == "cbz" || ext == "zip" {
-            return (comicURL, baseName + ".cbz")
+    final class Package {
+        let url: URL
+        let name: String
+        private let directory: URL?
+        init(url: URL, name: String, directory: URL? = nil) {
+            self.url = url; self.name = name; self.directory = directory
         }
+        deinit { if let directory { try? FileManager.default.removeItem(at: directory) } }
+    }
+    private struct Snapshot: Equatable {
+        let source: ArchiveFingerprint?
+        let pages: [ArchiveFingerprint?]
+        let paths: [String]
+    }
+    private var built: [String: (Snapshot, Package)] = [:]
+    private var order: [String] = []
 
-        let out = dir.appendingPathComponent(CentralStore.sha256(path) + ".cbz")
-        lock.lock()
-        if let u = built[path], FileManager.default.fileExists(atPath: u.path) { lock.unlock(); return (u, baseName + ".cbz") }
-        lock.unlock()
-
-        // Repacking needs every page as a real file — folders directly, archives fully extracted.
-        let pages = PageIndex.shared.allPageFiles(forComicPath: path, isArchive: isArchive)
-        guard !pages.isEmpty, Self.build(pages: pages, to: out) else { return nil }
-        lock.lock(); built[path] = out; lock.unlock()
-        return (out, baseName + ".cbz")
+    func cbz(forComicPath path: String, isArchive: Bool) -> Package? {
+        let comicURL = URL(fileURLWithPath: path)
+        let name = comicURL.deletingPathExtension().lastPathComponent + ".cbz"
+        let ext = comicURL.pathExtension.lowercased()
+        if isArchive, ext == "cbz" || ext == "zip" {
+            return Package(url: comicURL, name: name)
+        }
+        lock.lock(); defer { lock.unlock() }
+        let original = ArchiveFingerprint(archive: comicURL)
+        guard original != nil else { return nil }
+        return PageIndex.shared.withAllPageFiles(forComicPath: path, isArchive: isArchive) { pages in
+            guard !pages.isEmpty else { return nil }
+            func snapshot() -> Snapshot {
+                Snapshot(source: ArchiveFingerprint(archive: comicURL),
+                         pages: pages.map { ArchiveFingerprint(archive: $0) }, paths: pages.map(\.path))
+            }
+            let before = snapshot()
+            guard before.source == original, before.pages.allSatisfy({ $0 != nil }) else { return nil }
+            if let (saved, package) = built[path], saved == before,
+               FileManager.default.fileExists(atPath: package.url.path) {
+                order.removeAll { $0 == path }; order.append(path)
+                return package
+            }
+            guard let directory = try? TemporaryWorkStore.shared.makeURL(directory: true) else { return nil }
+            let output = directory.appendingPathComponent("book.cbz")
+            let package = Package(url: output, name: name, directory: directory)
+            guard Self.build(pages: pages, to: output), snapshot() == before else { return nil }
+            built[path] = (before, package)
+            order.removeAll { $0 == path }; order.append(path)
+            while order.count > 8 { built[order.removeFirst()] = nil }
+            return package
+        }
     }
 
     /// Pack `pages` (in order) into a stored (uncompressed — images already are) CBZ. Numbered
@@ -208,9 +232,7 @@ final class CBZBuilder {
     /// and stores each page's content.
     private static func build(pages: [URL], to out: URL) -> Bool {
         guard let zip = firstExecutable(["/usr/bin/zip"]) else { return false }
-        let stage = FileManager.default.temporaryDirectory
-            .appendingPathComponent("opds-stage-" + UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: stage, withIntermediateDirectories: true)
+        guard let stage = try? TemporaryWorkStore.shared.makeURL(directory: true) else { return false }
         defer { try? FileManager.default.removeItem(at: stage) }
 
         var names: [String] = []
@@ -218,7 +240,8 @@ final class CBZBuilder {
             let e = p.pathExtension.isEmpty ? "jpg" : p.pathExtension
             let name = String(format: "%05d.%@", i + 1, e)
             let link = stage.appendingPathComponent(name)
-            try? FileManager.default.createSymbolicLink(at: link, withDestinationURL: p)
+            do { try FileManager.default.createSymbolicLink(at: link, withDestinationURL: p) }
+            catch { return false }
             names.append(name)
         }
         guard !names.isEmpty else { return false }
@@ -235,8 +258,8 @@ final class CBZBuilder {
     }
 
     func clear() {
-        lock.lock(); built.removeAll(); lock.unlock()
-        try? FileManager.default.removeItem(at: dir)
+        lock.lock(); defer { lock.unlock() }
+        built.removeAll(); order.removeAll()
     }
 
     private static func firstExecutable(_ paths: [String]) -> String? {

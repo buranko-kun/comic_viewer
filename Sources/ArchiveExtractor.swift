@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Extracts a comic archive (.cbz/.cbr/.zip/.rar/.7z) into a temporary directory so the
 /// rest of the app can treat it like a normal folder. Uses `unar` (primary; handles the
@@ -10,11 +11,36 @@ enum ArchiveExtractor {
         extensions.contains(url.pathExtension.lowercased())
     }
 
+    /// Archive members must be relative paths and must never traverse filesystem links.
+    static func safeEntry(_ entry: String) -> Bool {
+        guard !entry.isEmpty, !entry.hasPrefix("/"), !entry.contains("\\"),
+              !entry.contains(":"), !entry.contains("\0") else { return false }
+        return !entry.split(separator: "/", omittingEmptySubsequences: false).contains("..")
+    }
+
+    static func containedURL(_ entry: String, under root: URL, requireFile: Bool = false) -> URL? {
+        guard safeEntry(entry) else { return nil }
+        let root = root.standardizedFileURL.resolvingSymlinksInPath()
+        let url = root.appendingPathComponent(entry).standardizedFileURL
+        guard url.path.hasPrefix(root.path + "/") else { return nil }
+        var current = root
+        for component in entry.split(separator: "/") {
+            current.appendPathComponent(String(component))
+            if (try? current.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true { return nil }
+        }
+        guard url.resolvingSymlinksInPath().path.hasPrefix(root.path + "/") else { return nil }
+        if requireFile {
+            guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+                  attributes[.type] as? FileAttributeType == .typeRegular,
+                  (attributes[.referenceCount] as? NSNumber)?.intValue == 1 else { return nil }
+        }
+        return url
+    }
+
     /// Extract synchronously (call off the main thread). Returns the temp dir, or nil.
     static func extract(_ archive: URL) -> URL? {
-        let dest = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ComicViewer-\(UUID().uuidString)", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dest, withIntermediateDirectories: true)
+        guard list(archive) != nil else { return nil }
+        guard let dest = try? TemporaryWorkStore.shared.makeURL(directory: true) else { return nil }
 
         let unar = firstExecutable(["/opt/homebrew/bin/unar", "/usr/local/bin/unar"])
         let sevenz = firstExecutable(["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z",
@@ -35,7 +61,7 @@ enum ArchiveExtractor {
         guard let z = firstExecutable(["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z",
                                        "/usr/local/bin/7zz"]) else { return true }
         let out = runCapture(z, ["l", "-slt", "-ba", archive.path])
-        for line in out.split(separator: "\n") {
+        for line in (out ?? "").split(separator: "\n") {
             let l = line.trimmingCharacters(in: .whitespaces)
             guard l.lowercased().hasPrefix("path = ") else { continue }
             let ext = (String(l.dropFirst(7)) as NSString).pathExtension.lowercased()
@@ -44,9 +70,22 @@ enum ArchiveExtractor {
         return false
     }
 
+    /// Validate the complete container before a downloaded archive is published. A successful
+    /// listing alone is insufficient: truncated members and bad CRCs can still list normally.
+    static func isReadableComicArchive(_ archive: URL) -> Bool {
+        guard let tool = sevenz,
+              run(tool, ["t", "-y", "--", archive.path]),
+              let listing = list(archive), !listing.entries.isEmpty else { return false }
+        return listing.entries.contains { path in
+            let ext = (path as NSString).pathExtension.lowercased()
+            return SupportedTypes.extensions.contains(ext) || extensions.contains(ext) || ext == "pdf"
+        }
+    }
+
     /// Extract `archive` into a folder named after it (beside the archive), so its contents —
     /// nested comics or loose images — become part of the library. Returns the folder, or nil.
     static func extractInto(_ archive: URL, preferred folder: URL) -> URL? {
+        guard list(archive) != nil else { return nil }
         let fm = FileManager.default
         var dest = folder
         var n = 2
@@ -55,16 +94,21 @@ enum ArchiveExtractor {
                 .appendingPathComponent(folder.lastPathComponent + " (\(n))", isDirectory: true)
             n += 1
         }
-        try? fm.createDirectory(at: dest, withIntermediateDirectories: true)
+        guard let staging = try? TemporaryWorkStore.shared.makeURL(beside: folder.deletingLastPathComponent(), directory: true) else { return nil }
+        defer {
+            try? fm.removeItem(at: staging)
+            TemporaryWorkStore.shared.release(staging)
+        }
 
         let unar = firstExecutable(["/opt/homebrew/bin/unar", "/usr/local/bin/unar"])
         let sevenz = firstExecutable(["/opt/homebrew/bin/7zz", "/opt/homebrew/bin/7z", "/usr/local/bin/7zz"])
         let ok =
-            (unar.map { run($0, ["-q", "-f", "-D", "-o", dest.path, archive.path]) } ?? false)
-            || (sevenz.map { run($0, ["x", "-y", "-o" + dest.path, archive.path]) } ?? false)
+            (unar.map { run($0, ["-q", "-f", "-D", "-o", staging.path, archive.path]) } ?? false)
+            || (sevenz.map { run($0, ["x", "-y", "-o" + staging.path, archive.path]) } ?? false)
 
-        if ok, let items = try? fm.contentsOfDirectory(atPath: dest.path), !items.isEmpty { return dest }
-        try? fm.removeItem(at: dest)
+        if ok, let items = try? fm.contentsOfDirectory(atPath: staging.path), !items.isEmpty {
+            do { try fm.moveItem(at: staging, to: dest); return dest } catch { return nil }
+        }
         return nil
     }
 
@@ -84,7 +128,7 @@ enum ArchiveExtractor {
     static func list(_ archive: URL) -> (type: String, entries: [String])? {
         guard let z = sevenz else { return nil }
         // No `-ba`: keep the header block so we can read its `Type =`.
-        let out = runCapture(z, ["l", "-slt", "--", archive.path])
+        guard let out = runCapture(z, ["l", "-slt", "--", archive.path]) else { return nil }
         var type = ""
         var entries: [String] = []
         for block in out.components(separatedBy: "\n\n") {
@@ -101,7 +145,15 @@ enum ArchiveExtractor {
                 if type.isEmpty { type = t }
                 continue
             }
-            if let p = path, !isDir { entries.append(p) }
+            if let p = path {
+                guard safeEntry(p) else { return nil }
+                let link = block.components(separatedBy: "\n").contains {
+                    $0.hasPrefix("Symbolic Link = ") || $0.hasPrefix("Hard Link = ")
+                        || ($0.hasPrefix("Attributes = ") && $0.split(separator: " ").contains(where: { $0.hasPrefix("l") }))
+                }
+                guard !link else { return nil }
+                if !isDir { entries.append(p) }
+            }
         }
         return type.isEmpty ? nil : (type, entries)
     }
@@ -113,6 +165,8 @@ enum ArchiveExtractor {
     @discardableResult
     static func extractEntries(_ archive: URL, _ entries: [String], into dir: URL) -> Bool {
         guard !entries.isEmpty else { return true }
+        guard let listing = list(archive),
+              entries.allSatisfy({ listing.entries.contains($0) && containedURL($0, under: dir) != nil }) else { return false }
         guard let z = sevenz else { return false }
         let fm = FileManager.default
         try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -121,7 +175,7 @@ enum ArchiveExtractor {
         // errors out. Delete those stubs so `-aos` won't later skip them and the caller sees the
         // page as missing (→ falls back to a full `unar` extract that can read it).
         for entry in entries {
-            let u = dir.appendingPathComponent(entry)
+            guard let u = containedURL(entry, under: dir, requireFile: true) else { continue }
             if fm.fileExists(atPath: u.path), fileSize(u) == 0 { try? fm.removeItem(at: u) }
         }
         return ok
@@ -140,7 +194,8 @@ enum ArchiveExtractor {
     /// failure — in which case the original is left untouched. Runs synchronously; call off-main.
     @discardableResult
     static func normalizeToZip(_ archive: URL) -> Bool {
-        guard let z = sevenz, let listing = list(archive) else { return false }
+        guard let original = ArchiveFingerprint(archive: archive),
+              let z = sevenz, let listing = list(archive) else { return false }
         if listing.type.caseInsensitiveCompare("zip") == .orderedSame { return true }
         let isImage: (String) -> Bool = {
             SupportedTypes.extensions.contains(($0 as NSString).pathExtension.lowercased())
@@ -154,27 +209,28 @@ enum ArchiveExtractor {
 
         // Build the ZIP beside the original (same volume → atomic rename later). `-mx=0` stores
         // the already-compressed images; running in `extracted` keeps entry paths relative.
-        let zipTmp = archive.deletingLastPathComponent()
-            .appendingPathComponent(".repack-\(UUID().uuidString).zip")
-        try? fm.removeItem(at: zipTmp)
+        guard let zipTmp = try? TemporaryWorkStore.shared.makeURL(beside: archive.deletingLastPathComponent(), extension: "zip") else { return false }
+        defer {
+            try? fm.removeItem(at: zipTmp)
+            TemporaryWorkStore.shared.release(zipTmp)
+        }
         guard run(z, ["a", "-tzip", "-mx=0", "--", zipTmp.path, "."], inDir: extracted),
               let newListing = list(zipTmp),
               newListing.type.caseInsensitiveCompare("zip") == .orderedSame,
               newListing.entries.filter(isImage).count == srcImages   // no pages dropped
         else { try? fm.removeItem(at: zipTmp); return false }
 
-        // Swap in place, keeping the original aside until the new file is safely in position.
-        let backup = archive.appendingPathExtension("repack-bak")
-        try? fm.removeItem(at: backup)
-        do {
-            try fm.moveItem(at: archive, to: backup)
-            try fm.moveItem(at: zipTmp, to: archive)
-            try? fm.removeItem(at: backup)
-            return true
-        } catch {
-            if !fm.fileExists(atPath: archive.path) { try? fm.moveItem(at: backup, to: archive) }
+        // A download/copy may still be writing this file. Never replace a source that changed
+        // while it was being inspected or extracted; a later conversion can retry safely.
+        guard ArchiveFingerprint(archive: archive) == original else {
             try? fm.removeItem(at: zipTmp)
             return false
+        }
+
+        // Same-volume atomic replacement keeps the original intact until the new ZIP is ready.
+        // There is no intermediate backup-only state to recover after a crash.
+        return zipTmp.path.withCString { source in
+            archive.path.withCString { target in Darwin.rename(source, target) == 0 }
         }
     }
 
@@ -182,6 +238,7 @@ enum ArchiveExtractor {
     /// so pages the reader hasn't jumped to yet are ready. Best-effort: `7zz` first, `unar` fallback.
     @discardableResult
     static func extractAllInto(_ archive: URL, dir: URL) -> Bool {
+        guard let listing = list(archive), listing.entries.allSatisfy({ containedURL($0, under: dir) != nil }) else { return false }
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         if let z = sevenz, run(z, ["x", "-y", "-aos", "-o" + dir.path, "--", archive.path]) { return true }
         if let u = unar { return run(u, ["-q", "-f", "-D", "-o", dir.path, archive.path]) }
@@ -194,17 +251,18 @@ enum ArchiveExtractor {
         paths.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    private static func runCapture(_ tool: String, _ args: [String]) -> String {
+    private static func runCapture(_ tool: String, _ args: [String]) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
         p.arguments = args
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return "" }
+        do { try p.run() } catch { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        return String(data: data, encoding: .utf8) ?? ""
+        guard p.terminationStatus == 0 else { return nil }
+        return String(data: data, encoding: .utf8)
     }
 
     private static func run(_ tool: String, _ args: [String], inDir: URL? = nil) -> Bool {

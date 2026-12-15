@@ -20,6 +20,8 @@ actor ArchiveStreamer {
     private var backgroundTask: Task<Void, Never>?
     private var interactiveTask: Task<Bool, Never>?
     private var interactiveEntry: String?
+    private var interactiveGeneration = 0
+    private var backgroundGeneration = 0
 
     private let backgroundBatchSize = 16
 
@@ -40,10 +42,11 @@ actor ArchiveStreamer {
     /// Different interactive requests are serialized so there is never more than one 7zz process
     /// writing into this archive's temporary directory.
     func ensure(_ url: URL) async -> Bool {
-        guard let entry = entryForURL[url] else { return false }
+        guard let entry = entryForURL[url], ArchiveExtractor.containedURL(entry, under: dir) == url.standardizedFileURL.resolvingSymlinksInPath() else { return false }
 
         while true {
-            if ArchiveExtractor.fileSize(url) > 0 {
+            guard !Task.isCancelled else { return false }
+            if ArchiveExtractor.containedURL(entry, under: dir, requireFile: true) != nil && ArchiveExtractor.fileSize(url) > 0 {
                 return true
             }
 
@@ -52,29 +55,37 @@ actor ArchiveStreamer {
                     return await interactiveTask.value
                 }
 
+                let generation = interactiveGeneration
                 _ = await interactiveTask.value
-                self.interactiveTask = nil
-                self.interactiveEntry = nil
+                if generation == interactiveGeneration {
+                    self.interactiveTask = nil
+                    self.interactiveEntry = nil
+                }
                 continue
             }
 
             if let backgroundTask {
+                let generation = backgroundGeneration
                 backgroundTask.cancel()
                 await backgroundTask.value
-                self.backgroundTask = nil
+                if generation == backgroundGeneration { self.backgroundTask = nil }
                 continue
             }
 
             let task = Task.detached(priority: .userInitiated) { [archive, dir] in
                 ArchiveExtractor.extractEntries(archive, [entry], into: dir)
-                return ArchiveExtractor.fileSize(url) > 0
+                return ArchiveExtractor.containedURL(entry, under: dir, requireFile: true) != nil && ArchiveExtractor.fileSize(url) > 0
             }
 
+            interactiveGeneration += 1
+            let generation = interactiveGeneration
             interactiveEntry = entry
             interactiveTask = task
             let ok = await task.value
-            interactiveTask = nil
-            interactiveEntry = nil
+            if generation == interactiveGeneration {
+                interactiveTask = nil
+                interactiveEntry = nil
+            }
 
             if backgroundIndex < backgroundEntries.count {
                 startBackgroundFill()
@@ -92,8 +103,10 @@ actor ArchiveStreamer {
     func startBackgroundFill() {
         guard backgroundTask == nil, backgroundIndex < backgroundEntries.count else { return }
 
+        backgroundGeneration += 1
+        let generation = backgroundGeneration
         backgroundTask = Task { [weak self] in
-            await self?.runBackgroundFill()
+            await self?.runBackgroundFill(generation: generation)
         }
     }
 
@@ -104,7 +117,7 @@ actor ArchiveStreamer {
         await backgroundTask.value
     }
 
-    private func runBackgroundFill() async {
+    private func runBackgroundFill(generation: Int) async {
         while backgroundIndex < backgroundEntries.count {
             guard !Task.isCancelled else { return }
 
@@ -131,7 +144,7 @@ actor ArchiveStreamer {
             await Task.yield()
         }
 
-        backgroundTask = nil
+        if generation == backgroundGeneration { backgroundTask = nil }
     }
 
     /// Cancel all extraction work owned by this stream.
@@ -142,6 +155,8 @@ actor ArchiveStreamer {
         let background = backgroundTask
         let interactive = interactiveTask
 
+        backgroundGeneration += 1
+        interactiveGeneration += 1
         backgroundTask?.cancel()
         interactiveTask?.cancel()
         backgroundTask = nil

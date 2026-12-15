@@ -1,7 +1,8 @@
 import Foundation
+import Darwin
 
 /// Creates a safe trimmed copy of a local chapter archive.
-/// CBZ files are replaced only after a verified ZIP has been built, then the source is removed.
+/// CBZ files are atomically replaced only after a verified ZIP has been built.
 /// CBR files produce a sibling trimmed CBZ, then the source CBR is removed.
 enum ArchiveChapterEditor {
     struct Result: Sendable {
@@ -21,6 +22,7 @@ enum ArchiveChapterEditor {
         case couldNotBuildArchive
         case verificationFailed
         case couldNotReplaceOriginal
+        case sourceChanged
 
         var errorDescription: String? {
             switch self {
@@ -41,30 +43,35 @@ enum ArchiveChapterEditor {
             case .verificationFailed:
                 return "The trimmed archive did not pass verification. The original was left unchanged."
             case .couldNotReplaceOriginal:
-                return "Could not replace the CBZ. The original has been restored if needed."
+                return "Could not publish the trimmed archive. The original was left unchanged."
+            case .sourceChanged:
+                return "The archive changed while trimming. Its current contents were left unchanged."
             }
         }
     }
 
     static func trim(
         archive: URL,
-        removing entries: Set<String>
+        removing entries: Set<String>,
+        beforeCommit: @escaping @Sendable () throws -> Void = {}
     ) async throws -> Result {
         try await Task.detached(priority: .userInitiated) {
-            try trimSynchronously(archive: archive, removing: entries)
+            try trimSynchronously(archive: archive, removing: entries, beforeCommit: beforeCommit)
         }.value
     }
 
     private static func trimSynchronously(
         archive: URL,
-        removing requestedEntries: Set<String>
+        removing requestedEntries: Set<String>,
+        beforeCommit: () throws -> Void
     ) throws -> Result {
         let fileType = archive.pathExtension.lowercased()
         guard fileType == "cbz" || fileType == "cbr" else {
             throw EditError.unsupportedArchive
         }
         guard !requestedEntries.isEmpty else { throw EditError.noPagesSelected }
-        guard let listing = ArchiveExtractor.list(archive) else { throw EditError.couldNotExtract }
+        guard let original = ArchiveFingerprint(archive: archive),
+              let listing = ArchiveExtractor.list(archive) else { throw EditError.couldNotExtract }
 
         let isImage: (String) -> Bool = {
             SupportedTypes.extensions.contains(($0 as NSString).pathExtension.lowercased())
@@ -99,9 +106,11 @@ enum ArchiveChapterEditor {
         }
 
         guard let sevenz = ArchiveExtractor.sevenz else { throw EditError.couldNotBuildArchive }
-        let staging = archive.deletingLastPathComponent()
-            .appendingPathComponent(".ComicViewer-trim-\(UUID().uuidString).zip")
-        defer { try? fm.removeItem(at: staging) }
+        let staging = try TemporaryWorkStore.shared.makeURL(beside: archive.deletingLastPathComponent(), extension: "zip")
+        defer {
+            try? fm.removeItem(at: staging)
+            if !fm.fileExists(atPath: staging.path) { TemporaryWorkStore.shared.release(staging) }
+        }
 
         guard run(sevenz, ["a", "-tzip", "-mx=0", "--", staging.path, "."], in: root),
               let verified = ArchiveExtractor.list(staging),
@@ -114,14 +123,19 @@ enum ArchiveChapterEditor {
             throw EditError.verificationFailed
         }
 
+        try beforeCommit()
+        guard ArchiveFingerprint(archive: archive) == original else { throw EditError.sourceChanged }
+
         if fileType == "cbr" {
             let destination = uniqueTrimmedCBZURL(for: archive)
             do { try fm.moveItem(at: staging, to: destination) }
             catch { throw EditError.couldNotReplaceOriginal }
             let retainedOriginalURL: URL?
             do {
-                try fm.removeItem(at: archive)
-                retainedOriginalURL = nil
+                if ArchiveFingerprint(archive: archive) == original {
+                    try fm.removeItem(at: archive)
+                    retainedOriginalURL = nil
+                } else { retainedOriginalURL = archive }
             } catch {
                 retainedOriginalURL = archive
             }
@@ -133,35 +147,21 @@ enum ArchiveChapterEditor {
             )
         }
 
-        let backup = uniqueBackupURL(for: archive)
-        do {
-            try fm.moveItem(at: archive, to: backup)
-            try fm.moveItem(at: staging, to: archive)
-        } catch {
-            if !fm.fileExists(atPath: archive.path), fm.fileExists(atPath: backup.path) {
-                try? fm.moveItem(at: backup, to: archive)
-            }
-            throw EditError.couldNotReplaceOriginal
-        }
-        let retainedOriginalURL: URL?
-        do {
-            try fm.removeItem(at: backup)
-            retainedOriginalURL = nil
-        } catch {
-            retainedOriginalURL = backup
-        }
+        // Same-volume rename has no backup-only interval: a process interruption leaves
+        // either the complete original or the complete verified replacement at this path.
+        guard staging.path.withCString({ source in
+            archive.path.withCString { target in Darwin.rename(source, target) == 0 }
+        }) else { throw EditError.couldNotReplaceOriginal }
         return Result(
             archiveURL: archive,
-            retainedOriginalURL: retainedOriginalURL,
+            retainedOriginalURL: nil,
             removedPageCount: requestedEntries.count,
             remainingPageCount: remainingCount
         )
     }
 
     private static func safeURL(for entry: String, under root: URL) -> URL? {
-        let prefix = root.path.hasSuffix("/") ? root.path : root.path + "/"
-        let url = root.appendingPathComponent(entry).standardizedFileURL
-        return url.path.hasPrefix(prefix) ? url : nil
+        ArchiveExtractor.containedURL(entry, under: root)
     }
 
     private static func updateComicInfo(
@@ -189,16 +189,6 @@ enum ArchiveChapterEditor {
         root.elements(forName: "PageCount").first?.stringValue = String(pageCount)
         let data = document.xmlData(options: [.nodePreserveAll])
         try? data.write(to: url, options: .atomic)
-    }
-
-    private static func uniqueBackupURL(for archive: URL) -> URL {
-        let first = archive.appendingPathExtension("backup")
-        guard FileManager.default.fileExists(atPath: first.path) else { return first }
-        for suffix in 2...999 {
-            let candidate = archive.appendingPathExtension("backup-\(suffix)")
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
-        }
-        return archive.appendingPathExtension("backup-\(UUID().uuidString)")
     }
 
     private static func uniqueTrimmedCBZURL(for archive: URL) -> URL {

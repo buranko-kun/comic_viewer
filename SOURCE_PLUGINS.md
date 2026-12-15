@@ -54,7 +54,13 @@ Both parsing hooks receive an optional context (old no-argument functions remain
 
 - `url`: requested catalog or issue URL.
 - `settings`: effective source settings, also available as `ComicViewerSource.settings`.
-- `refresh`: bypass parsed-data caches when true.
+- `refresh`: request a fresh source check. Incremental sources retain and merge their baseline.
+- `fullRefresh`: explicit full-catalog rebuild; ordinary refresh leaves this false.
+- `cachedCatalog`: for `incremental-catalog` sources, the current native `RemoteCatalog` snapshot,
+  including `comics`, optional `continuationURL`, and `lastSyncedAt` (Unix seconds). Stored comics
+  use native field names (`pageString`, `coverResource`, and source-prefixed IDs); the plugin must
+  convert these to its own output format. This baseline is also passed during continuation.
+  It may be used to avoid re-downloading a complete catalog when WebView storage is missing.
 - `operationID`: diagnostic identifier.
 - `signal`: cancellation signal for fetch/sleep helpers; host cancellation also terminates the worker.
 - `diagnostic(event)`: optional structured cache/retry/request information; events are bounded.
@@ -66,7 +72,10 @@ DOMParser document does not inherit the response URL: explicitly resolve relativ
 
 `parseCatalog` returns optional `name`, `comics`, and `catalogs` arrays. Each comic may contain id,
 title, description, cover, series, format, mirrors, hasMirrors, link, size, mustRead, mustReadTitle,
-metadata, opensCatalog, and canRead. A child catalog has `{name, url}`. Relative URLs resolve against
+metadata, opensCatalog, and canRead. A child catalog has `{name, url}`. A catalog may return `lastSyncedAt` as positive Unix seconds;
+advance it only after a successful update. Continuation merges update existing cards by ID while
+retaining untouched cards. Incremental sources can reuse stale disk snapshots as baselines and
+carry them across compatible script upgrades with unchanged effective settings. Relative URLs resolve against
 the requested page. HTTP(S) is required; invalid optional fields generate warnings. Existing primitive
 coercions remain supported with warnings. Duplicate IDs are disambiguated.
 
@@ -74,6 +83,19 @@ Set `opensCatalog: true` to browse a series; set `canRead: true` to resolve an i
 `parsePages(context)`, returning `{pages: [...]}` in reading order. Declaring `read` requires a
 `parsePages` hook. Duplicate page requests are removed. Browse and Search use the same opening
 behavior. Local search covers loaded root entries; `searchURL` remains reserved and is not invoked.
+
+Plugins with `first-page-covers` may provide `parseCover(context)`, returning `{pages: [resource]}`
+for the issue's first page. This avoids resolving every reading page for a thumbnail. If the optional
+hook is absent, cover discovery falls back to the first resource from `parsePages`.
+
+For readers that resolve pages slowly, `parsePages` can return deferred resources such as
+`{url: context.url + '#page=2', pageNumber: 2}`. The page number must be a positive integer.
+Implement `parsePage(context)` to return `{pages: [imageResource]}` for `context.pageNumber`.
+The app resolves each page when it is read or prefetched, reuses the source worker on the same
+document, and briefly caches resolved links. The hook must return exactly one ordinary image
+resource, without another `pageNumber`. Deferred requests retain their identity and context in
+reading history and use the same image transport for offline downloads. Reading takes priority
+over queued thumbnail discovery; existing image-only plugins keep their existing behavior.
 
 ## Images and authenticated resources
 

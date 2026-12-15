@@ -89,6 +89,7 @@ final class TorrentManager {
         let sourcePath: String
         let torrentPath: String
         let trackers: [String]
+        var paused: Bool? = nil
     }
 
     private var session: Session?
@@ -109,6 +110,15 @@ final class TorrentManager {
             self?.recordUpload(infoHash: infoHash, bytes: bytes)
         }
 
+        seedServer.onSourceChanged = { [weak self] hash in
+            guard let self, let item = self.items.first(where: { $0.id == hash }) else { return }
+            self.trackerTasks[hash]?.cancel(); self.trackerTasks[hash] = nil
+            self.stopAnnouncing(item)
+            self.update(id: hash, state: .paused, peers: 0, uploadRate: 0,
+                        error: VerifiedSeedContent.Failure.changedSource.localizedDescription)
+            // Keep the saved source/torrent association. Next launch verifies again before serving.
+        }
+
         refreshTask = Task { [weak self] in
             while !Task.isCancelled {
                 await self?.refreshStatuses()
@@ -116,7 +126,7 @@ final class TorrentManager {
             }
         }
 
-        restoreStoredSeeds()
+        Task { [weak self] in await self?.restoreStoredSeeds() }
     }
 
     var activeCount: Int {
@@ -222,13 +232,14 @@ final class TorrentManager {
         ))
     }
 
-    func seed(created: TorrentCreator.Result, torrentURL: URL) throws {
-        try seedServer.start(port: TorrentSettingsStore.shared.listenPort)
-        seedServer.addSeed(
+    func seed(created: TorrentCreator.Result, torrentURL: URL) async throws {
+        try await seedServer.addSeed(
             info: created.info,
             sourceURL: created.sourceURL,
             metadata: created.infoDictionaryData
         )
+        do { try seedServer.start(port: TorrentSettingsStore.shared.listenPort) }
+        catch { seedServer.removeSeed(infoHash: created.info.infoHash.description); throw error }
 
         let trackers = created.trackers.isEmpty
             ? TorrentSettingsStore.shared.trackers
@@ -262,6 +273,13 @@ final class TorrentManager {
     }
 
     func pause(_ item: Item) {
+        if item.sourceURL != nil {
+            trackerTasks[item.id]?.cancel(); trackerTasks[item.id] = nil
+            stopAnnouncing(item); seedServer.removeSeed(infoHash: item.id)
+            update(id: item.id, state: .paused, peers: 0, uploadRate: 0)
+            saveStoredSeeds()
+            return
+        }
         guard let handle = downloadHandles[item.id] else { return }
         Task {
             await handle.pause()
@@ -270,6 +288,30 @@ final class TorrentManager {
     }
 
     func resume(_ item: Item) {
+        if let source = item.sourceURL, let torrent = item.torrentURL {
+            Task {
+                do {
+                    let data = try Data(contentsOf: torrent)
+                    let info = try TorrentInfo.parse(from: data)
+                    guard info.infoHash.description == item.id else { throw VerifiedSeedContent.Failure.invalidMetadata }
+                    let metadata = try TorrentMetadataWire.extractInfoDictionary(from: data, matching: info.infoHash)
+                    try await seedServer.addSeed(info: info, sourceURL: source, metadata: metadata)
+                    // The row may have been removed while verification was running.
+                    guard items.contains(where: { $0.id == item.id }) else {
+                        seedServer.removeSeed(infoHash: item.id); return
+                    }
+                    try seedServer.start(port: TorrentSettingsStore.shared.listenPort)
+                    update(id: item.id, state: .seeding)
+                    startTrackerLoop(id: item.id, info: info, trackers: TorrentSettingsStore.shared.trackers)
+                    saveStoredSeeds()
+                } catch is CancellationError { }
+                catch {
+                    seedServer.removeSeed(infoHash: item.id)
+                    update(id: item.id, state: .paused, error: error.localizedDescription)
+                }
+            }
+            return
+        }
         guard let handle = downloadHandles[item.id] else { return }
         Task {
             do {
@@ -284,8 +326,8 @@ final class TorrentManager {
         trackerTasks[item.id]?.cancel()
         trackerTasks[item.id] = nil
 
-        if item.state == .seeding {
-            stopAnnouncing(item)
+        if item.sourceURL != nil {
+            if item.state == .seeding { stopAnnouncing(item) }
             seedServer.removeSeed(infoHash: item.id)
             removeStoredSeed(item.id)
         }
@@ -323,7 +365,8 @@ final class TorrentManager {
         }
     }
 
-    private func refreshStatuses() async {
+    func refreshStatuses() async {
+        await seedServer.recheckSources()
         guard session != nil else {
             refreshSeedCounts()
             return
@@ -547,7 +590,7 @@ final class TorrentManager {
         items[index] = item
     }
 
-    private func restoreStoredSeeds() {
+    private func restoreStoredSeeds() async {
         guard let data = try? Data(contentsOf: storedSeedsURL),
               let entries = try? JSONDecoder().decode([StoredSeed].self, from: data) else { return }
 
@@ -559,6 +602,7 @@ final class TorrentManager {
                 FileManager.default.fileExists(atPath: torrentURL.path),
                 let torrentData = try? Data(contentsOf: torrentURL),
                 let info = try? TorrentInfo.parse(from: torrentData),
+                info.infoHash.description == entry.infoHash,
                 let metadata = try? TorrentMetadataWire.extractInfoDictionary(
                     from: torrentData,
                     matching: info.infoHash
@@ -567,13 +611,22 @@ final class TorrentManager {
                 continue
             }
 
+            if entry.paused == true {
+                let id = info.infoHash.description
+                upsert(Item(id: id, name: info.name, infoHash: id,
+                    magnet: MagnetLink(infoHash: info.infoHash, displayName: info.name, trackers: entry.trackers).uri,
+                    totalSize: info.totalSize, state: .paused, progress: 1, peers: 0,
+                    downloadRate: 0, uploadRate: 0, totalDownloaded: info.totalSize, totalUploaded: 0,
+                    sourceURL: sourceURL, torrentURL: torrentURL, error: nil))
+                continue
+            }
             do {
-                try seedServer.start(port: TorrentSettingsStore.shared.listenPort)
-                seedServer.addSeed(
+                try await seedServer.addSeed(
                     info: info,
                     sourceURL: sourceURL,
                     metadata: metadata
                 )
+                try seedServer.start(port: TorrentSettingsStore.shared.listenPort)
                 let id = info.infoHash.description
                 let trackers = entry.trackers
                 upsert(Item(
@@ -594,23 +647,35 @@ final class TorrentManager {
                     error: nil
                 ))
                 startTrackerLoop(id: id, info: info, trackers: trackers)
-            } catch {
+            } catch is CancellationError { continue }
+            catch {
+                seedServer.removeSeed(infoHash: info.infoHash.description)
                 lastError = error.localizedDescription
+                let id = info.infoHash.description
+                upsert(Item(id: id, name: info.name, infoHash: id,
+                    magnet: MagnetLink(infoHash: info.infoHash, displayName: info.name, trackers: entry.trackers).uri,
+                    totalSize: info.totalSize, state: .paused, progress: 1, peers: 0,
+                    downloadRate: 0, uploadRate: 0, totalDownloaded: info.totalSize, totalUploaded: 0,
+                    sourceURL: sourceURL, torrentURL: torrentURL, error: error.localizedDescription))
             }
         }
     }
 
     private func saveStoredSeeds() {
         let entries = items.compactMap { item -> StoredSeed? in
-            guard item.state == .seeding, let source = item.sourceURL, let torrent = item.torrentURL else { return nil }
+            guard let source = item.sourceURL, let torrent = item.torrentURL else { return nil }
             return StoredSeed(
                 infoHash: item.id,
                 sourcePath: source.standardizedFileURL.path,
                 torrentPath: torrent.standardizedFileURL.path,
-                trackers: TorrentSettingsStore.shared.trackers
+                trackers: TorrentSettingsStore.shared.trackers,
+                paused: item.state == .paused
             )
         }
-        guard let data = try? JSONEncoder().encode(entries) else { return }
+        let stored = (try? Data(contentsOf: storedSeedsURL)).flatMap { try? JSONDecoder().decode([StoredSeed].self, from: $0) } ?? []
+        var merged = Dictionary(stored.map { ($0.infoHash, $0) }, uniquingKeysWith: { _, latest in latest })
+        for entry in entries { merged[entry.infoHash] = entry }
+        guard let data = try? JSONEncoder().encode(merged.values.sorted { $0.infoHash < $1.infoHash }) else { return }
         CentralStore.ensureDirs()
         try? data.write(to: storedSeedsURL, options: .atomic)
     }

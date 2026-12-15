@@ -3,6 +3,18 @@ import XCTest
 
 @MainActor
 final class SourcePluginStoreTests: XCTestCase {
+    func testRemoteTransportRejectsHTTPAndEmbeddedCredentials() async throws {
+        XCTAssertTrue(SourcePluginStore.isSecureRemoteURL(URL(string: "https://example.com/plugin.js")!))
+        for raw in ["http://example.com/plugin.js", "https://user:secret@example.com/plugin.js", "file:///tmp/a.js"] {
+            XCTAssertFalse(SourcePluginStore.isSecureRemoteURL(URL(string: raw)!))
+        }
+        let store = SourcePluginStore()
+        do {
+            _ = try await store.install(from: URL(string: "http://127.0.0.1/plugin.js")!)
+            XCTFail("Insecure installation must be rejected before fetching")
+        } catch SourcePluginStoreError.invalidURL {}
+    }
+
     private func manifest(_ id: String = "fixture.source") throws -> SourcePluginManifest {
         try JSONDecoder().decode(SourcePluginManifest.self, from: Data("""
         {"id":"\(id)","name":"Fixture","version":"1.0"}
@@ -23,6 +35,23 @@ final class SourcePluginStoreTests: XCTestCase {
         XCTAssertEqual(store.script(for: changed), "changed")
         let restored = SourcePluginStore(baseDirectory: root, validate: { _ in manifest }, didChange: { _ in })
         XCTAssertEqual(restored.plugins.first?.scriptHash, changed.scriptHash)
+    }
+
+    func testIncrementalPluginUpgradeCarriesItsCatalogBaselineAcrossScriptHashes() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let manifest = try JSONDecoder().decode(SourcePluginManifest.self, from: Data(
+            #"{"id":"fixture.source","name":"Fixture","version":"1","capabilities":["incremental-catalog"]}"#.utf8))
+        let store = SourcePluginStore(baseDirectory: root, validate: { _ in manifest }, didChange: { _ in })
+        let original = try await store.install(script: "old", sourceURL: root.appendingPathComponent("source.js"))
+        let cache = CatalogSnapshotCache(directory: root.appendingPathComponent("catalog-snapshots"))
+        let catalog = RemoteCatalog(name: "Baseline", sourceURL: URL(string: "https://fixture.invalid/catalog")!,
+            comics: [], childCatalogs: [], lastSyncedAt: 1234)
+        await cache.save(catalog, key: CatalogSnapshotCache.pluginKey(original, settings: "{}"))
+        let updated = try await store.install(script: "new", sourceURL: original.sourceURL)
+        let carried = await cache.load(key: CatalogSnapshotCache.pluginKey(updated, settings: "{}"), allowStale: true)
+        XCTAssertEqual(carried?.name, "Baseline")
+        XCTAssertEqual(carried?.lastSyncedAt, 1234)
     }
 
     func testIdentityChangeDoesNotReplaceInstalledPlugin() async throws {

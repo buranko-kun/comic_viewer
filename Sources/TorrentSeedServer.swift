@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import SwiftTorrent
+import CryptoKit
 
 /// A lightweight BitTorrent v1 seeder for existing ComicViewer files.
 ///
@@ -17,6 +18,7 @@ final class TorrentSeedServer {
         let sourceURL: URL
         /// Exact bencoded "info" dictionary bytes used to calculate the info hash.
         let metadata: Data
+        let content: VerifiedSeedContent
     }
 
     var isRunning: Bool { listener != nil }
@@ -25,6 +27,7 @@ final class TorrentSeedServer {
 
     private var listener: NWListener?
     private var seeds: [String: SeedContext] = [:]
+    private var registrations: [String: UUID] = [:]
     private var peers: [UUID: TorrentSeedPeer] = [:]
     private var peerHashes: [UUID: String] = [:]
     private var uploadedByHash: [String: Int64] = [:]
@@ -34,6 +37,7 @@ final class TorrentSeedServer {
     var peerCount: Int { peers.count }
 
     var onUpload: ((String, Int64) -> Void)?
+    var onSourceChanged: ((String) -> Void)?
 
     func peerCount(for infoHash: String) -> Int {
         peerHashes.values.filter { $0 == infoHash }.count
@@ -112,6 +116,12 @@ final class TorrentSeedServer {
                                 self.onUpload?(hash, bytes)
                             }
                         },
+                        onInvalidSource: { [weak self] hash, content in
+                            Task { @MainActor in
+                                guard self?.seeds[hash]?.content === content else { return }
+                                self?.invalidateSource(hash)
+                            }
+                        },
                         onClosed: { [weak self] id in
                             Task { @MainActor in
                                 self?.peers.removeValue(forKey: id)
@@ -132,22 +142,50 @@ final class TorrentSeedServer {
         }
     }
 
-    func addSeed(info: TorrentInfo, sourceURL: URL, metadata: Data) {
+    func addSeed(info: TorrentInfo, sourceURL: URL, metadata: Data) async throws {
         let id = info.infoHash.description
         guard InfoHash.v1(from: metadata) == info.infoHash else {
-            assertionFailure("Seed metadata does not match torrent info hash")
-            return
+            throw VerifiedSeedContent.Failure.invalidMetadata
         }
+        let registration = UUID()
+        registrations[id] = registration
+        defer { if registrations[id] == registration { registrations[id] = nil } }
+        let content: VerifiedSeedContent
+        do {
+            content = try await Task.detached(priority: .utility) {
+                try VerifiedSeedContent(info: info, sourceURL: sourceURL)
+            }.value
+        } catch {
+            guard registrations[id] == registration else { throw CancellationError() }
+            throw error
+        }
+        try Task.checkCancellation()
+        guard registrations[id] == registration else { throw CancellationError() }
         seeds[id] = SeedContext(
             info: info,
             sourceURL: sourceURL.standardizedFileURL,
-            metadata: metadata
+            metadata: metadata,
+            content: content
         )
         uploadedByHash[id, default: 0] = uploadedByHash[id, default: 0]
         rateSamples[id] = (Date(), uploadedByHash[id] ?? 0)
     }
 
+    func recheckSources() async {
+        for (hash, context) in seeds {
+            let valid = await Task.detached(priority: .utility) { context.content.unchanged() }.value
+            if !valid, seeds[hash]?.content === context.content { invalidateSource(hash) }
+        }
+    }
+
+    private func invalidateSource(_ hash: String) {
+        guard seeds[hash] != nil else { return }
+        removeSeed(infoHash: hash)
+        onSourceChanged?(hash)
+    }
+
     func removeSeed(infoHash: String) {
+        registrations[infoHash] = nil
         seeds.removeValue(forKey: infoHash)
         uploadedByHash.removeValue(forKey: infoHash)
         rateSamples.removeValue(forKey: infoHash)
@@ -165,10 +203,135 @@ final class TorrentSeedServer {
         }
     }
 
-    private func seedContext(for hash: Data) -> SeedContext? {
+    private func seedContext(for hash: Data) async -> SeedContext? {
         guard hash.count == 20 else { return nil }
         let key = InfoHash(bytes: hash).description
-        return seeds[key]
+        guard let context = seeds[key] else { return nil }
+        let valid = await Task.detached(priority: .utility) { context.content.unchanged() }.value
+        guard seeds[key]?.content === context.content else { return nil }
+        guard valid else { invalidateSource(key); return nil }
+        return context
+    }
+}
+
+/// Verify the complete source before advertising any pieces. Runtime reads verify whole
+/// pieces too; a small cache avoids hashing the same piece for each 16 KB peer request.
+final class VerifiedSeedContent: @unchecked Sendable {
+    enum Failure: LocalizedError {
+        case invalidMetadata, changedSource
+        var errorDescription: String? {
+            switch self {
+            case .invalidMetadata: "The torrent metadata cannot describe a safe, readable source."
+            case .changedSource: "The source no longer matches this torrent. Seeding is paused; recreate the torrent for the changed files."
+            }
+        }
+    }
+    private struct File {
+        let url: URL
+        let entry: TorrentInfo.FileEntry
+        let fingerprint: ArchiveFingerprint
+    }
+    private let info: TorrentInfo
+    private let files: [File]
+    private let lock = NSLock()
+    private var cached: [Int: Data] = [:]
+    private var order: [Int] = []
+    private var cachedBytes = 0
+    private var invalid = false
+
+    init(info: TorrentInfo, sourceURL: URL) throws {
+        guard info.pieceLength > 0, info.pieceLength <= 16 * 1024 * 1024,
+              info.totalSize > 0, info.pieces.count % 20 == 0,
+              Int64(info.pieceCount) == (info.totalSize - 1) / Int64(info.pieceLength) + 1 else {
+            throw Failure.invalidMetadata
+        }
+        self.info = info
+        let parent = sourceURL.deletingLastPathComponent().standardizedFileURL
+        var inspected: [File] = []
+        var offset: Int64 = 0
+        for entry in info.files {
+            guard entry.length >= 0, entry.offset == offset,
+                  entry.length <= info.totalSize - offset,
+                  let url = ArchiveExtractor.containedURL(entry.path, under: parent, requireFile: true),
+                  let fingerprint = ArchiveFingerprint(archive: url), fingerprint.size == entry.length else {
+                throw Failure.changedSource
+            }
+            inspected.append(File(url: url, entry: entry, fingerprint: fingerprint))
+            offset += entry.length
+        }
+        guard offset == info.totalSize else { throw Failure.invalidMetadata }
+        files = inspected
+        for index in 0..<info.pieceCount { _ = try readVerifiedPiece(index) }
+        guard unchanged() else { throw Failure.changedSource }
+    }
+    func unchanged() -> Bool {
+        files.allSatisfy { ArchiveFingerprint(archive: $0.url) == $0.fingerprint }
+    }
+    func block(pieceIndex: Int, begin: Int, length: Int) throws -> Data {
+        lock.lock(); defer { lock.unlock() }
+        guard !invalid, pieceIndex >= 0, pieceIndex < info.pieceCount,
+              begin >= 0, length > 0, length <= 16 * 1024 else { throw Failure.invalidMetadata }
+        let count = min(Int64(info.pieceLength), info.totalSize - Int64(pieceIndex) * Int64(info.pieceLength))
+        guard Int64(begin) + Int64(length) <= count else { throw Failure.invalidMetadata }
+        do {
+            let relevant = overlappingFiles(pieceIndex)
+            guard relevant.allSatisfy({ ArchiveFingerprint(archive: $0.url) == $0.fingerprint }) else { throw Failure.changedSource }
+            let piece: Data
+            if let existing = cached[pieceIndex] { piece = existing }
+            else {
+                piece = try readVerifiedPiece(pieceIndex)
+                cached[pieceIndex] = piece; cachedBytes += piece.count
+            }
+            order.removeAll { $0 == pieceIndex }; order.append(pieceIndex)
+            while order.count > 8 || cachedBytes > 16 * 1024 * 1024 {
+                if let removed = cached.removeValue(forKey: order.removeFirst()) { cachedBytes -= removed.count }
+            }
+            return piece.subdata(in: begin..<(begin + length))
+        } catch {
+            invalid = true; cached.removeAll(); order.removeAll(); cachedBytes = 0
+            throw error
+        }
+    }
+    private func overlappingFiles(_ index: Int) -> [File] {
+        let start = Int64(index) * Int64(info.pieceLength)
+        let end = min(start + Int64(info.pieceLength), info.totalSize)
+        var lower = 0, upper = files.count
+        while lower < upper {
+            let middle = (lower + upper) / 2
+            let entry = files[middle].entry
+            if entry.offset + entry.length <= start { lower = middle + 1 } else { upper = middle }
+        }
+        var result: [File] = []
+        while lower < files.count, files[lower].entry.offset < end {
+            if files[lower].entry.length > 0 { result.append(files[lower]) }
+            lower += 1
+        }
+        return result
+    }
+    private func readVerifiedPiece(_ index: Int) throws -> Data {
+        let start = Int64(index) * Int64(info.pieceLength)
+        let end = min(start + Int64(info.pieceLength), info.totalSize)
+        var output = Data()
+        for file in overlappingFiles(index) {
+            guard ArchiveFingerprint(archive: file.url) == file.fingerprint else { throw Failure.changedSource }
+            let handle = try FileHandle(forReadingFrom: file.url)
+            defer { try? handle.close() }
+            let lower = max(start, file.entry.offset)
+            let upper = min(end, file.entry.offset + file.entry.length)
+            try handle.seek(toOffset: UInt64(lower - file.entry.offset))
+            // FileHandle can return short reads; continue until the expected piece region is read.
+            var remaining = Int(upper - lower)
+            while remaining > 0 {
+                guard let chunk = try handle.read(upToCount: remaining), !chunk.isEmpty else { throw Failure.changedSource }
+                output.append(chunk); remaining -= chunk.count
+            }
+            guard ArchiveFingerprint(archive: file.url) == file.fingerprint else { throw Failure.changedSource }
+        }
+        guard output.count == Int(end - start),
+              Data(Insecure.SHA1.hash(data: output)) == info.pieces.subdata(in: (index * 20)..<(index * 20 + 20)) else {
+            throw Failure.changedSource
+        }
+        return output
     }
 }
 
@@ -180,6 +343,7 @@ private final class TorrentSeedPeer: @unchecked Sendable {
     private let onReady: @Sendable (UUID, String) -> Void
     private let onUpload: @Sendable (UUID, Int64) -> Void
     private let onClosed: @Sendable (UUID) -> Void
+    private let onInvalidSource: @Sendable (String, VerifiedSeedContent) -> Void
     private let queue: DispatchQueue
 
     private var receiveBuffer = Data()
@@ -194,6 +358,7 @@ private final class TorrentSeedPeer: @unchecked Sendable {
         resolveSeed: @escaping @Sendable (Data) async -> TorrentSeedServer.SeedContext?,
         onReady: @escaping @Sendable (UUID, String) -> Void,
         onUpload: @escaping @Sendable (UUID, Int64) -> Void,
+        onInvalidSource: @escaping @Sendable (String, VerifiedSeedContent) -> Void,
         onClosed: @escaping @Sendable (UUID) -> Void
     ) {
         self.id = id
@@ -203,6 +368,7 @@ private final class TorrentSeedPeer: @unchecked Sendable {
         self.onReady = onReady
         self.onUpload = onUpload
         self.onClosed = onClosed
+        self.onInvalidSource = onInvalidSource
         self.queue = DispatchQueue(label: "ComicViewer.TorrentPeer.\(id.uuidString)")
     }
 
@@ -385,16 +551,12 @@ private final class TorrentSeedPeer: @unchecked Sendable {
             guard offset >= 0, offset + Int(length) <= pieceSize else { return }
 
             do {
-                let block = try readBlock(
-                    seed: seed,
-                    pieceIndex: pieceIndex,
-                    begin: offset,
-                    length: Int(length)
-                )
+                let block = try seed.content.block(pieceIndex: pieceIndex, begin: offset, length: Int(length))
                 print("[TorrentSeedPeer] sending piece index=\(index) begin=\(begin) bytes=\(block.count)")
                 send(PeerMessage.piece(index: index, begin: begin, block: block).encode())
                 onUpload(id, Int64(block.count))
             } catch {
+                onInvalidSource(seed.info.infoHash.description, seed.content)
                 finish()
             }
 
@@ -424,46 +586,6 @@ private final class TorrentSeedPeer: @unchecked Sendable {
                 completion(nil)
             }
         }
-    }
-
-    private func readBlock(
-        seed: TorrentSeedServer.SeedContext,
-        pieceIndex: Int,
-        begin: Int,
-        length: Int
-    ) throws -> Data {
-        let absoluteStart = Int64(pieceIndex) * Int64(seed.info.pieceLength) + Int64(begin)
-        let absoluteEnd = absoluteStart + Int64(length)
-        var output = Data()
-        let sourceParent = seed.sourceURL.deletingLastPathComponent().standardizedFileURL
-        let parentPrefix = sourceParent.path.hasSuffix("/") ? sourceParent.path : sourceParent.path + "/"
-
-        for file in seed.info.files {
-            let fileStart = file.offset
-            let fileEnd = file.offset + file.length
-            let overlapStart = max(absoluteStart, fileStart)
-            let overlapEnd = min(absoluteEnd, fileEnd)
-            guard overlapStart < overlapEnd else { continue }
-
-            let fileURL = sourceParent
-                .appendingPathComponent(file.path)
-                .standardizedFileURL
-            guard fileURL.path == sourceParent.path || fileURL.path.hasPrefix(parentPrefix) else {
-                throw SeedError.unsafePath
-            }
-
-            let handle = try FileHandle(forReadingFrom: fileURL)
-            defer { try? handle.close() }
-            try handle.seek(toOffset: UInt64(overlapStart - fileStart))
-            let bytes = try handle.read(upToCount: Int(overlapEnd - overlapStart)) ?? Data()
-            guard bytes.count == Int(overlapEnd - overlapStart) else {
-                throw SeedError.shortRead
-            }
-            output.append(bytes)
-        }
-
-        guard output.count == length else { throw SeedError.shortRead }
-        return output
     }
 
     private func pieceSize(for info: TorrentInfo, index: Int) -> Int {
@@ -597,11 +719,6 @@ private enum SeedServerError: LocalizedError {
         case .listener(let message): return "Couldn't start BitTorrent listener: \(message)"
         }
     }
-}
-
-private enum SeedError: Error {
-    case unsafePath
-    case shortRead
 }
 
 private extension Data {
