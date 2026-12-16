@@ -452,6 +452,37 @@ final class LibraryOrganizationTests: XCTestCase {
         store.reloadFromDisk()
         XCTAssertEqual(store.collection(id)?.items.map(\.id), [second.id, first.id])
     }
+
+    func testCollectionRemoveUndoAndRedoPersistInTheSameOrder() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CollectionStore(directory: root)
+        let id = store.create(name: "Undo")
+        let first = CollectionItem(library: ReadingListSupport.comic(at: "/tmp/first.cbz"))
+        let second = CollectionItem(library: ReadingListSupport.comic(at: "/tmp/second.cbz"))
+        store.add([first, second], to: id)
+        let undoManager = UndoManager()
+
+        store.removeWithUndo(first.id, from: id, undoManager: undoManager)
+        XCTAssertEqual(store.collection(id)?.items.map(\.id), [second.id])
+        undoManager.undo()
+        XCTAssertEqual(store.collection(id)?.items.map(\.id), [first.id, second.id])
+        store.reloadFromDisk()
+        XCTAssertEqual(store.collection(id)?.items.map(\.id), [first.id, second.id])
+
+        undoManager.redo()
+        XCTAssertEqual(store.collection(id)?.items.map(\.id), [second.id])
+        store.reloadFromDisk()
+        XCTAssertEqual(store.collection(id)?.items.map(\.id), [second.id])
+
+        let file = root.appendingPathComponent(id + ".json")
+        try FileManager.default.removeItem(at: file)
+        try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
+        let failedUndoManager = UndoManager()
+        store.removeWithUndo(second.id, from: id, undoManager: failedUndoManager)
+        XCTAssertTrue(failedUndoManager.canUndo == false, "A failed removal must not register an undo action")
+        XCTAssertEqual(store.collection(id)?.items.map(\.id), [second.id])
+    }
 }
 
 @MainActor
