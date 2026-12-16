@@ -116,3 +116,16 @@ After phase 3, review the number of places touched by a reading-rule change, the
 
 - Extracted a pure `ReaderShortcut` resolver from `ContentView.handleKey`. It maps physical navigation/function keys, layout-aware printable shortcuts, shift rotation, and reading-direction-aware chapter arrows to explicit commands. The reader view executes resolved commands through `executeReaderCommand`; keyboard and context-menu actions for navigation, chapters, rotation, zoom, captions, and chapter-grid access now call the same executor. Number entry and chapter-grid-specific interception retain their existing priority.
 - Added mapping tests for RTL/LTR chapter arrows, page navigation, space, menu shortcut keys, shift rotation and unknown keys. Focused shortcut tests pass 2/2. Full macOS suite passes 387 tests, 2 skipped, 0 failures.
+
+## Phase 6 progress — December 16, 2026
+
+- Added `Shared/SharingModels.swift`, compiled directly into both app targets, and removed the duplicate iOS Codable declarations. This remains a source-level boundary; no package or dependency was added.
+- Shared JSON fixtures cover library, pages, collections and pairing responses, including absent optional fields and zero-based progress. Both Mac and iOS tests decode these fixtures and round-trip progress unchanged. iOS simulator suite passes 5 tests with 1 environment skip.
+- The Mac's live TLS integration test now decodes actual ping, pairing, library and collection endpoint responses with the same shared models, proving server output matches the client contract. Mac torrent-file and magnet imports now use one post-parse registration path.
+- `ServerClient` now applies one HTTP status/error validation policy to pairing, JSON GET, progress POST and image responses while preserving image size limits. The full Mac suite passes 389 tests, 2 skipped, 0 failures. No shared Swift package is justified by these contract types alone.
+
+### Phase 5 continuous reader extraction
+
+- Moved the native virtualized reader and its AppKit document, scroll view, and recycled page hosts from `ContentView.swift` into `ContinuousComicReader.swift`.
+- Extracted the page layout calculations into `ContinuousReaderPageMetrics`: aspect-ratio sizing, binary-search page lookup, visible-page overscan, anchor restoration, and bounded pending jumps.
+- Focused layout and reader-navigation tests pass 11/11. The full macOS suite passes 392 tests, 2 skipped, 0 failures. Keyboard and menu navigation now share command execution; number entry and continuous-page loading/cancellation remain owned by the existing reader session.

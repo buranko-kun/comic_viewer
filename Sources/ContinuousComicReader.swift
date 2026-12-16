@@ -1,0 +1,245 @@
+import SwiftUI
+import AppKit
+
+struct ContinuousReaderPageMetrics {
+    let starts: [CGFloat]
+    let heights: [CGFloat]
+
+    init(aspects: [CGFloat], width: CGFloat) {
+        heights = aspects.map { width / max(0.01, $0) }
+        var offset: CGFloat = 0
+        starts = heights.map { height in
+            defer { offset += height }
+            return offset
+        }
+    }
+
+    var totalHeight: CGFloat { starts.last.map { $0 + (heights.last ?? 0) } ?? 0 }
+
+    func page(at y: CGFloat) -> Int {
+        guard !starts.isEmpty else { return 0 }
+        var low = 0, high = starts.count
+        while low + 1 < high {
+            let middle = (low + high) / 2
+            if starts[middle] <= y { low = middle } else { high = middle }
+        }
+        return low
+    }
+
+    func visiblePages(from minY: CGFloat, through maxY: CGFloat, overscan: Int = 1) -> ClosedRange<Int>? {
+        guard !starts.isEmpty else { return nil }
+        let first = max(0, page(at: minY) - overscan)
+        let last = min(starts.count - 1, page(at: maxY) + overscan)
+        return first...last
+    }
+
+    func scrollOffset(anchorPage: Int, fraction: CGFloat, pendingPage: Int?, maximum: CGFloat) -> CGFloat {
+        let destination: CGFloat
+        if let pendingPage, starts.indices.contains(pendingPage) {
+            destination = starts[pendingPage]
+        } else if starts.indices.contains(anchorPage) {
+            destination = starts[anchorPage] + heights[anchorPage] * fraction
+        } else { destination = 0 }
+        return min(max(0, destination), max(0, maximum))
+    }
+}
+
+/// A virtualized strip of upright pages. Scroll position and keyboard/chapter jumps share the
+/// existing reader index, so switching layouts and leaving the reader retain the same progress.
+/// Native scrolling keeps large page surfaces composited and retains only nearby image views.
+struct NativeContinuousComicReader: NSViewRepresentable {
+    let model: AppModel
+    let makeContextMenu: () -> NSMenu
+    func makeCoordinator() -> Coordinator { Coordinator(model: model, makeContextMenu: makeContextMenu) }
+    func makeNSView(context: Context) -> ContinuousReaderScrollView {
+        let scroll = ContinuousReaderScrollView()
+        scroll.hasVerticalScroller = true
+        scroll.scrollerStyle = .overlay
+        scroll.drawsBackground = true
+        scroll.backgroundColor = .black
+        scroll.automaticallyAdjustsContentInsets = false
+        let document = ContinuousReaderDocument()
+        document.wantsLayer = true
+        document.layer?.backgroundColor = NSColor.black.cgColor
+        scroll.documentView = document
+        scroll.contentView.postsBoundsChangedNotifications = true
+        context.coordinator.scroll = scroll
+        scroll.didLayout = { [weak coordinator = context.coordinator] in coordinator?.layoutPages() }
+        context.coordinator.observer = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification, object: scroll.contentView, queue: .main
+        ) { [weak coordinator = context.coordinator] _ in
+            MainActor.assumeIsolated { coordinator?.scrolled() }
+        }
+        scroll.makeContextMenu = makeContextMenu
+        document.makeContextMenu = makeContextMenu
+        scroll.setAccessibilityLabel("Continuous comic reader")
+        return scroll
+    }
+    func updateNSView(_ scroll: ContinuousReaderScrollView, context: Context) {
+        context.coordinator.makeContextMenu = makeContextMenu
+        scroll.makeContextMenu = makeContextMenu
+        (scroll.documentView as? ContinuousReaderDocument)?.makeContextMenu = makeContextMenu
+        context.coordinator.synchronize()
+    }
+    static func dismantleNSView(_ scroll: ContinuousReaderScrollView, coordinator: Coordinator) {
+        if let observer = coordinator.observer { NotificationCenter.default.removeObserver(observer) }
+        for task in coordinator.tasks.values { task.cancel() }
+        scroll.didLayout = nil
+    }
+
+    @MainActor final class Coordinator {
+        let model: AppModel
+        var makeContextMenu: () -> NSMenu
+        weak var scroll: ContinuousReaderScrollView?
+        var observer: NSObjectProtocol?
+        var tasks: [Int: Task<Void, Never>] = [:]
+        private var hosts: [Int: ContinuousReaderPageHost] = [:]
+        private var aspects: [CGFloat] = []
+        private var metrics = ContinuousReaderPageMetrics(aspects: [], width: 0)
+        private var contentWidth: CGFloat = 0
+        private var viewportWidth: CGFloat = 0
+        private var pendingJump: Int?
+        private var visiblePage: Int
+        private var updating = false
+
+        init(model: AppModel, makeContextMenu: @escaping () -> NSMenu) {
+            self.model = model
+            self.makeContextMenu = makeContextMenu
+            visiblePage = model.index
+            pendingJump = model.index
+        }
+        func synchronize() {
+            if aspects.count != model.items.count {
+                aspects = Array(aspects.prefix(model.items.count))
+                aspects += Array(repeating: 2.0 / 3.0, count: model.items.count - aspects.count)
+            }
+            if model.index != visiblePage { pendingJump = model.index; visiblePage = model.index }
+            layoutPages()
+        }
+        private func page(at y: CGFloat) -> Int {
+            metrics.page(at: y)
+        }
+        func layoutPages() {
+            guard !updating, let scroll, let document = scroll.documentView,
+                  scroll.contentSize.width > 0, !aspects.isEmpty else { return }
+            updating = true
+            defer { updating = false }
+            let offset = scroll.contentView.bounds.minY
+            let anchor = page(at: offset)
+            let fraction = metrics.heights.indices.contains(anchor)
+                ? max(0, (offset - metrics.starts[anchor]) / metrics.heights[anchor]) : 0
+            viewportWidth = scroll.contentSize.width
+            contentWidth = min(1000, viewportWidth)
+            metrics = ContinuousReaderPageMetrics(aspects: aspects, width: contentWidth)
+            document.setFrameSize(NSSize(width: viewportWidth, height: max(metrics.totalHeight, scroll.contentSize.height)))
+            let requestedJump = pendingJump
+            if let requestedJump, metrics.starts.indices.contains(requestedJump) {
+                self.pendingJump = nil
+            }
+            let limit = max(0, document.frame.height - scroll.contentSize.height)
+            let destination = metrics.scrollOffset(anchorPage: anchor, fraction: fraction,
+                                                   pendingPage: requestedJump, maximum: limit)
+            scroll.contentView.scroll(to: CGPoint(x: 0, y: destination))
+            scroll.reflectScrolledClipView(scroll.contentView)
+            updateHosts()
+        }
+        func scrolled() {
+            guard !updating, let scroll, !metrics.starts.isEmpty else { return }
+            let line = scroll.contentView.bounds.minY + min(100, scroll.contentSize.height * 0.15)
+            let current = page(at: line)
+            visiblePage = current
+            if model.index != current { model.goTo(index: current) }
+            updateHosts()
+        }
+        private func updateHosts() {
+            guard let scroll, let document = scroll.documentView, !metrics.starts.isEmpty else { return }
+            let bounds = scroll.contentView.bounds
+            guard let visiblePages = metrics.visiblePages(from: bounds.minY, through: bounds.maxY) else { return }
+            let wanted = Set(visiblePages)
+            for index in Array(hosts.keys) where !wanted.contains(index) {
+                hosts.removeValue(forKey: index)?.removeFromSuperview()
+                tasks.removeValue(forKey: index)?.cancel()
+            }
+            for index in visiblePages {
+                let host: ContinuousReaderPageHost
+                if let existing = hosts[index] { host = existing }
+                else {
+                    host = ContinuousReaderPageHost(page: index)
+                    host.image.makeContextMenu = { [weak self] in self?.makeContextMenu() }
+                    host.retry = { [weak self] in self?.load(index) }
+                    hosts[index] = host
+                    document.addSubview(host)
+                    load(index)
+                }
+                host.frame = CGRect(x: (viewportWidth - contentWidth) / 2,
+                    y: metrics.starts[index], width: contentWidth, height: metrics.heights[index])
+            }
+        }
+        private func load(_ index: Int) {
+            guard tasks[index] == nil, let host = hosts[index] else { return }
+            host.showLoading()
+            let pixels = min(4096, Int(max(1, contentWidth) * (scroll?.window?.backingScaleFactor ?? 2) * 2))
+            tasks[index] = Task { @MainActor [weak self] in
+                guard let self else { return }
+                let image = await model.continuousPage(at: index, maxPixel: pixels)
+                guard !Task.isCancelled, let host = hosts[index] else { return }
+                tasks[index] = nil
+                if let image {
+                    host.show(image.cgImage)
+                    aspects[index] = CGFloat(image.cgImage.width) / CGFloat(image.cgImage.height)
+                    layoutPages()
+                } else { host.showFailure() }
+            }
+        }
+    }
+}
+
+final class ContinuousReaderDocument: NSView {
+    var makeContextMenu: (() -> NSMenu)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu?() }
+    override var isFlipped: Bool { true }
+}
+final class ContinuousReaderScrollView: NSScrollView {
+    var makeContextMenu: (() -> NSMenu)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu?() }
+    var didLayout: (() -> Void)?
+    override func layout() { super.layout(); didLayout?() }
+}
+final class ContinuousReaderPageHost: NSView {
+    let image = ContinuousReaderImageView()
+    let label = NSTextField(labelWithString: "")
+    let retryButton = NSButton(title: "Retry page", target: nil, action: nil)
+    var retry: (() -> Void)?
+    init(page: Int) {
+        super.init(frame: .zero)
+        image.imageScaling = .scaleProportionallyUpOrDown
+        image.setAccessibilityLabel("Page \(page + 1)")
+        label.stringValue = "Loading page \(page + 1)…"
+        label.textColor = .secondaryLabelColor
+        label.alignment = .center
+        retryButton.target = self; retryButton.action = #selector(retryClicked)
+        retryButton.isHidden = true
+        addSubview(image); addSubview(label); addSubview(retryButton)
+    }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+    override func layout() {
+        super.layout()
+        image.frame = bounds
+        label.frame = CGRect(x: 0, y: bounds.midY, width: bounds.width, height: 24)
+        retryButton.frame = CGRect(x: bounds.midX - 50, y: bounds.midY - 34, width: 100, height: 28)
+    }
+    func showLoading() { label.isHidden = false; retryButton.isHidden = true }
+    func show(_ cg: CGImage) {
+        image.image = NSImage(cgImage: cg, size: CGSize(width: cg.width, height: cg.height))
+        label.isHidden = true; retryButton.isHidden = true
+    }
+    func showFailure() { label.stringValue = "This page couldn't load"; label.isHidden = false; retryButton.isHidden = false }
+    @objc private func retryClicked() { retry?() }
+}
+
+
+/// Shared native image host used by the continuous reader's recycled page views.
+final class ContinuousReaderImageView: NSImageView {
+    var makeContextMenu: (() -> NSMenu?)?
+    override func menu(for event: NSEvent) -> NSMenu? { makeContextMenu?() }
+}
