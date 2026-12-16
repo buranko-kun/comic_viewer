@@ -1663,137 +1663,41 @@ struct ContentView: View {
             cancelNumberInput()
         }
 
-        // Navigation/function keys remain key-code based because they are not layout-dependent.
-        // In RTL, the horizontal arrow meaning is reversed: the left arrow advances and the right
-        // arrow goes back. Pan directions remain physical so zoomed pages can be explored naturally.
+        // Resolve key meaning independently of reader effects; menus retain their own shared actions.
         let rightArrowAdvances = readerSettings.readingDirection.rightArrowAdvances
-
-        switch event.keyCode {
-        case 53: // Esc leaves the reader while preserving the window's fullscreen state.
+        guard let command = ReaderShortcut.command(keyCode: event.keyCode, character: key, shift: shift,
+                                                   rightArrowAdvances: rightArrowAdvances) else { return false }
+        switch command {
+        case .escape:
             if router.showShortcuts {
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    router.showShortcuts = false
-                }
-                return true
-            }
-            if router.route == .reader {
-                router.escapeBack()
-            }
-            // Consume Escape so macOS does not exit fullscreen implicitly.
+                withAnimation(.easeInOut(duration: 0.12)) { router.showShortcuts = false }
+            } else { router.escapeBack() }
             return true
-
-        case 123: // Left
-            if shift {
-                flashToast(rightArrowAdvances ? model.prevChapter() : model.nextChapter())
-            } else {
-                panOrNavigate(dx: 1) {
-                    navigateIssueBoundary(backward: rightArrowAdvances)
-                }
-            }
-            return true
-
-        case 124: // Right
-            if shift {
-                flashToast(rightArrowAdvances ? model.nextChapter() : model.prevChapter())
-            } else {
-                panOrNavigate(dx: -1) {
-                    navigateIssueBoundary(backward: !rightArrowAdvances)
-                }
-            }
-            return true
-
-        case 126: // Up
-            if shift {
-                flashToast(model.prevChapter())
-            } else {
-                panOrNavigate(dy: 1) { model.prev() }
-            }
-            return true
-
-        case 125: // Down
-            if shift {
-                flashToast(model.nextChapter())
-            } else {
-                panOrNavigate(dy: -1) { model.next() }
-            }
-            return true
-
-        case 49: // Space
-            model.next()
-            return true
-
-        case 115: // Home
-            model.first()
-            return true
-
-        case 119: // End
-            model.last()
-            return true
-
-        default:
-            break
+        case .leftArrow:
+            panOrNavigate(dx: 1) { navigateIssueBoundary(backward: rightArrowAdvances) }
+        case .rightArrow:
+            panOrNavigate(dx: -1) { navigateIssueBoundary(backward: !rightArrowAdvances) }
+        case .previousPage: panOrNavigate(dy: 1) { model.prev() }
+        case .nextPage: panOrNavigate(dy: -1) { model.next() }
+        case .spaceAdvance: model.next()
+        case .previousChapter: flashToast(model.prevChapter())
+        case .nextChapter: flashToast(model.nextChapter())
+        case .firstPage, .bookStart: model.first()
+        case .lastPage, .bookEnd: model.last()
+        case .chapterGrid: toggleChapterGrid()
+        case .chapterStart: model.firstOfChapter()
+        case .chapterEnd: model.lastOfChapter()
+        case .toggleChapter: flashToast(model.toggleChapter())
+        case .toggleCaption: toggleCaption()
+        case .toggleReadingRotation: flashToast(model.toggleReadingRotation())
+        case .toggleDefaultRotation: flashToast(model.toggleDefaultReadingRotation())
+        case .cycleFit: cycleFitMode()
+        case .zoomIn: zoomBy(1.25)
+        case .zoomOut: zoomBy(0.8)
+        case .showShortcuts:
+            withAnimation(.easeInOut(duration: 0.12)) { router.showShortcuts.toggle() }
         }
-
-        // Layout-aware printable shortcuts.
-        switch key {
-        case "t": // Chapter thumbnail grid
-            toggleChapterGrid()
-            return true
-
-        case "q": // Start of current chapter
-            model.firstOfChapter()
-            return true
-
-        case "w": // End of current chapter
-            model.lastOfChapter()
-            return true
-
-        case "o": // Start of the comic
-            model.first()
-            return true
-
-        case "c": // Toggle chapter
-            flashToast(model.toggleChapter())
-            return true
-
-        case "h": // Caption
-            toggleCaption()
-            return true
-
-        case "r": // Reading rotation
-            flashToast(shift ? model.toggleDefaultReadingRotation() : model.toggleReadingRotation())
-            return true
-
-        case "z": // Fit mode
-            cycleFitMode()
-            return true
-
-        case "+", "=": // Zoom in / keypad +
-            zoomBy(1.25)
-            return true
-
-        case "-": // Zoom out
-            zoomBy(0.8)
-            return true
-
-        case "p": // End of the comic
-            model.last()
-            return true
-
-        case "/": // Shift + / = help
-            if shift {
-                withAnimation(.easeInOut(duration: 0.12)) {
-                    router.showShortcuts.toggle()
-                }
-                return true
-            }
-            return false
-
-        default:
-            break
-        }
-
-        return false
+        return true
     }
 
 }

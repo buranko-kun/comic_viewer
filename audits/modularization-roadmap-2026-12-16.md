@@ -111,3 +111,8 @@ After phase 3, review the number of places touched by a reading-rule change, the
 - Moved `PluginComicOpener` out of the plugin development UI into its own app-level file. It is an opening workflow shared by Browse, Search and Collections, not part of plugin authoring tools.
 - Replaced `LibraryModel.shared` inside `AppRouter` with its injected `navigationLibrary` for reading-list page/chapter resolution, external-file lookup, reader refresh, and navigation refresh. This makes isolated-router behavior honor the instance passed to its initializer.
 - Downloaded-item matching now goes through the router's injected library. ReadingListSupport accepts an explicit LibraryModel, and Collections, reading-list chapter editing, and download bundle screens pass their environment instance. Added a regression proving saved-path lookup returns the supplied model's comic metadata. Focused navigation, collection-opening and injected-library tests pass 15/15. Existing route restoration, bundle return, adjacent-issue origin, and cancelled-open tests remain green. The full macOS suite passes 385 tests, 2 skipped, 0 failures.
+
+## Phase 5 progress — December 16, 2026
+
+- Extracted a pure `ReaderShortcut` resolver from `ContentView.handleKey`. It maps physical navigation/function keys, layout-aware printable shortcuts, shift rotation, and reading-direction-aware chapter arrows to explicit commands. The reader view handles command effects separately; number entry and chapter-grid-specific interception retain their existing priority.
+- Added mapping tests for RTL/LTR chapter arrows, page navigation, space, menu shortcut keys, shift rotation and unknown keys. Focused shortcut tests pass 2/2. Full macOS suite passes 387 tests, 2 skipped, 0 failures.
