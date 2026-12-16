@@ -26,6 +26,9 @@ jobs:
       - name: Test macOS app
         run: xcodebuild test -scheme ComicViewer -destination 'platform=macOS' -derivedDataPath build/ci
 
+      - name: Test iOS app
+        run: xcodebuild test -scheme ComicViewerMobile -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath build/ios-ci
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22.14.0'
