@@ -14,6 +14,7 @@ struct DownloadBundleRequest: Identifiable {
 struct DownloadBundleView: View {
     let bundle: DownloadBundleRequest
     @Environment(AppRouter.self) private var router
+    @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
     @State private var books: [Comic] = []
     @State private var loading = true
@@ -69,7 +70,7 @@ struct DownloadBundleView: View {
             }
             let urls = await withTaskCancellationHandler(operation: { await worker.value }, onCancel: { worker.cancel() })
             guard !Task.isCancelled else { return }
-            books = urls.map { ReadingListSupport.comic(at: $0.path) }
+            books = urls.map { ReadingListSupport.comic(at: $0.path, library: library) }
             loading = false
             if books.count == 1 {
                 router.openDownloadedChoice(books[0], in: bundle, reopenChooser: false)
@@ -82,6 +83,7 @@ struct DownloadBundleView: View {
 /// per-item cancel / retry / open-in-browser controls. Presented as a sheet from the Online view;
 /// downloads keep running whether or not it's open. Styled to match the app (black, white, red).
 struct DownloadsView: View {
+    @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
     private let dl = DownloadManager.shared
     @State private var destination = DownloadDestinationStore.shared
@@ -106,7 +108,7 @@ struct DownloadsView: View {
 
     private func refresh() {
         OfflineComicStore.shared.reload()
-        LibraryModel.shared.rescan()
+        library.rescan()
     }
 
     private var header: some View {

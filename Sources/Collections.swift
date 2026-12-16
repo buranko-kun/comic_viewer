@@ -127,6 +127,7 @@ struct RenameCollectionSheet: View {
 /// Browse and manage collections. Top level lists the collections; tapping one shows its items.
 struct CollectionsView: View {
     @Environment(AppRouter.self) private var router
+    @Environment(LibraryModel.self) private var library
     @Environment(\.undoManager) private var undoManager
     private let store = CollectionStore.shared
     @State private var savedRules = SavedSmartCollectionStore.shared
@@ -307,7 +308,7 @@ struct CollectionsView: View {
 
     private var topBarSubtitle: String {
         if let selectedSavedRule {
-            return "\(selectedSavedRule.comics(in: LibraryModel.shared).count) comics · \(selectedSavedRule.readState.title.lowercased())"
+            return "\(selectedSavedRule.comics(in: library).count) comics · \(selectedSavedRule.readState.title.lowercased())"
         }
         if let kind = router.selectedSmartCollection.flatMap(SmartCollectionKind.init(rawValue:)) { return kind.subtitle }
         if let current {
@@ -441,7 +442,7 @@ struct CollectionsView: View {
             Text("Smart Collections").font(.title3.weight(.semibold)).foregroundStyle(.white)
             LazyVGrid(columns: GridStyle.columns(width), alignment: .leading, spacing: GridStyle.rowSpacing) {
                 ForEach(savedRules.collections) { rule in
-                    let matches = rule.comics(in: LibraryModel.shared)
+                    let matches = rule.comics(in: library)
                     SavedSmartCollectionCard(collection: rule, comics: matches) {
                         router.selectedSmartCollection = "rule:" + rule.id
                     }
@@ -651,7 +652,7 @@ struct CollectionsView: View {
         opening = false
         switch item.kind {
         case .online:
-            if let url = DownloadManager.shared.downloadedURL(for: item, libraryComics: LibraryModel.shared.comics) {
+            if let url = router.downloadedURL(for: item) {
                 router.openDownloadedURL(url, title: item.title, origin: .collections)
                 return
             }
@@ -686,7 +687,7 @@ struct CollectionsView: View {
                 openError = "The local comic could not be found. It may have been moved or deleted. Restore the file or add its new location to this collection."
                 return
             }
-            router.openComic(ReadingListSupport.comic(at: p), origin: .collections)
+            router.openComic(ReadingListSupport.comic(at: p, library: library), origin: .collections)
         }
     }
 

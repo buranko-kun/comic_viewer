@@ -33,9 +33,10 @@ enum ReadingListSupport {
         }
     }
 
-    @MainActor static func comic(at path: String) -> Comic {
+    @MainActor static func comic(at path: String, library suppliedLibrary: LibraryModel? = nil) -> Comic {
+        let library = suppliedLibrary ?? .shared
         let url = URL(fileURLWithPath: path)
-        if let comic = LibraryModel.shared.comics.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { return comic }
+        if let comic = library.comics.first(where: { $0.url.standardizedFileURL == url.standardizedFileURL }) { return comic }
         let state = CentralStore.loadState(forKey: CentralStore.key(for: url))
         return Comic(url: url, series: url.deletingLastPathComponent().lastPathComponent,
                      isArchive: ArchiveExtractor.isArchive(url), coverURL: nil,

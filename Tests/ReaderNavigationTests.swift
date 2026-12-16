@@ -668,6 +668,22 @@ final class ReaderOriginContinuationTests: XCTestCase {
     }
 }
 
+@MainActor
+final class InjectedLibraryOpeningTests: XCTestCase {
+    func testReadingListPathResolutionUsesSuppliedLibraryInstance() {
+        let url = URL(fileURLWithPath: "/tmp/injected-library-opening/issue.cbz")
+        let expected = Comic(url: url, series: "Injected Series", isArchive: true, coverURL: nil,
+                             pageCount: 24, progress: ComicProgress(page: 7, count: 24),
+                             chapterCount: 2, metaTitle: "Injected metadata", tooltip: "Injected library fixture")
+        let isolatedLibrary = LibraryModel(rootFolders: [], initialComics: [expected])
+
+        let resolved = ReadingListSupport.comic(at: url.path, library: isolatedLibrary)
+
+        XCTAssertEqual(resolved, expected)
+        XCTAssertEqual(resolved.tooltip, "Injected library fixture")
+    }
+}
+
 final class ReaderNumberInputTests: XCTestCase {
     func testOneThenZeroFormsTenAndExtendsDeadline() {
         var input = ReaderNumberInput()

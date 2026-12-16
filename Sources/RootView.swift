@@ -379,8 +379,12 @@ final class AppRouter {
         if (try? url.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
             downloadBundle = DownloadBundleRequest(url: url, title: title, origin: origin, startIndex: startIndex)
         } else {
-            openComic(ReadingListSupport.comic(at: url.path), origin: origin, startIndex: startIndex)
+            openComic(ReadingListSupport.comic(at: url.path, library: navigationLibrary), origin: origin, startIndex: startIndex)
         }
+    }
+
+    func downloadedURL(for item: CollectionItem) -> URL? {
+        DownloadManager.shared.downloadedURL(for: item, libraryComics: navigationLibrary.comics)
     }
 
     func openDownloadedChoice(_ comic: Comic, in bundle: DownloadBundleRequest, reopenChooser: Bool = true) {
@@ -429,9 +433,9 @@ final class AppRouter {
         guard let entry = readingCollections.collection(collectionID)?.readingOrder?.first(where: { $0.id == entryID }),
               let path = entry.comicPath else { throw ReadingListSupport.Failure.unlinked }
         guard FileManager.default.fileExists(atPath: path) else { throw ReadingListSupport.Failure.missingFile }
-        let comic = ReadingListSupport.comic(at: path)
-        let pages = await LibraryModel.shared.readingListPages(of: comic)
-        let chapters = await LibraryModel.shared.resolveChapters(of: comic)
+        let comic = ReadingListSupport.comic(at: path, library: navigationLibrary)
+        let pages = await navigationLibrary.readingListPages(of: comic)
+        let chapters = await navigationLibrary.resolveChapters(of: comic)
         try Task.checkCancellation()
         guard token == readingListOpenToken else { return }
         let bounds = try ReadingListSupport.bounds(for: entry, pages: pages, chapterIndices: chapters.map(\.index))
@@ -606,7 +610,7 @@ final class AppRouter {
         rememberNavigation()
         leaveReadingList()
         readerComic = urls.first.flatMap { url in
-            LibraryModel.shared.comics.first { $0.url.standardizedFileURL == url.standardizedFileURL }
+            navigationLibrary.comics.first { $0.url.standardizedFileURL == url.standardizedFileURL }
         }
         readerOrigin = .home
         readerModel.open(urls: urls)
@@ -633,7 +637,7 @@ final class AppRouter {
     /// Return to the library, refreshing progress badges from the just-read comic.
     func showLibrary() {
         readerModel.flushCurrentState()
-        LibraryModel.shared.refreshForNavigation(comicKey: readerModel.currentComicKey, chapterCount: readerModel.chapterEntries.count)
+        navigationLibrary.refreshForNavigation(comicKey: readerModel.currentComicKey, chapterCount: readerModel.chapterEntries.count)
         route = .library
     }
 
@@ -702,7 +706,7 @@ final class AppRouter {
                     }
                 }
                 readerModel.flushCurrentState()
-                LibraryModel.shared.refreshForNavigation(comicKey: readerModel.currentComicKey, chapterCount: readerModel.chapterEntries.count)
+                navigationLibrary.refreshForNavigation(comicKey: readerModel.currentComicKey, chapterCount: readerModel.chapterEntries.count)
                 if let session = readingListSession {
                     leaveReadingList()
                     selectedComic = nil

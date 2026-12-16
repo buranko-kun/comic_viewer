@@ -271,7 +271,7 @@ private struct ReadingListEntryEditor: View {
             chapters = []
             guard let path = entry.comicPath else { loading = false; return }
             loading = true
-            let resolved = await library.resolveChapters(of: ReadingListSupport.comic(at: path))
+            let resolved = await library.resolveChapters(of: ReadingListSupport.comic(at: path, library: library))
             guard !Task.isCancelled else { return }
             chapters = resolved
             loading = false
