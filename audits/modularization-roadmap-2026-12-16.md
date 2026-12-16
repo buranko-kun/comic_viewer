@@ -114,5 +114,5 @@ After phase 3, review the number of places touched by a reading-rule change, the
 
 ## Phase 5 progress — December 16, 2026
 
-- Extracted a pure `ReaderShortcut` resolver from `ContentView.handleKey`. It maps physical navigation/function keys, layout-aware printable shortcuts, shift rotation, and reading-direction-aware chapter arrows to explicit commands. The reader view handles command effects separately; number entry and chapter-grid-specific interception retain their existing priority.
+- Extracted a pure `ReaderShortcut` resolver from `ContentView.handleKey`. It maps physical navigation/function keys, layout-aware printable shortcuts, shift rotation, and reading-direction-aware chapter arrows to explicit commands. The reader view executes resolved commands through `executeReaderCommand`; keyboard and context-menu actions for navigation, chapters, rotation, zoom, captions, and chapter-grid access now call the same executor. Number entry and chapter-grid-specific interception retain their existing priority.
 - Added mapping tests for RTL/LTR chapter arrows, page navigation, space, menu shortcut keys, shift rotation and unknown keys. Focused shortcut tests pass 2/2. Full macOS suite passes 387 tests, 2 skipped, 0 failures.

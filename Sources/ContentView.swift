@@ -291,22 +291,22 @@ struct ContentView: View {
                 flashToast(model.copyCurrentPage() ? "Page copied" : "Wait for the page to finish loading")
             },
             ReaderMenuItem(model.isCurrentChapter ? "Remove chapter marker" : "Mark chapter start",
-                key: "c", enabled: ready) { flashToast(model.toggleChapter()) },
+                key: "c", enabled: ready) { executeReaderCommand(.toggleChapter) },
             ReaderMenuItem("Chapter thumbnails", key: "t", enabled: ready && !model.chapterEntries.isEmpty) {
-                toggleChapterGrid()
+                executeReaderCommand(.chapterGrid)
             },
             .separator,
             ReaderMenuItem("Go to", enabled: ready, children: [
-                ReaderMenuItem("Previous page", key: .upArrow) { model.prev() },
-                ReaderMenuItem("Next page", key: .downArrow) { model.next() },
+                ReaderMenuItem("Previous page", key: .upArrow) { executeReaderCommand(.previousPage) },
+                ReaderMenuItem("Next page", key: .downArrow) { executeReaderCommand(.nextPage) },
                 .separator,
-                ReaderMenuItem("Start of book", key: "o") { model.first() },
-                ReaderMenuItem("End of book", key: "p") { model.last() },
+                ReaderMenuItem("Start of book", key: "o") { executeReaderCommand(.bookStart) },
+                ReaderMenuItem("End of book", key: "p") { executeReaderCommand(.bookEnd) },
                 .separator,
-                ReaderMenuItem("Start of chapter", key: "q") { model.firstOfChapter() },
-                ReaderMenuItem("End of chapter", key: "w") { model.lastOfChapter() },
-                ReaderMenuItem("Previous chapter", key: .upArrow, modifiers: .shift) { flashToast(model.prevChapter()) },
-                ReaderMenuItem("Next chapter", key: .downArrow, modifiers: .shift) { flashToast(model.nextChapter()) }
+                ReaderMenuItem("Start of chapter", key: "q") { executeReaderCommand(.chapterStart) },
+                ReaderMenuItem("End of chapter", key: "w") { executeReaderCommand(.chapterEnd) },
+                ReaderMenuItem("Previous chapter", key: .upArrow, modifiers: .shift) { executeReaderCommand(.previousChapter) },
+                ReaderMenuItem("Next chapter", key: .downArrow, modifiers: .shift) { executeReaderCommand(.nextChapter) }
             ]),
             ReaderMenuItem("Reading mode", children: ReaderSettings.ReadingLayout.allCases.map { mode in
                 ReaderMenuItem(mode.label, isOn: readerSettings.readingLayout == mode) { readerSettings.readingLayout = mode }
@@ -326,9 +326,9 @@ struct ContentView: View {
                     }
                 },
             ReaderMenuItem(model.readingPortrait ? "Rotate to horizontal" : "Rotate to vertical",
-                key: "r", enabled: paged) { flashToast(model.toggleReadingRotation()) },
+                key: "r", enabled: paged) { executeReaderCommand(.toggleReadingRotation) },
             ReaderMenuItem("Default rotation: \(readerSettings.defaultView.label)",
-                key: "r", modifiers: .shift, enabled: ready) { flashToast(model.toggleDefaultReadingRotation()) },
+                key: "r", modifiers: .shift, enabled: ready) { executeReaderCommand(.toggleDefaultRotation) },
             ReaderMenuItem("Fit and zoom", enabled: paged, children:
                 FitMode.allCases.map { mode in
                     ReaderMenuItem(mode.label, isOn: fitMode == mode) {
@@ -337,15 +337,15 @@ struct ContentView: View {
                     }
                 } + [
                     .separator,
-                    ReaderMenuItem("Zoom in", key: "+") { zoomBy(1.25) },
-                    ReaderMenuItem("Zoom out", key: "-") { zoomBy(0.8) },
+                    ReaderMenuItem("Zoom in", key: "+") { executeReaderCommand(.zoomIn) },
+                    ReaderMenuItem("Zoom out", key: "-") { executeReaderCommand(.zoomOut) },
                     ReaderMenuItem("Reset zoom") { applyFitMode(container: containerSize, animated: true) }
                 ]),
             ReaderMenuItem("Display", children: [
                 ReaderMenuItem("Show progress bar", isOn: readerSettings.showProgressBar) { readerSettings.showProgressBar.toggle() },
                 ReaderMenuItem("Show chapter markers", isOn: readerSettings.showChapterMarkers) { readerSettings.showChapterMarkers.toggle() },
                 ReaderMenuItem("Show clock", isOn: showClock) { showClock.toggle() },
-                ReaderMenuItem("Show page number", key: "h", isOn: captionEnabled) { toggleCaption() },
+                ReaderMenuItem("Show page number", key: "h", isOn: captionEnabled) { executeReaderCommand(.toggleCaption) },
                 .separator,
                 ReaderMenuItem("Progress scope", children: ReaderSettings.TimelineScope.allCases.map { scope in
                     ReaderMenuItem(scope.label, isOn: readerSettings.timelineScope == scope) { readerSettings.timelineScope = scope }
@@ -1587,6 +1587,41 @@ struct ContentView: View {
 
     // MARK: Keys
 
+    private func executeReaderCommand(_ command: ReaderShortcutCommand, pan: Bool = false) {
+        let rightArrowAdvances = readerSettings.readingDirection.rightArrowAdvances
+        switch command {
+        case .escape:
+            if router.showShortcuts {
+                withAnimation(.easeInOut(duration: 0.12)) { router.showShortcuts = false }
+            } else { router.escapeBack() }
+        case .leftArrow:
+            panOrNavigate(dx: 1) { navigateIssueBoundary(backward: rightArrowAdvances) }
+        case .rightArrow:
+            panOrNavigate(dx: -1) { navigateIssueBoundary(backward: !rightArrowAdvances) }
+        case .previousPage:
+            if pan { panOrNavigate(dy: 1) { model.prev() } } else { model.prev() }
+        case .nextPage:
+            if pan { panOrNavigate(dy: -1) { model.next() } } else { model.next() }
+        case .spaceAdvance: model.next()
+        case .previousChapter: flashToast(model.prevChapter())
+        case .nextChapter: flashToast(model.nextChapter())
+        case .firstPage, .bookStart: model.first()
+        case .lastPage, .bookEnd: model.last()
+        case .chapterGrid: toggleChapterGrid()
+        case .chapterStart: model.firstOfChapter()
+        case .chapterEnd: model.lastOfChapter()
+        case .toggleChapter: flashToast(model.toggleChapter())
+        case .toggleCaption: toggleCaption()
+        case .toggleReadingRotation: flashToast(model.toggleReadingRotation())
+        case .toggleDefaultRotation: flashToast(model.toggleDefaultReadingRotation())
+        case .cycleFit: cycleFitMode()
+        case .zoomIn: zoomBy(1.25)
+        case .zoomOut: zoomBy(0.8)
+        case .showShortcuts:
+            withAnimation(.easeInOut(duration: 0.12)) { router.showShortcuts.toggle() }
+        }
+    }
+
     /// Handles navigation and reader shortcuts. Printable shortcuts use the actual characters
     /// where possible so they are less dependent on physical key positions / keyboard layout.
     private func handleKey(_ event: NSEvent) -> Bool {
@@ -1663,40 +1698,11 @@ struct ContentView: View {
             cancelNumberInput()
         }
 
-        // Resolve key meaning independently of reader effects; menus retain their own shared actions.
+        // Resolve key meaning independently of reader effects; menus use this same executor.
         let rightArrowAdvances = readerSettings.readingDirection.rightArrowAdvances
         guard let command = ReaderShortcut.command(keyCode: event.keyCode, character: key, shift: shift,
                                                    rightArrowAdvances: rightArrowAdvances) else { return false }
-        switch command {
-        case .escape:
-            if router.showShortcuts {
-                withAnimation(.easeInOut(duration: 0.12)) { router.showShortcuts = false }
-            } else { router.escapeBack() }
-            return true
-        case .leftArrow:
-            panOrNavigate(dx: 1) { navigateIssueBoundary(backward: rightArrowAdvances) }
-        case .rightArrow:
-            panOrNavigate(dx: -1) { navigateIssueBoundary(backward: !rightArrowAdvances) }
-        case .previousPage: panOrNavigate(dy: 1) { model.prev() }
-        case .nextPage: panOrNavigate(dy: -1) { model.next() }
-        case .spaceAdvance: model.next()
-        case .previousChapter: flashToast(model.prevChapter())
-        case .nextChapter: flashToast(model.nextChapter())
-        case .firstPage, .bookStart: model.first()
-        case .lastPage, .bookEnd: model.last()
-        case .chapterGrid: toggleChapterGrid()
-        case .chapterStart: model.firstOfChapter()
-        case .chapterEnd: model.lastOfChapter()
-        case .toggleChapter: flashToast(model.toggleChapter())
-        case .toggleCaption: toggleCaption()
-        case .toggleReadingRotation: flashToast(model.toggleReadingRotation())
-        case .toggleDefaultRotation: flashToast(model.toggleDefaultReadingRotation())
-        case .cycleFit: cycleFitMode()
-        case .zoomIn: zoomBy(1.25)
-        case .zoomOut: zoomBy(0.8)
-        case .showShortcuts:
-            withAnimation(.easeInOut(duration: 0.12)) { router.showShortcuts.toggle() }
-        }
+        executeReaderCommand(command, pan: true)
         return true
     }
 
