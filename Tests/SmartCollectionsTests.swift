@@ -226,6 +226,54 @@ final class HomeRecommendationTests: XCTestCase {
         XCTAssertNil(store.persistenceError)
     }
 
+    @MainActor
+    func testOneReadingStatusDrivesSmartFiltersAndHomeRules() async throws {
+        let examples: [(String, Int?, Int, ReadingStatus)] = [
+            ("No progress", nil, 0, .unread),
+            ("Unknown first page", 1, 0, .unread),
+            ("Known first page", 1, 10, .unread),
+            ("Unknown started", 2, 0, .inProgress),
+            ("Known started", 2, 10, .inProgress),
+            ("One page", 1, 1, .completed),
+            ("Finished", 10, 10, .completed),
+            ("Past end", 11, 10, .completed)
+        ]
+        let fixtureID = UUID().uuidString
+        let comics = examples.map { title, page, count, _ in
+            comic("\(fixtureID)/\(title)/Issue.cbz", page: page, count: count)
+        }
+        let stateFiles = comics.map { CentralStore.stateURL(for: $0.readingKey) }
+        defer { for file in stateFiles { try? FileManager.default.removeItem(at: file) } }
+        try FileManager.default.createDirectory(at: CentralStore.stateDir, withIntermediateDirectories: true)
+        for (example, comic) in zip(examples, comics) {
+            guard let page = example.1 else { continue }
+            var state = ComicState()
+            state.lastIndex = page - 1
+            state.pageCount = example.2
+            state.path = comic.readingKey
+            try JSONEncoder().encode(state).write(to: CentralStore.stateURL(for: comic.readingKey), options: .atomic)
+        }
+        let library = LibraryModel(rootFolders: [], initialComics: comics)
+        await library.refreshHomeSnapshot()
+
+        for (example, comic) in zip(examples, comics) {
+            let expected = example.3
+            XCTAssertEqual(ReadingStatus.of(comic.progress), expected, example.0)
+            XCTAssertEqual(HomeRecommendations.unread(comic), expected == .unread, example.0)
+            XCTAssertEqual(HomeRecommendations.completed(comic), expected == .completed, example.0)
+        }
+        let unread = SavedSmartCollection(name: "Unread", readState: .unread).comics(in: library)
+        let inProgress = SavedSmartCollection(name: "In Progress", readState: .inProgress).comics(in: library)
+        let completed = SavedSmartCollection(name: "Completed", readState: .completed).comics(in: library)
+        XCTAssertEqual(Set(unread.map(\.id)), Set(comics.filter { ReadingStatus.of($0.progress) == .unread }.map(\.id)))
+        XCTAssertEqual(Set(inProgress.map(\.id)), Set(comics.filter { ReadingStatus.of($0.progress) == .inProgress }.map(\.id)))
+        XCTAssertEqual(Set(completed.map(\.id)), Set(comics.filter { ReadingStatus.of($0.progress) == .completed }.map(\.id)))
+        let homeUnread = library.homeSnapshot?.shelves.first { $0.kind == .unread }?.comics ?? []
+        XCTAssertEqual(Set(homeUnread.map(\.id)), Set(unread.map(\.id)))
+        XCTAssertEqual(Set(SmartCollectionKind.unread.comics(in: library).map(\.id)), Set(unread.map(\.id)))
+        XCTAssertEqual(Set(SmartCollectionKind.completed.comics(in: library).map(\.id)), Set(completed.map(\.id)))
+    }
+
     func testUpNextUsesNaturalOrderAndSkipsFinishedOrActiveSeries() {
         let first = comic("Series/Issue 1.cbz", page: 20)
         let second = comic("Series/Issue 2.cbz", page: 20)

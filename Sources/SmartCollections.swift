@@ -31,15 +31,9 @@ struct SavedSmartCollection: Identifiable, Codable, Hashable {
                 && !(comic.tooltip?.localizedStandardContains(term) ?? false) { return false }
             switch readState {
             case .any: return true
-            case .unread:
-                guard let progress = comic.progress else { return true }
-                return progress.count <= 0 || progress.page <= 1
-            case .inProgress:
-                guard let progress = comic.progress, progress.page > 1 else { return false }
-                return progress.count <= 0 || progress.page < progress.count
-            case .completed:
-                guard let progress = comic.progress, progress.count > 0 else { return false }
-                return progress.page >= progress.count
+            case .unread: return ReadingStatus.of(comic.progress) == .unread
+            case .inProgress: return ReadingStatus.of(comic.progress) == .inProgress
+            case .completed: return ReadingStatus.of(comic.progress) == .completed
             }
         }.sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
@@ -330,18 +324,12 @@ enum SmartCollectionKind: String, CaseIterable, Identifiable, Sendable {
 
         case .unread:
             return visible(local
-                .filter { comic in
-                    guard let progress = comic.progress else { return true }
-                    return progress.count <= 0 || progress.page <= 1
-                }
+                .filter { ReadingStatus.of($0.progress) == .unread }
                 .sorted(by: titleSort))
 
         case .completed:
             return visible(local
-                .filter { comic in
-                    guard let progress = comic.progress, progress.count > 0 else { return false }
-                    return progress.page >= progress.count
-                }
+                .filter { ReadingStatus.of($0.progress) == .completed }
                 .sorted(by: titleSort))
 
         case .withChapters:
@@ -755,8 +743,8 @@ enum HomeSnapshotBuilder {
             case .continueReading:
                 records = Array(reading.filter { guard let p = $0.comic.progress else { return false }; return p.count > 0 && p.page >= 3 && p.page < p.count }.prefix(15))
             case .recentlyRead: records = Array(reading.filter { $0.readAt != nil }.prefix(20))
-            case .unread: records = local.filter { guard let p = $0.comic.progress else { return true }; return p.count <= 0 || p.page <= 1 }
-            case .completed: records = local.filter { guard let p = $0.comic.progress else { return false }; return p.count > 0 && p.page >= p.count }
+            case .unread: records = local.filter { ReadingStatus.of($0.comic.progress) == .unread }
+            case .completed: records = local.filter { ReadingStatus.of($0.comic.progress) == .completed }
             case .withChapters: records = local.filter { $0.comic.chapterCount > 0 }
             case .recentlyAdded: records = added
             case .offline: records = offlineRecords.sorted(by: byTitle)
@@ -858,11 +846,11 @@ struct RecentlyAddedCard: View {
 // Home recommendations use prepared reading state and never perform file I/O.
 enum HomeRecommendations {
     static func completed(_ comic: Comic) -> Bool {
-        comic.progress.map { $0.count > 0 && $0.page >= $0.count } ?? false
+        ReadingStatus.of(comic.progress) == .completed
     }
 
     static func unread(_ comic: Comic) -> Bool {
-        comic.progress.map { $0.page <= 1 && !completed(comic) } ?? true
+        ReadingStatus.of(comic.progress) == .unread
     }
 
     static func upNext(_ comics: [Comic], roots: [URL], readDates: [String: Date]) -> [Comic] {

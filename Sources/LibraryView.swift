@@ -401,13 +401,11 @@ struct LibraryView: View {
             case .all:
                 return true
             case .unread:
-                return comic.progress.map { $0.count <= 0 || $0.page <= 1 } ?? true
+                return ReadingStatus.of(comic.progress) == .unread
             case .inProgress:
-                guard let progress = comic.progress else { return false }
-                return progress.count > 0 && progress.page > 1 && progress.page < progress.count
+                return ReadingStatus.of(comic.progress) == .inProgress
             case .completed:
-                guard let progress = comic.progress, progress.count > 0 else { return false }
-                return progress.page >= progress.count
+                return ReadingStatus.of(comic.progress) == .completed
             case .hasChapters:
                 return comic.chapterCount > 0
             case .available:
@@ -525,10 +523,10 @@ struct LibraryView: View {
     }
 
     private func seriesHeader(_ issues: [Comic]) -> some View {
-        let completed = issues.filter { $0.progress.map { $0.count > 0 && $0.page >= $0.count } ?? false }.count
+        let completed = issues.filter { ReadingStatus.of($0.progress) == .completed }.count
         let ordered = issues.sorted { $0.url.lastPathComponent.localizedStandardCompare($1.url.lastPathComponent) == .orderedAscending }
-        let target = ordered.first { $0.progress.map { $0.page > 1 && $0.page < $0.count } ?? false }
-            ?? ordered.first { $0.progress.map { $0.count <= 0 || $0.page < $0.count } ?? true }
+        let target = ordered.first { ReadingStatus.of($0.progress) == .inProgress }
+            ?? ordered.first { ReadingStatus.of($0.progress) == .unread }
         return HStack(spacing: 20) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("\(issues.count) issues · \(completed) completed").font(.subheadline).foregroundStyle(.secondary)
@@ -1299,7 +1297,7 @@ private struct CoverCell: View {
                     }
                 }
                 .overlay(alignment: .topTrailing) {
-                    if let progress = comic.progress, progress.count > 0, progress.page >= progress.count {
+                    if ReadingStatus.of(comic.progress) == .completed {
                         CardCornerBadge(symbol: "checkmark", foreground: .white, background: .green)
                             .padding(GridStyle.badgeInset)
                             .accessibilityLabel("Completed")
@@ -2006,7 +2004,7 @@ private enum LibrarySeriesStatus {
         let path = folder.standardizedFileURL.path
         let members = comics.filter { $0.url.standardizedFileURL.deletingLastPathComponent().path == path }
         guard members.count > 1 else { return nil }
-        let completed = members.filter { $0.progress.map { $0.count > 0 && $0.page >= $0.count } ?? false }.count
+        let completed = members.filter { ReadingStatus.of($0.progress) == .completed }.count
         return (completed, members.count)
     }
 }
@@ -2016,7 +2014,7 @@ private struct LibrarySeriesCard: View {
     let issues: [Comic]
     let cache: ThumbnailCache
     let action: () -> Void
-    private var completed: Int { issues.filter { $0.progress.map { $0.count > 0 && $0.page >= $0.count } ?? false }.count }
+    private var completed: Int { issues.filter { ReadingStatus.of($0.progress) == .completed }.count }
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
