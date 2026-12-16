@@ -822,6 +822,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
+    @State private var collectionStore = CollectionStore.shared
     @State private var appKeyMonitor = KeyMonitor()
     @State private var cursorHider = CursorAutohider()
     /// Covers the first-frame layout (small window + placeholder cover icons) until the window
@@ -869,6 +870,14 @@ struct RootView: View {
         .focusedSceneValue(\.sectionRefresh, SectionRefreshAction {
             NotificationCenter.default.post(name: .refreshCurrentSection, object: nil)
         })
+        .alert("Collection storage issue", isPresented: Binding(
+            get: { collectionStore.persistenceError != nil },
+            set: { if !$0 { collectionStore.clearPersistenceError() } }
+        )) {
+            Button("OK", role: .cancel) { collectionStore.clearPersistenceError() }
+        } message: {
+            Text(collectionStore.persistenceError ?? "")
+        }
         .sheet(item: Bindable(router).downloadBundle) { bundle in
             DownloadBundleView(bundle: bundle)
                 .environment(router)

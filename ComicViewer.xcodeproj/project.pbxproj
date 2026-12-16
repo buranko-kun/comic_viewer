@@ -130,6 +130,7 @@
 		E71BCFA996A600A82F39DCEE /* OPDSServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9779A8F80C565F85E4322FA /* OPDSServer.swift */; };
 		E7768B53F01683935A51A37F /* ReaderSessionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D5C55A4F2C467EBF9CBA706 /* ReaderSessionTests.swift */; };
 		E939A03B78CEA851F44197D2 /* Orientation.swift in Sources */ = {isa = PBXBuildFile; fileRef = C70946B8D1BFF5509BBE87C5 /* Orientation.swift */; };
+		E93E3AC3BD986C1953002F49 /* CollectionPersistence.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD9CC10DB4B5536D984C1C49 /* CollectionPersistence.swift */; };
 		EA8F35DBBF673E4382C073E3 /* ComicServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1145BC5DD1615763404755D3 /* ComicServer.swift */; };
 		EB4F4A6431DA2A573DF8A18F /* PluginResourceRequest.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A54439DBB29789CD96D3952 /* PluginResourceRequest.swift */; };
 		EC1837A85EE86927EB7CC541 /* AppNotice.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4008CD002829C877B7578D74 /* AppNotice.swift */; };
@@ -281,6 +282,7 @@
 		B976B59A28A99771F721066D /* SupportedTypes.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupportedTypes.swift; sourceTree = "<group>"; };
 		BAA5D750872E75503CAB117C /* DownloadDestination.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadDestination.swift; sourceTree = "<group>"; };
 		BB03D3A6C7AD9CC9FE3064B2 /* TorrentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentsView.swift; sourceTree = "<group>"; };
+		BD9CC10DB4B5536D984C1C49 /* CollectionPersistence.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CollectionPersistence.swift; sourceTree = "<group>"; };
 		C006D7867F2D5A966B67F432 /* AppModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppModel.swift; sourceTree = "<group>"; };
 		C0C46D236820EA40732A1FAC /* TorrentManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentManager.swift; sourceTree = "<group>"; };
 		C2A2780901CB7B717E3FC711 /* CatalogProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogProvider.swift; sourceTree = "<group>"; };
@@ -315,7 +317,7 @@
 		FE0E769CFCA2A4C339E4317A /* Comic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Comic.swift; sourceTree = "<group>"; };
 		FE65BD1C80A73396EFB314F1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		FFFCCEFC1E24986A29519AA4 /* RemoteCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCatalog.swift; sourceTree = "<group>"; };
-		"TEMP_1F1814F8-0CB2-455B-B8EB-D4BAED317F6E" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		"TEMP_20CE9999-A55B-4B5A-A56A-B46120384448" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -375,6 +377,7 @@
 				D51A54FCC7298BD85AD8B3C6 /* ChapterTest.swift */,
 				D3CF074546475921A8A80E51 /* CollectionCoverViews.swift */,
 				CC02336EDE2C3683B01F9C3A /* CollectionModels.swift */,
+				BD9CC10DB4B5536D984C1C49 /* CollectionPersistence.swift */,
 				7846955F404DC089B99B6490 /* Collections.swift */,
 				17754E9E5FC0C59E2388D238 /* CollectionStore.swift */,
 				FE0E769CFCA2A4C339E4317A /* Comic.swift */,
@@ -531,10 +534,10 @@
 			path = Tests;
 			sourceTree = "<group>";
 		};
-		"TEMP_3116538B-1F9D-459F-8671-E9D10C98EC36" /* comic_viewer */ = {
+		"TEMP_969E837A-4891-4F0F-B05A-A1AE0D9948BA" /* comic_viewer */ = {
 			isa = PBXGroup;
 			children = (
-				"TEMP_1F1814F8-0CB2-455B-B8EB-D4BAED317F6E" /* Signing.xcconfig */,
+				"TEMP_20CE9999-A55B-4B5A-A56A-B46120384448" /* Signing.xcconfig */,
 			);
 			path = comic_viewer;
 			sourceTree = "<group>";
@@ -720,6 +723,7 @@
 				2623E9A8E877DDD8A9C7EB16 /* ChapterTest.swift in Sources */,
 				0D6CF1CF61A9B0F3369D161B /* CollectionCoverViews.swift in Sources */,
 				4705ECF26086C2B0BCAF18BC /* CollectionModels.swift in Sources */,
+				E93E3AC3BD986C1953002F49 /* CollectionPersistence.swift in Sources */,
 				6BCE1BABBD865FA987B91F44 /* CollectionStore.swift in Sources */,
 				77DEF7C22DB892BDAC879B02 /* Collections.swift in Sources */,
 				5CC4F06943EA6D81E7087E02 /* Comic.swift in Sources */,
@@ -878,7 +882,7 @@
 /* Begin XCBuildConfiguration section */
 		09DDE008330E267E1E949299 /* Release */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_1F1814F8-0CB2-455B-B8EB-D4BAED317F6E" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_20CE9999-A55B-4B5A-A56A-B46120384448" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;
@@ -977,7 +981,7 @@
 		};
 		410AE7311CC2EA0BCC1C989E /* Debug */ = {
 			isa = XCBuildConfiguration;
-			baseConfigurationReference = "TEMP_1F1814F8-0CB2-455B-B8EB-D4BAED317F6E" /* Signing.xcconfig */;
+			baseConfigurationReference = "TEMP_20CE9999-A55B-4B5A-A56A-B46120384448" /* Signing.xcconfig */;
 			buildSettings = {
 				ALWAYS_SEARCH_USER_PATHS = NO;
 				CLANG_ANALYZER_NONNULL = YES;

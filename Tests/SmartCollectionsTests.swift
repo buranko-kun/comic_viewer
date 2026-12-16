@@ -206,6 +206,26 @@ final class HomeRecommendationTests: XCTestCase {
               chapterCount: 0, metaTitle: nil, tooltip: nil)
     }
 
+    @MainActor
+    func testCorruptCollectionFileDoesNotHideLastKnownGoodCollections() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CollectionStore(directory: root)
+        let id = store.create(name: "Favorites")
+        let damagedFile = root.appendingPathComponent("damaged.json")
+        try Data("not valid JSON".utf8).write(to: damagedFile)
+
+        store.reloadFromDisk()
+
+        XCTAssertEqual(store.collections.map(\.id), [id])
+        XCTAssertTrue(store.persistenceError?.contains("damaged.json") == true)
+
+        try FileManager.default.removeItem(at: damagedFile)
+        store.reloadFromDisk()
+        XCTAssertEqual(store.collections.map(\.id), [id])
+        XCTAssertNil(store.persistenceError)
+    }
+
     func testUpNextUsesNaturalOrderAndSkipsFinishedOrActiveSeries() {
         let first = comic("Series/Issue 1.cbz", page: 20)
         let second = comic("Series/Issue 2.cbz", page: 20)
@@ -308,13 +328,17 @@ final class HomeRecommendationTests: XCTestCase {
         let originalCollection = Collection(name: "Legacy Favorites")
         try JSONEncoder().encode([originalCollection]).write(to: legacy)
 
-        _ = CollectionStore(directory: blockedDirectory, legacyFile: legacy)
+        let failedMigration = CollectionStore(directory: blockedDirectory, legacyFile: legacy)
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.path), "Failed migration must preserve its source")
+        XCTAssertNotNil(failedMigration.persistenceError, "A failed migration must be reported even when existing files load")
 
         try FileManager.default.removeItem(at: blockedDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var alreadyMigrated = originalCollection
+        alreadyMigrated.name = "Edited after partial migration"
+        try JSONEncoder().encode(alreadyMigrated).write(to: directory.appendingPathComponent(alreadyMigrated.id + ".json"))
         let migrated = CollectionStore(directory: directory, legacyFile: legacy)
-        XCTAssertEqual(migrated.collection(originalCollection.id)?.name, "Legacy Favorites")
+        XCTAssertEqual(migrated.collection(originalCollection.id)?.name, "Edited after partial migration")
         XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.appendingPathExtension("migrated").path))
     }

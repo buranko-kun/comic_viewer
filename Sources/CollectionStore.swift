@@ -13,19 +13,22 @@ final class CollectionStore {
     private(set) var revision = 0
     private(set) var collections: [Collection] = [] { didSet { revision &+= 1 } }
 
-    private var dir: URL { directoryOverride ?? CentralStore.baseDir.appendingPathComponent("collections", isDirectory: true) }
-    private let legacyFileOverride: URL?
-    private var legacyURL: URL { legacyFileOverride ?? CentralStore.baseDir.appendingPathComponent("collections.json") }
-    private func fileURL(_ id: String) -> URL { dir.appendingPathComponent(id + ".json") }
+    private let persistence: CollectionPersistence
 
     private var watcher: DirectoryWatcher?
-    private let directoryOverride: URL?
+    private var dir: URL { persistence.directory }
 
     init(directory: URL? = nil, legacyFile: URL? = nil) {
-        directoryOverride = directory
-        legacyFileOverride = legacyFile
-        if directory == nil || legacyFile != nil { migrateLegacy() }
+        persistence = CollectionPersistence(directory: directory, legacyFile: legacyFile)
+        var migrationError: String?
+        if directory == nil || legacyFile != nil {
+            do { try persistence.migrateLegacyIfPresent() }
+            catch { migrationError = error.localizedDescription }
+        }
         reloadFromDisk()
+        // A successful read of existing collection files does not mean a failed migration was
+        // completed. Keep that failure visible so the preserved legacy file is not overlooked.
+        if let migrationError { persistenceError = migrationError }
         watcher = DirectoryWatcher(path: dir.path) { [weak self] in
             MainActor.assumeIsolated { self?.reloadFromDisk() }
         }
@@ -34,52 +37,23 @@ final class CollectionStore {
 
     // MARK: - Disk
 
-    /// One-time: split an old single `collections.json` into per-collection files, then retire it.
-    private func migrateLegacy() {
-        let fm = FileManager.default
-        guard let data = try? Data(contentsOf: legacyURL),
-              let cols = try? JSONDecoder().decode([Collection].self, from: data) else { return }
-        do {
-            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
-            for collection in cols {
-                try writeFile(collection)
-                let saved = try Data(contentsOf: fileURL(collection.id))
-                let decoded = try JSONDecoder().decode(Collection.self, from: saved)
-                guard decoded == collection else { throw CocoaError(.fileReadCorruptFile) }
-            }
-            let retired = legacyURL.appendingPathExtension("migrated")
-            try? fm.removeItem(at: retired)
-            try fm.moveItem(at: legacyURL, to: retired)
-        } catch {
-            // Keep the source file intact so the migration can be retried on the next launch.
-        }
-    }
-
     /// Load every `<id>.json` from the directory (ordered by creation). Only updates the published
     /// array when the on-disk set actually differs, so the watcher can't loop on our own writes.
     func reloadFromDisk() {
-        let fm = FileManager.default
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        let files = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
-        var loaded: [Collection] = []
-        for f in files where f.pathExtension == "json" {
-            if let data = try? Data(contentsOf: f),
-               let c = try? JSONDecoder().decode(Collection.self, from: data) {
-                loaded.append(c)
-            }
+        var loaded: [Collection]
+        do { loaded = try persistence.loadCollections() }
+        catch {
+            // Keep the last known good in-memory set; one damaged file must not make
+            // otherwise healthy collections disappear while watching the directory.
+            persistenceError = error.localizedDescription
+            return
         }
         loaded.sort {
             if $0.isWhatsNew != $1.isWhatsNew { return $0.isWhatsNew }
             return $0.created < $1.created
         }
         if loaded != collections { collections = loaded }
-    }
-
-    private func writeFile(_ c: Collection) throws {
-        CentralStore.ensureDirs()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let data = try JSONEncoder().encode(c)
-        try data.write(to: fileURL(c.id), options: .atomic)
+        persistenceError = nil
     }
 
     private(set) var persistenceError: String?
@@ -89,7 +63,7 @@ final class CollectionStore {
     @discardableResult
     private func commit(_ updated: Collection, at index: Int) -> Bool {
         do {
-            try writeFile(updated)
+            try persistence.write(updated)
             collections[index] = updated
             persistenceError = nil
             return true
@@ -101,7 +75,7 @@ final class CollectionStore {
 
     private func commitThrowing(_ updated: Collection, at index: Int) throws {
         do {
-            try writeFile(updated)
+            try persistence.write(updated)
             collections[index] = updated
             persistenceError = nil
         } catch {
@@ -117,7 +91,7 @@ final class CollectionStore {
         var c = Collection(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled" : name)
         c.items = items
         do {
-            try writeFile(c)
+            try persistence.write(c)
             collections.append(c)
             persistenceError = nil
             return c.id
@@ -160,7 +134,7 @@ final class CollectionStore {
     func delete(_ id: String) {
         guard idx(id) != nil else { return }
         do {
-            try FileManager.default.removeItem(at: fileURL(id))
+            try persistence.delete(id: id)
             collections.removeAll { $0.id == id }
             persistenceError = nil
         } catch {
@@ -284,17 +258,14 @@ final class CollectionStore {
                 updated[i].readingOrder = entries
             }
         }
-        var written: [Collection] = []
         do {
-            for (old, new) in zip(collections, updated) where old != new {
-                try JSONEncoder().encode(new).write(to: fileURL(new.id), options: .atomic)
-                written.append(old)
-            }
+            try persistence.relocate(from: collections, to: updated)
         } catch {
-            for old in written { try? JSONEncoder().encode(old).write(to: fileURL(old.id), options: .atomic) }
+            persistenceError = error.localizedDescription
             throw error
         }
         collections = updated
+        persistenceError = nil
     }
 
     private func idx(_ id: String) -> Int? { collections.firstIndex { $0.id == id } }

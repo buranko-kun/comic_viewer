@@ -455,10 +455,10 @@ struct CollectionsView: View {
         .sheet(item: $editingSmartRule) { rule in
             SmartCollectionRuleSheet(existing: rule) { savedRules.save($0) }
         }
-        .alert(store.persistenceError == nil ? openErrorTitle : "Couldn’t save collection", isPresented: Binding(get: {
-            openError != nil || store.persistenceError != nil
+        .alert(openErrorTitle, isPresented: Binding(get: {
+            openError != nil
         }, set: {
-            if !$0 { openError = nil; failedItem = nil; store.clearPersistenceError() }
+            if !$0 { openError = nil; failedItem = nil }
         })) {
             if SourceErrorPresentation(openError ?? "").statusCode == 403,
                let item = failedItem,
@@ -467,7 +467,7 @@ struct CollectionsView: View {
                 Button("Open source browser") { recover(plugin, retrying: item) }
             }
             Button("OK", role: .cancel) { openError = nil; failedItem = nil }
-        } message: { Text(store.persistenceError ?? openError ?? "") }
+        } message: { Text(openError ?? "") }
         .sheet(item: $recoveryPlugin, onDismiss: { sessionRecovery.browserClosed() }) {
             SourcePluginSessionSheet(plugin: $0)
         }
