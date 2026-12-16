@@ -341,15 +341,17 @@ final class CollectionStore {
     private(set) var collections: [Collection] = [] { didSet { revision &+= 1 } }
 
     private var dir: URL { directoryOverride ?? CentralStore.baseDir.appendingPathComponent("collections", isDirectory: true) }
-    private var legacyURL: URL { CentralStore.baseDir.appendingPathComponent("collections.json") }
+    private let legacyFileOverride: URL?
+    private var legacyURL: URL { legacyFileOverride ?? CentralStore.baseDir.appendingPathComponent("collections.json") }
     private func fileURL(_ id: String) -> URL { dir.appendingPathComponent(id + ".json") }
 
     private var watcher: DirectoryWatcher?
     private let directoryOverride: URL?
 
-    init(directory: URL? = nil) {
+    init(directory: URL? = nil, legacyFile: URL? = nil) {
         directoryOverride = directory
-        if directory == nil { migrateLegacy() }
+        legacyFileOverride = legacyFile
+        if directory == nil || legacyFile != nil { migrateLegacy() }
         reloadFromDisk()
         watcher = DirectoryWatcher(path: dir.path) { [weak self] in
             MainActor.assumeIsolated { self?.reloadFromDisk() }
@@ -364,11 +366,20 @@ final class CollectionStore {
         let fm = FileManager.default
         guard let data = try? Data(contentsOf: legacyURL),
               let cols = try? JSONDecoder().decode([Collection].self, from: data) else { return }
-        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
-        for c in cols { writeFile(c) }
-        let retired = legacyURL.appendingPathExtension("migrated")
-        try? fm.removeItem(at: retired)
-        try? fm.moveItem(at: legacyURL, to: retired)
+        do {
+            try fm.createDirectory(at: dir, withIntermediateDirectories: true)
+            for collection in cols {
+                try writeFile(collection)
+                let saved = try Data(contentsOf: fileURL(collection.id))
+                let decoded = try JSONDecoder().decode(Collection.self, from: saved)
+                guard decoded == collection else { throw CocoaError(.fileReadCorruptFile) }
+            }
+            let retired = legacyURL.appendingPathExtension("migrated")
+            try? fm.removeItem(at: retired)
+            try fm.moveItem(at: legacyURL, to: retired)
+        } catch {
+            // Keep the source file intact so the migration can be retried on the next launch.
+        }
     }
 
     /// Load every `<id>.json` from the directory (ordered by creation). Only updates the published
@@ -391,29 +402,63 @@ final class CollectionStore {
         if loaded != collections { collections = loaded }
     }
 
-    private func writeFile(_ c: Collection) {
+    private func writeFile(_ c: Collection) throws {
         CentralStore.ensureDirs()
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(c) {
-            try? data.write(to: fileURL(c.id), options: .atomic)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let data = try JSONEncoder().encode(c)
+        try data.write(to: fileURL(c.id), options: .atomic)
+    }
+
+    private(set) var persistenceError: String?
+
+    func clearPersistenceError() { persistenceError = nil }
+
+    @discardableResult
+    private func commit(_ updated: Collection, at index: Int) -> Bool {
+        do {
+            try writeFile(updated)
+            collections[index] = updated
+            persistenceError = nil
+            return true
+        } catch {
+            persistenceError = error.localizedDescription
+            return false
         }
     }
 
-    private func deleteFile(_ id: String) {
-        try? FileManager.default.removeItem(at: fileURL(id))
+    private func commitThrowing(_ updated: Collection, at index: Int) throws {
+        do {
+            try writeFile(updated)
+            collections[index] = updated
+            persistenceError = nil
+        } catch {
+            persistenceError = error.localizedDescription
+            throw error
+        }
     }
 
     // MARK: - Mutations
 
     @discardableResult
-    func create(name: String) -> String {
-        let c = Collection(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled" : name)
-        collections.append(c); writeFile(c); return c.id
+    func create(name: String, items: [CollectionItem] = []) -> String {
+        var c = Collection(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled" : name)
+        c.items = items
+        do {
+            try writeFile(c)
+            collections.append(c)
+            persistenceError = nil
+            return c.id
+        } catch {
+            persistenceError = error.localizedDescription
+            return ""
+        }
     }
 
-    func rename(_ id: String, to name: String) {
-        guard let i = idx(id) else { return }
-        collections[i].name = name; writeFile(collections[i])
+    func rename(_ id: String, to name: String) throws {
+        guard let i = idx(id) else { throw CocoaError(.fileNoSuchFile) }
+        var updated = collections[i]
+        updated.name = name
+        try commitThrowing(updated, at: i)
     }
 
     func makeWhatsNew(_ id: String) throws {
@@ -421,9 +466,7 @@ final class CollectionStore {
         var updated = collections[i]
         updated.name = "What's New"
         updated.specialRole = .whatsNew
-        let data = try JSONEncoder().encode(updated)
-        try data.write(to: fileURL(id), options: .atomic)
-        collections[i] = updated
+        try commitThrowing(updated, at: i)
         collections = collections.filter(\.isWhatsNew) + collections.filter { !$0.isWhatsNew }
     }
 
@@ -431,51 +474,60 @@ final class CollectionStore {
         guard let i = idx(id) else { throw CocoaError(.fileNoSuchFile) }
         var updated = collections[i]
         updated.pinned = pinned ? true : nil
-        let data = try JSONEncoder().encode(updated)
-        try data.write(to: fileURL(id), options: .atomic)
-        collections[i] = updated
+        try commitThrowing(updated, at: i)
     }
 
     func setCustomCover(_ filename: String?, in id: String) throws {
-        guard let i = idx(id) else { return }
+        guard let i = idx(id) else { throw CocoaError(.fileNoSuchFile) }
         var updated = collections[i]
         updated.customCover = filename
-        let data = try JSONEncoder().encode(updated)
-        try data.write(to: fileURL(id), options: .atomic)
-        collections[i] = updated
+        try commitThrowing(updated, at: i)
     }
 
-    func delete(_ id: String) { collections.removeAll { $0.id == id }; deleteFile(id) }
-
-    func add(_ item: CollectionItem, to id: String) {
-        guard let i = idx(id) else { return }
-        if let existing = collections[i].items.firstIndex(where: { $0.matchesSavedReference(item) }) {
-            // Re-saving an old favorite must repair its action, preserving membership and user flags.
-            guard item.kind == .online, let remote = item.remoteComic else { return }
-            var updated = collections[i].items[existing]
-            updated.remoteComic = remote
-            updated.page = remote.pageURL?.absoluteString ?? updated.page
-            updated.source = remote.sourceName
-            if updated != collections[i].items[existing] {
-                collections[i].items[existing] = updated
-                writeFile(collections[i])
-            }
-        } else {
-            collections[i].items.append(item)
-            writeFile(collections[i])
+    func delete(_ id: String) {
+        guard idx(id) != nil else { return }
+        do {
+            try FileManager.default.removeItem(at: fileURL(id))
+            collections.removeAll { $0.id == id }
+            persistenceError = nil
+        } catch {
+            persistenceError = error.localizedDescription
         }
     }
 
-    func remove(_ itemID: String, from id: String) {
+    func add(_ item: CollectionItem, to id: String) {
         guard let i = idx(id) else { return }
-        collections[i].items.removeAll { $0.id == itemID }; writeFile(collections[i])
+        var updatedCollection = collections[i]
+        if let existing = collections[i].items.firstIndex(where: { $0.matchesSavedReference(item) }) {
+            // Re-saving an old favorite must repair its action, preserving membership and user flags.
+            guard item.kind == .online, let remote = item.remoteComic else { return }
+            var updated = updatedCollection.items[existing]
+            updated.remoteComic = remote
+            updated.page = remote.pageURL?.absoluteString ?? updated.page
+            updated.source = remote.sourceName
+            if updated != updatedCollection.items[existing] {
+                updatedCollection.items[existing] = updated
+                _ = commit(updatedCollection, at: i)
+            }
+        } else {
+            updatedCollection.items.append(item)
+            _ = commit(updatedCollection, at: i)
+        }
+    }
+
+    @discardableResult
+    func remove(_ itemID: String, from id: String) -> Bool {
+        guard let i = idx(id) else { return false }
+        var updated = collections[i]
+        updated.items.removeAll { $0.id == itemID }
+        return commit(updated, at: i)
     }
 
     func removeWithUndo(_ itemID: String, from id: String, undoManager: UndoManager?) {
         guard let items = collection(id)?.items,
               let index = items.firstIndex(where: { $0.id == itemID }) else { return }
         let removed = items[index]
-        remove(itemID, from: id)
+        guard remove(itemID, from: id) else { return }
         undoManager?.registerUndo(withTarget: self) { [weak undoManager] store in
             store.restore(removed, at: index, to: id, undoManager: undoManager)
         }
@@ -484,8 +536,9 @@ final class CollectionStore {
 
     private func restore(_ item: CollectionItem, at index: Int, to id: String, undoManager: UndoManager?) {
         guard let i = idx(id), !collections[i].items.contains(where: { $0.id == item.id }) else { return }
-        collections[i].items.insert(item, at: min(index, collections[i].items.count))
-        writeFile(collections[i])
+        var updated = collections[i]
+        updated.items.insert(item, at: min(index, updated.items.count))
+        guard commit(updated, at: i) else { return }
         undoManager?.registerUndo(withTarget: self) { [weak undoManager] store in
             store.removeWithUndo(item.id, from: id, undoManager: undoManager)
         }
@@ -510,23 +563,25 @@ final class CollectionStore {
 
     func setReadingOrder(_ entries: [ReadingListEntry], in id: String) {
         guard let i = idx(id) else { return }
-        collections[i].readingOrder = entries
+        var updated = collections[i]
+        updated.readingOrder = entries
         var seen = Set<String>()
-        collections[i].items = entries.compactMap { entry in
+        updated.items = entries.compactMap { entry in
             guard let path = entry.comicPath, seen.insert(path).inserted else { return nil }
             return CollectionItem(library: ReadingListSupport.comic(at: path))
         }
-        writeFile(collections[i])
+        _ = commit(updated, at: i)
     }
 
     func reorder(_ itemID: String, before targetID: String, in id: String) {
         guard let i = idx(id), itemID != targetID,
               let source = collections[i].items.firstIndex(where: { $0.id == itemID }),
               collections[i].items.contains(where: { $0.id == targetID }) else { return }
-        let item = collections[i].items.remove(at: source)
-        let target = collections[i].items.firstIndex { $0.id == targetID }!
-        collections[i].items.insert(item, at: target)
-        writeFile(collections[i])
+        var updated = collections[i]
+        let item = updated.items.remove(at: source)
+        let target = updated.items.firstIndex { $0.id == targetID }!
+        updated.items.insert(item, at: target)
+        guard commit(updated, at: i) else { return }
     }
 
     func relocateReferences(from source: URL, to destination: URL) throws {
@@ -578,17 +633,18 @@ final class CollectionStore {
         guard !collections.isEmpty else { return }
         var byTitle: [String: Comic] = [:]
         for c in libraryComics { byTitle[Self.norm(c.title)] = c }
-        var changedIDs = Set<String>()
         for i in collections.indices {
-            for j in collections[i].items.indices where collections[i].items[j].kind == .online {
-                guard let match = byTitle[Self.norm(collections[i].items[j].title)] else { continue }
-                collections[i].items[j].kind = .library
-                collections[i].items[j].path = match.url.path
-                collections[i].items[j].cover = match.coverURL?.absoluteString
-                changedIDs.insert(collections[i].id)
+            var updated = collections[i]
+            var changed = false
+            for j in updated.items.indices where updated.items[j].kind == .online {
+                guard let match = byTitle[Self.norm(updated.items[j].title)] else { continue }
+                updated.items[j].kind = .library
+                updated.items[j].path = match.url.path
+                updated.items[j].cover = match.coverURL?.absoluteString
+                changed = true
             }
+            if changed { _ = commit(updated, at: i) }
         }
-        for id in changedIDs where idx(id) != nil { writeFile(collections[idx(id)!]) }
     }
 
     private static func norm(_ s: String) -> String {
@@ -723,6 +779,7 @@ struct NewCollectionSheet: View {
     var additionalItems: [CollectionItem] = []
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var saveError: String?
     private let store = CollectionStore.shared
 
     var body: some View {
@@ -733,9 +790,9 @@ struct NewCollectionSheet: View {
                 Spacer()
                 Button("Cancel") { dismiss() }
                 Button("Create") {
-                    let id = store.create(name: name)
-                    if let item { store.add(item, to: id) }
-                    for item in additionalItems { store.add(item, to: id) }
+                    let items = ([item].compactMap { $0 } + additionalItems)
+                    let id = store.create(name: name, items: items)
+                    guard !id.isEmpty else { saveError = store.persistenceError; return }
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)
@@ -743,6 +800,9 @@ struct NewCollectionSheet: View {
             }
         }
         .padding(20)
+        .alert("Couldn’t create collection", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK", role: .cancel) { saveError = nil }
+        } message: { Text(saveError ?? "") }
     }
 }
 
@@ -751,6 +811,7 @@ struct RenameCollectionSheet: View {
     let collection: Collection
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
+    @State private var saveError: String?
     private let store = CollectionStore.shared
 
     init(collection: Collection) {
@@ -765,12 +826,18 @@ struct RenameCollectionSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { dismiss() }
-                Button("Save") { store.rename(collection.id, to: name); dismiss() }
+                Button("Save") {
+                    do { try store.rename(collection.id, to: name); dismiss() }
+                    catch { saveError = error.localizedDescription }
+                }
                     .keyboardShortcut(.defaultAction)
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
             }
         }
         .padding(20)
+        .alert("Couldn’t save collection", isPresented: Binding(get: { saveError != nil }, set: { if !$0 { saveError = nil } })) {
+            Button("OK", role: .cancel) { saveError = nil }
+        } message: { Text(saveError ?? "") }
     }
 }
 
@@ -1312,6 +1379,7 @@ private struct NewReadingListSheet: View {
                 Spacer()
                 Button("Create") {
                     let id = CollectionStore.shared.create(name: name)
+                    guard !id.isEmpty else { return }
                     CollectionStore.shared.setReadingOrder([], in: id)
                     router.selectedCollection = id
                     dismiss()
@@ -1676,8 +1744,8 @@ struct CollectionsView: View {
                         if let current, current.readingOrder == nil {
                             for item in items { store.add(item, to: current.id) }
                         } else if current == nil, let name = OrganizationPrompt.name(title: "New Collection") {
-                            let id = store.create(name: name)
-                            for item in items { store.add(item, to: id) }
+                            let id = store.create(name: name, items: items)
+                            guard !id.isEmpty else { return false }
                             router.selectedCollection = id
                         } else { return false }
                         return true
@@ -1693,8 +1761,10 @@ struct CollectionsView: View {
         .sheet(item: $editingSmartRule) { rule in
             SmartCollectionRuleSheet(existing: rule) { savedRules.save($0) }
         }
-        .alert(openErrorTitle, isPresented: Binding(get: { openError != nil }, set: {
-            if !$0 { openError = nil; failedItem = nil }
+        .alert(store.persistenceError == nil ? openErrorTitle : "Couldn’t save collection", isPresented: Binding(get: {
+            openError != nil || store.persistenceError != nil
+        }, set: {
+            if !$0 { openError = nil; failedItem = nil; store.clearPersistenceError() }
         })) {
             if SourceErrorPresentation(openError ?? "").statusCode == 403,
                let item = failedItem,
@@ -1703,7 +1773,7 @@ struct CollectionsView: View {
                 Button("Open source browser") { recover(plugin, retrying: item) }
             }
             Button("OK", role: .cancel) { openError = nil; failedItem = nil }
-        } message: { Text(openError ?? "") }
+        } message: { Text(store.persistenceError ?? openError ?? "") }
         .sheet(item: $recoveryPlugin, onDismiss: { sessionRecovery.browserClosed() }) {
             SourcePluginSessionSheet(plugin: $0)
         }
@@ -1720,7 +1790,7 @@ struct CollectionsView: View {
         ), presenting: pendingDelete) { col in
             Button("Delete “\(col.name)”", role: .destructive) {
                 store.delete(col.id)
-                pendingDelete = nil
+                if store.persistenceError == nil { pendingDelete = nil }
             }
             Button("Cancel", role: .cancel) { pendingDelete = nil }
         } message: { col in
@@ -2060,8 +2130,8 @@ struct CollectionsView: View {
                                     store.add(source, to: col.id)
                                     store.reorder(source.id, before: item.id, in: col.id)
                                 } else if let name = OrganizationPrompt.name(title: "New Collection for These Comics") {
-                                    let id = store.create(name: name)
-                                    store.add(item, to: id); store.add(source, to: id)
+                                    let id = store.create(name: name, items: [item, source])
+                                    guard !id.isEmpty else { return false }
                                     router.selectedCollection = id
                                 }
                                 return true

@@ -116,7 +116,7 @@ final class LibraryOrganizationTests: XCTestCase {
             let regular = restarted.collections.filter { !$0.isWhatsNew }
             XCTAssertEqual(Array(sorted.dropFirst()), CollectionSortSupport.ordered(regular, by: order))
         }
-        restarted.rename(target, to: "Later name")
+        try restarted.rename(target, to: "Later name")
         restarted.reloadFromDisk()
         XCTAssertTrue(try XCTUnwrap(restarted.collection(target)).isWhatsNew, "Special status is independent of its name")
     }
@@ -140,7 +140,7 @@ final class LibraryOrganizationTests: XCTestCase {
         store.setReadingOrder(entries, in: id)
         let items = store.collection(id)?.items
         try store.setCustomCover("owned.jpg", in: id)
-        store.rename(id, to: "Renamed")
+        try store.rename(id, to: "Renamed")
         let restarted = CollectionStore(directory: root)
         XCTAssertEqual(restarted.collection(id)?.customCover, "owned.jpg")
         XCTAssertEqual(restarted.collection(id)?.items, items)

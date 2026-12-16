@@ -272,10 +272,51 @@ final class HomeRecommendationTests: XCTestCase {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         XCTAssertThrowsError(try store.setPinned(false, in: id))
         XCTAssertEqual(store.collection(id)?.pinned, true)
+        XCTAssertThrowsError(try store.rename(id, to: "Broken rename"))
+        XCTAssertEqual(store.collection(id)?.name, "Favorites")
         try FileManager.default.removeItem(at: file)
         try original.write(to: file)
         try store.setPinned(false, in: id)
+        try store.rename(id, to: "Renamed")
         XCTAssertNil(CollectionStore(directory: root).collection(id)?.pinned)
+        XCTAssertEqual(CollectionStore(directory: root).collection(id)?.name, "Renamed")
+        try FileManager.default.removeItem(at: file)
+        store.delete(id)
+        XCTAssertNotNil(store.collection(id), "Failed deletion must retain the visible collection")
+        XCTAssertNotNil(store.persistenceError)
+        try original.write(to: file)
+        store.delete(id)
+        XCTAssertNil(store.collection(id))
+
+        let blockedDirectory = root.appendingPathComponent("blocked")
+        try Data("file".utf8).write(to: blockedDirectory)
+        let blockedStore = CollectionStore(directory: blockedDirectory)
+        XCTAssertEqual(blockedStore.create(name: "Unavailable"), "")
+        XCTAssertTrue(blockedStore.collections.isEmpty)
+        XCTAssertNotNil(blockedStore.persistenceError)
+    }
+
+    @MainActor
+    func testLegacyMigrationKeepsSourceOnFailureAndRetries() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let directory = root.appendingPathComponent("collections")
+        let blockedDirectory = root.appendingPathComponent("blocked")
+        try Data("block".utf8).write(to: blockedDirectory)
+        let legacy = root.appendingPathComponent("legacy-collections.json")
+        let originalCollection = Collection(name: "Legacy Favorites")
+        try JSONEncoder().encode([originalCollection]).write(to: legacy)
+
+        _ = CollectionStore(directory: blockedDirectory, legacyFile: legacy)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.path), "Failed migration must preserve its source")
+
+        try FileManager.default.removeItem(at: blockedDirectory)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let migrated = CollectionStore(directory: directory, legacyFile: legacy)
+        XCTAssertEqual(migrated.collection(originalCollection.id)?.name, "Legacy Favorites")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: legacy.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: legacy.appendingPathExtension("migrated").path))
     }
 
     @MainActor

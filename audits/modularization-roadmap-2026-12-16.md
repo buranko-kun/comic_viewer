@@ -1,0 +1,90 @@
+# ComicViewer modularization roadmap
+
+Proposal for the macOS and iOS apps at commit `9e65f06`. The first goal is to make a change to saving, filtering or opening a comic predictable across screens. Keep the current app targets, file formats and visible design during the work.
+
+## What the measurements suggest
+
+| Static observation | Implication |
+|---|---|
+| The Mac has 32,083 Swift lines in 97 files and iOS has 1,695 in 8. The two test targets have 8,130 Swift lines combined. | Start on the Mac. The test line count says little about which user journeys are protected. |
+| Collections, ContentView and LibraryView together account for 6,586 lines, about 19.5% of app Swift. | Split along responsibilities. A large file containing several independent views can wait behind a smaller file with competing save paths. |
+| Of 1,450 named functions with bodies, the median spans seven lines and five span at least 100. The reader key handler alone spans 206 lines. | Inspect long functions for decisions that belong to different features. Length alone is a poor reason to split a function. |
+| 2,934 of 270,035 tokens occur in exact repeats of at least 80 tokens, about 1.1%. | Widespread copying is a low priority. Inconsistent implementations of the same rule deserve more attention. |
+| A text search found `LibraryModel.shared` across 21 production files. | Start where a component accepts a library instance and then bypasses it. Avoid a project-wide dependency injection framework. |
+
+The analysis used SwiftParser and SwiftSyntax on tracked Swift files under `Sources` and `iOS`. Function spans include signatures and bodies, including nested closures. Computed properties and anonymous closures are excluded as standalone functions. The repeat scan compared case-sensitive sequences of token text, ignoring comments and spacing, retaining names and literals, and counting covered positions on both sides once. It misses short, renamed and semantically similar blocks. These figures are static indicators. They do not measure test coverage, runtime latency or lines that can be deleted.
+
+## Implementation order
+
+Estimates are rough engineering days for one developer including targeted regression work. Each phase can ship independently. Use separate commits for file moves and behavior changes. Keep the checked-in Xcode project in sync with [project.yml](../project.yml) through XcodeGen.
+
+| Order | Outcome | Impact | Effort |
+|---|---|---|---|
+| 1 | Collection edits survive relaunch or show a recoverable error | High | 2–4 days |
+| 2 | Library and Smart Collections agree on reading status | High | 1–2 days |
+| 3 | Library and Search each compute one current result set | High | 3–5 days |
+| 4 | Opening a comic and returning to its origin follow one path | High | 3–5 days |
+| 5 | Reader shortcuts and menus share commands | Medium to high | 2–4 days |
+| 6 | Selected duplicate work is removed and cross-platform contracts are checked | Medium | 1–3 days, as needed |
+
+### 1. Start with collection persistence
+
+[Collections.swift](../Sources/Collections.swift#L337) contains the data model, disk watcher, store, management UI, reading lists, cover selection, download UI and opening logic. The store uses two different save strategies. At lines 394–417 and 448–536, several edits mutate memory and ignore disk errors. Pinning already writes before publishing. Migration can retire the legacy file after a failed individual write.
+
+1. **First pull request** — Extend the [failed pin write scenario](../Tests/SmartCollectionsTests.swift#L257) to rename. Use a temporary directory. Make the destination unwritable, verify an error reaches the caller, restore it, retry and reopen the store. Apply the same write-before-publish rule to rename and pin using one throwing helper.
+2. **Second pull request** — Move JSON reads, atomic writes and deletes into a small file-backed component. Keep observation and edit ordering in `CollectionStore`. Update create, add, remove, reorder, reading lists and undo. Register undo only after successful persistence. Write a batch of additions once per collection. Keep edits available for retry and guard against watcher reloads replacing good state after transient read errors.
+3. **Third pull request** — Make migration resumable. Retain the old file until every destination is verified. Preserve newer edits if migration restarts. Keep multi-file relocation and its rollback as a separate operation. Move the independent picker, reading-list and download views into their owning feature folders.
+
+**Exit check** — A simulated failure never produces a false success. Reload, retry, undo and redo preserve item order. An interrupted migration loses no entries and introduces no duplicates.
+
+### 2. Give reading status one definition
+
+For page 5 with an unknown total, [Library](../Sources/LibraryView.swift#L403) matches Unread only. A [saved Smart Collection](../Sources/SmartCollections.swift#L34) matches both Unread and In Progress. Page 1 of a one-page issue can also match both Unread and Completed. These differences follow directly from the predicates.
+
+Introduce a pure `ReadingStatus` derived from optional `ComicProgress`. The proposed precedence is completed when a known total has been reached, then in progress after page one even with an unknown total, otherwise unread. This is a proposed behavior change. Keep the [Continue Reading threshold](../Sources/SmartCollections.swift#L755), recent activity qualification, shelf limits and dismissals as separate presentation rules.
+
+**Exit check** — A single table of examples covers missing progress, the first page, a one-page issue, unknown totals, completion, overshoot and reset. Apply it to Library, built-in and saved collections, the Home snapshot and badges. Keep zero-based server indices distinct from one-based display pages.
+
+### 3. Make each result set authoritative
+
+**Local Library** — The [keyboard handler](../Sources/LibraryView.swift#L245), grid and count separately derive their lists. Filters call `fileExists` and some sorts read dates. First ignore unrelated keys before doing work. Then derive ordered IDs, index by ID and count together. Prepare availability and dates outside the render path. Invalidate when content, availability, progress, sort, filter or query changes. Use the grid's actual column count for arrow navigation. Open a series by its exact group key so a title mentioned in another comic's synopsis cannot enter the group.
+
+**Unified Search** — [OnlineSearchView](../Sources/OnlineSearchView.swift#L241) caches by query and catalog revision while local results live in the view. Library changes refresh the identity index alone. A repeated query can therefore reuse a remote cache entry while local results are stale or missing. Keep the existing [catalog index](../Sources/RemoteCatalog.swift#L167). Give local results their own query and library revision. Derive displayed IDs and count from the same source and hide-owned filters. Cancel superseded work and check revisions before publishing, following [Home's existing pattern](../Sources/LibraryModel.swift#L38).
+
+**Exit check** — Repeating a query after adding a book, switching sources, leaving and returning, and receiving a late catalog batch shows current results and an accurate count. Holding an arrow key triggers zero additional full sorts or file probes for unchanged data. Compare input-to-paint time on the same small and large fixtures before and after. Preserve the existing 18-cover preview followed by 200.
+
+### 4. Separate opening from navigation
+
+[AppRouter](../Sources/RootView.swift#L175) accepts a library, but reading lists, external opens and reader exits still access the global library. Use the supplied library throughout, including [ReadingListSupport](../Sources/Collections.swift#L38). Move [PluginComicOpener](../Sources/SourcePluginDevelopmentView.swift#L6) out of the development screen. Reuse [CollectionOpening](../Sources/Collections.swift#L2256) for legacy saved references. Let one opening workflow resolve downloads, bundles, offline issues, online catalogs or external pages. Keep route history, return context and scroll restoration in the router. Preserve existing reader session and archive ownership.
+
+**Exit check** — Exercise Library, Search, Browse, Collections and a reading list with an isolated library. A completed single download opens directly, a bundle restores its chooser, and a cancelled open cannot navigate later. Back restores the original query, scope, scroll position and selected issue. Start from [ReaderNavigationTests](../Tests/ReaderNavigationTests.swift#L329) and [CatalogTests](../Tests/CatalogTests.swift#L63).
+
+### 5. Simplify reader input
+
+The [key handler](../Sources/ContentView.swift#L1592) combines event eligibility, overlay priority, numeric input, panning and reading commands. Map key events to commands and reuse the existing [menu actions](../Sources/ContentView.swift#L285) for execution and enabled state. Keep text editing, modal windows, chapter grids and pending numbers ahead of normal navigation. Extract the native continuous reader and viewport calculations separately. Keep page loading, cancellation and saving in the existing reader session and state store.
+
+**Exit check** — Keyboard and menu actions agree in paged and continuous modes. Verify right-to-left navigation, zoomed panning, Escape, numeric jumps, rotation overrides and retry. A new shortcut should require one command definition and its input mapping.
+
+### 6. Consolidate selectively
+
+When touching these areas, share torrent registration after file or magnet parsing in [TorrentManager](../Sources/TorrentManager.swift#L169) and response validation for pairing and GET in [ServerClient](../iOS/ServerClient.swift#L46). Preserve source-specific fields and error handling. Check the [Mac JSON responses](../Sources/Server/ComicServerAPI.swift#L14) against [iOS decoding](../iOS/Models.swift#L5) with common fixtures, including missing optional fields and progress round trips.
+
+**Exit check** — Both clients accept the same fixtures. Revisit a shared Swift package only if both targets actually consume the same stable data types or rules and the added build boundary pays for itself.
+
+## Where to stop
+
+Start with feature folders inside the existing targets. Keep views responsible for interaction and rendering, stores responsible for committed state, and pure rules independent of SwiftUI, filesystem access and global services. Pass concrete dependencies where possible. Add an interface when a second implementation or a controlled failure case needs it.
+
+After phase 3, review the number of places touched by a reading-rule change, the failure and retry scenarios, and the measured work per interaction. Continue with the remaining phases in small changes. Avoid a blanket rewrite, arbitrary file-size limits or a separate package for every feature. A new folder alone does not enforce a dependency boundary.
+
+## Phase 1 progress — December 16, 2026
+
+- Collection creation writes its complete initial item list before publishing the collection. Multi-item drops into new collections are committed as one file write.
+- Rename, pin, special-role changes and custom-cover changes use persist-before-publish behavior.
+- Add, remove, reorder, reading-list edits, undo restoration and library reconciliation write a copy before replacing the observable collection. A failed write keeps the prior in-memory value and records an error for the Collections screen.
+- Delete removes the collection from the visible list only after the file is removed. Failed removal retains the collection and shows the error.
+- Legacy migration retains its source file until every per-collection file is written and decoded successfully. A retry can finish into the configured directory.
+- Regression cases cover failed writes and retry for rename, pinning, create, delete, and legacy migration.
+- Validation passed. The macOS build succeeds and the full test suite ran 376 tests with 2 skipped and 0 failures.
+
+Phase 1 still needs the data and view responsibilities separated into feature files. It also needs error handling checked in every collection editing surface, especially drag-and-drop and reading-list editing. The store currently exposes its most recent persistence error for the Collections screen. Some callers outside that screen do not have a visible error presentation yet.

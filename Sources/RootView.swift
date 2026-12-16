@@ -1179,8 +1179,8 @@ struct AppSidebar: View {
             guard route == .collections else { return false }
             let items = values.compactMap(CollectionItem.fromDrag)
             guard !items.isEmpty, let name = OrganizationPrompt.name(title: "New Collection") else { return false }
-            let id = CollectionStore.shared.create(name: name)
-            for item in items { CollectionStore.shared.add(item, to: id) }
+            let id = CollectionStore.shared.create(name: name, items: items)
+            guard !id.isEmpty else { return false }
             router.showCollections()
             router.selectedCollection = id
             return true
