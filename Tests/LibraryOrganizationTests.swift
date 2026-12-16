@@ -151,6 +151,18 @@ final class LibraryOrganizationTests: XCTestCase {
         XCTAssertEqual(restarted.collection(id)?.readingOrder, entries)
     }
 
+    func testNewReadingListTypeIsSavedWithItsInitialCollectionFile() {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CollectionStore(directory: root)
+
+        let id = store.create(name: "Reading order", readingOrder: [])
+
+        XCTAssertFalse(id.isEmpty)
+        XCTAssertNotNil(store.collection(id)?.readingOrder)
+        XCTAssertNotNil(CollectionStore(directory: root).collection(id)?.readingOrder)
+    }
+
     func testFolderCoverSurvivesRelocationWithoutChangingReadingHistory() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let old = root.appendingPathComponent("Before"), moved = root.appendingPathComponent("After")
@@ -398,6 +410,32 @@ final class LibraryOrganizationTests: XCTestCase {
         store.reloadFromDisk()
         XCTAssertEqual(store.collection(id)?.items.first?.id, "/tmp/renamed/issue.cbz")
         XCTAssertNil(LibraryModel.relocatedPath("/tmp/original-other/a", from: old.path, to: new.path))
+    }
+
+    func testFailedCollectionReferenceRelocationRollsBackEarlierFilesAndMemory() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = CollectionStore(directory: root)
+        let old = URL(fileURLWithPath: "/tmp/original")
+        let new = URL(fileURLWithPath: "/tmp/renamed")
+        for name in ["First", "Second"] {
+            let id = store.create(name: name)
+            let comic = ReadingListSupport.comic(at: old.appendingPathComponent(name + ".cbz").path)
+            store.add(CollectionItem(library: comic), to: id)
+        }
+        let ordered = store.collections
+        let firstFile = root.appendingPathComponent(ordered[0].id + ".json")
+        let blockedFile = root.appendingPathComponent(ordered[1].id + ".json")
+        try FileManager.default.removeItem(at: blockedFile)
+        try FileManager.default.createDirectory(at: blockedFile, withIntermediateDirectories: false)
+
+        XCTAssertThrowsError(try store.relocateReferences(from: old, to: new))
+
+        XCTAssertEqual(store.collection(ordered[0].id)?.items.first?.path, "/tmp/original/First.cbz")
+        XCTAssertEqual(store.collection(ordered[1].id)?.items.first?.path, "/tmp/original/Second.cbz")
+        let restored = try JSONDecoder().decode(Collection.self, from: Data(contentsOf: firstFile))
+        XCTAssertEqual(restored.items.first?.path, "/tmp/original/First.cbz")
+        XCTAssertNotNil(store.persistenceError)
     }
 
     func testCollectionDragRoundTripAndOrdering() throws {

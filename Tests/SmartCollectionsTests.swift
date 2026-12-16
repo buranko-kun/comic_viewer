@@ -292,6 +292,13 @@ final class HomeRecommendationTests: XCTestCase {
         try FileManager.default.createDirectory(at: file, withIntermediateDirectories: false)
         XCTAssertThrowsError(try store.setPinned(false, in: id))
         XCTAssertEqual(store.collection(id)?.pinned, true)
+        let dropped = try ["One", "Two"].map { title in
+            try JSONDecoder().decode(CollectionItem.self, from: JSONSerialization.data(withJSONObject: [
+                "id": title, "kind": "online", "title": title, "mirrors": [], "mustRead": false
+            ]))
+        }
+        XCTAssertFalse(store.add(dropped, to: id), "A multi-item drop must fail as one operation")
+        XCTAssertTrue(store.collection(id)?.items.isEmpty == true, "Failed batch must not publish partial additions")
         XCTAssertThrowsError(try store.rename(id, to: "Broken rename"))
         XCTAssertEqual(store.collection(id)?.name, "Favorites")
         try FileManager.default.removeItem(at: file)

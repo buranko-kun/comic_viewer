@@ -16,9 +16,8 @@ struct NewReadingListSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Create") {
-                    let id = CollectionStore.shared.create(name: name)
+                    let id = CollectionStore.shared.create(name: name, readingOrder: [])
                     guard !id.isEmpty else { return }
-                    CollectionStore.shared.setReadingOrder([], in: id)
                     router.selectedCollection = id
                     dismiss()
                 }.disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)

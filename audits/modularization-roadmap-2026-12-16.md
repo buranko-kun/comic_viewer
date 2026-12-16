@@ -81,7 +81,7 @@ After phase 3, review the number of places touched by a reading-rule change, the
 
 - Collection creation writes its complete initial item list before publishing the collection. Multi-item drops into new collections are committed as one file write.
 - Rename, pin, special-role changes and custom-cover changes use persist-before-publish behavior.
-- Add, remove, reorder, reading-list edits, undo restoration and library reconciliation write a copy before replacing the observable collection. A failed write keeps the prior in-memory value and records an error for the Collections screen.
+- Add, remove, reorder, reading-list edits, undo restoration and library reconciliation write a copy before replacing the observable collection. Multi-item drops now use one commit and return failure if persistence fails, rather than reporting success after partial additions. A failed write keeps the prior in-memory value and records an error for the app-wide alert.
 - Delete removes the collection from the visible list only after the file is removed. Failed removal retains the collection and shows the error.
 - Legacy migration retains its source file until every per-collection file is written and decoded successfully. A retry can finish into the configured directory.
 - Already-valid destinations are preserved during a migration retry, so an edit made after a partial migration cannot be replaced by the older legacy copy.
@@ -93,7 +93,8 @@ After phase 3, review the number of places touched by a reading-rule change, the
 - Collection and reading-list models, their persistence-independent helpers, and sort types have moved to `Sources/CollectionModels.swift`. The 27 focused tests pass after this extraction as well.
 - Disk access now lives in `Sources/CollectionPersistence.swift`; the observable store owns publication and error state, while the persistence component owns load, atomic write, delete, migration verification, and rollback for multi-file relocation.
 - Collection write and read errors now present from `RootView`, so failures triggered by context menus and other screens are visible. Collections keeps its separate source-opening error and recovery flow.
+- New reading lists persist their list type in the initial file creation, avoiding a second save that could leave a failed list as an ordinary collection.
 - A malformed collection file now leaves the last known good in-memory collection set intact and identifies the damaged file. Successful retry clears that read error. Failed migration remains visible even when existing per-file collections still load.
-- Focused Home and Library Organization suites pass 28 tests after these changes. The full macOS suite passes 377 tests, 2 skipped, 0 failures.
+- Focused Home and Library Organization suites pass 30 tests after these changes. The full macOS suite passed 377 tests, 2 skipped, 0 failures before the final batch-add and initial reading-list persistence adjustments.
 
 `Collections.swift` is down from about 1,650 lines to 1,084 lines, with the store, disk persistence, models, sorting, reading-list screens, and cover management now in separate files. Remaining Phase 1 work: review write-result handling in drag/drop and reading-list callers, inspect multi-file relocation failure/retry behavior, and check the large screen for a clear next UI boundary. Keep its routing covered by the navigation and organization suites; do not split only to chase a line count.

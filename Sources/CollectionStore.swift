@@ -87,9 +87,10 @@ final class CollectionStore {
     // MARK: - Mutations
 
     @discardableResult
-    func create(name: String, items: [CollectionItem] = []) -> String {
+    func create(name: String, items: [CollectionItem] = [], readingOrder: [ReadingListEntry]? = nil) -> String {
         var c = Collection(name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Untitled" : name)
         c.items = items
+        c.readingOrder = readingOrder
         do {
             try persistence.write(c)
             collections.append(c)
@@ -142,24 +143,30 @@ final class CollectionStore {
         }
     }
 
-    func add(_ item: CollectionItem, to id: String) {
-        guard let i = idx(id) else { return }
-        var updatedCollection = collections[i]
-        if let existing = collections[i].items.firstIndex(where: { $0.matchesSavedReference(item) }) {
-            // Re-saving an old favorite must repair its action, preserving membership and user flags.
-            guard item.kind == .online, let remote = item.remoteComic else { return }
-            var updated = updatedCollection.items[existing]
-            updated.remoteComic = remote
-            updated.page = remote.pageURL?.absoluteString ?? updated.page
-            updated.source = remote.sourceName
-            if updated != updatedCollection.items[existing] {
-                updatedCollection.items[existing] = updated
-                _ = commit(updatedCollection, at: i)
+    @discardableResult
+    func add(_ item: CollectionItem, to id: String) -> Bool {
+        add([item], to: id)
+    }
+
+    /// Apply a drop as one transaction, so the UI cannot report success after only part of a
+    /// multi-item drop reached disk.
+    @discardableResult
+    func add(_ items: [CollectionItem], to id: String) -> Bool {
+        guard let i = idx(id) else { return false }
+        var updated = collections[i]
+        for item in items {
+            if let existing = updated.items.firstIndex(where: { $0.matchesSavedReference(item) }) {
+                // Re-saving an old favorite repairs its action but preserves flags and membership.
+                guard item.kind == .online, let remote = item.remoteComic else { continue }
+                updated.items[existing].remoteComic = remote
+                updated.items[existing].page = remote.pageURL?.absoluteString ?? updated.items[existing].page
+                updated.items[existing].source = remote.sourceName
+            } else {
+                updated.items.append(item)
             }
-        } else {
-            updatedCollection.items.append(item)
-            _ = commit(updatedCollection, at: i)
         }
+        guard updated != collections[i] else { return true }
+        return commit(updated, at: i)
     }
 
     @discardableResult
@@ -208,8 +215,9 @@ final class CollectionStore {
 
     func collection(_ id: String) -> Collection? { collections.first { $0.id == id } }
 
-    func setReadingOrder(_ entries: [ReadingListEntry], in id: String) {
-        guard let i = idx(id) else { return }
+    @discardableResult
+    func setReadingOrder(_ entries: [ReadingListEntry], in id: String) -> Bool {
+        guard let i = idx(id) else { return false }
         var updated = collections[i]
         updated.readingOrder = entries
         var seen = Set<String>()
@@ -217,7 +225,7 @@ final class CollectionStore {
             guard let path = entry.comicPath, seen.insert(path).inserted else { return nil }
             return CollectionItem(library: ReadingListSupport.comic(at: path))
         }
-        _ = commit(updated, at: i)
+        return commit(updated, at: i)
     }
 
     func reorder(_ itemID: String, before targetID: String, in id: String) {

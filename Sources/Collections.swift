@@ -436,7 +436,7 @@ struct CollectionsView: View {
                         let items = values.compactMap(CollectionItem.fromDrag)
                         guard !items.isEmpty else { return false }
                         if let current, current.readingOrder == nil {
-                            for item in items { store.add(item, to: current.id) }
+                            guard store.add(items, to: current.id) else { return false }
                         } else if current == nil, let name = OrganizationPrompt.name(title: "New Collection") {
                             let id = store.create(name: name, items: items)
                             guard !id.isEmpty else { return false }
@@ -697,8 +697,7 @@ struct CollectionsView: View {
                         .dropDestination(for: String.self) { values, _ in
                             guard col.readingOrder == nil else { return false }
                             let items = values.compactMap(CollectionItem.fromDrag)
-                            for item in items { store.add(item, to: col.id) }
-                            return !items.isEmpty
+                            return !items.isEmpty && store.add(items, to: col.id)
                         }
                         .contextMenu {
                             Section { PinCollectionButton(collection: col) }
@@ -821,7 +820,7 @@ struct CollectionsView: View {
                             .dropDestination(for: String.self) { values, _ in
                                 guard let source = values.first.flatMap(CollectionItem.fromDrag), source.id != item.id else { return false }
                                 if organizing {
-                                    store.add(source, to: col.id)
+                                    guard store.add(source, to: col.id) else { return false }
                                     store.reorder(source.id, before: item.id, in: col.id)
                                 } else if let name = OrganizationPrompt.name(title: "New Collection for These Comics") {
                                     let id = store.create(name: name, items: [item, source])
@@ -854,8 +853,7 @@ struct CollectionsView: View {
             .preservingVerticalScrollPosition("collections:items:\(col.id)")
             .dropDestination(for: String.self) { values, _ in
                 let items = values.compactMap(CollectionItem.fromDrag)
-                for item in items { store.add(item, to: col.id) }
-                return !items.isEmpty
+                return !items.isEmpty && store.add(items, to: col.id)
             }
         }
     }
