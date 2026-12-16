@@ -117,6 +117,12 @@ After phase 3, review the number of places touched by a reading-rule change, the
 - Extracted a pure `ReaderShortcut` resolver from `ContentView.handleKey`. It maps physical navigation/function keys, layout-aware printable shortcuts, shift rotation, and reading-direction-aware chapter arrows to explicit commands. The reader view executes resolved commands through `executeReaderCommand`; keyboard and context-menu actions for navigation, chapters, rotation, zoom, captions, and chapter-grid access now call the same executor. Number entry and chapter-grid-specific interception retain their existing priority.
 - Added mapping tests for RTL/LTR chapter arrows, page navigation, space, menu shortcut keys, shift rotation and unknown keys. Focused shortcut tests pass 2/2. Full macOS suite passes 387 tests, 2 skipped, 0 failures.
 
+### Phase 5 continuous reader extraction
+
+- Moved the native virtualized reader and its AppKit document, scroll view, and recycled page hosts from `ContentView.swift` into `ContinuousComicReader.swift`.
+- Extracted the page layout calculations into `ContinuousReaderPageMetrics`: aspect-ratio sizing, binary-search page lookup, visible-page overscan, anchor restoration, and bounded pending jumps.
+- Focused layout and reader-navigation tests pass 11/11. The full macOS suite passes 392 tests, 2 skipped, 0 failures. Keyboard and menu navigation now share command execution; number entry and continuous-page loading/cancellation remain owned by the existing reader session.
+
 ## Phase 6 progress — December 16, 2026
 
 - Added `Shared/SharingModels.swift`, compiled directly into both app targets, and removed the duplicate iOS Codable declarations. This remains a source-level boundary; no package or dependency was added.
@@ -124,8 +130,15 @@ After phase 3, review the number of places touched by a reading-rule change, the
 - The Mac's live TLS integration test now decodes actual ping, pairing, library and collection endpoint responses with the same shared models, proving server output matches the client contract. Mac torrent-file and magnet imports now use one post-parse registration path.
 - `ServerClient` now applies one HTTP status/error validation policy to pairing, JSON GET, progress POST and image responses while preserving image size limits. The full Mac suite passes 389 tests, 2 skipped, 0 failures. No shared Swift package is justified by these contract types alone.
 
-### Phase 5 continuous reader extraction
+## Roadmap completion — December 16, 2026
 
-- Moved the native virtualized reader and its AppKit document, scroll view, and recycled page hosts from `ContentView.swift` into `ContinuousComicReader.swift`.
-- Extracted the page layout calculations into `ContinuousReaderPageMetrics`: aspect-ratio sizing, binary-search page lookup, visible-page overscan, anchor restoration, and bounded pending jumps.
-- Focused layout and reader-navigation tests pass 11/11. The full macOS suite passes 392 tests, 2 skipped, 0 failures. Keyboard and menu navigation now share command execution; number entry and continuous-page loading/cancellation remain owned by the existing reader session.
+All six implementation phases are complete and pushed to `main`. The delivered work keeps the current app targets and file formats, adds no dependencies, and favors focused source boundaries over a package rewrite.
+
+- Phase 1: collection persistence (`125a008`, `0a92521`, `a0c3543`)
+- Phase 2: unified reading status (`ff09f0c`)
+- Phase 3: authoritative Library and Search result sets (`7f66ec1`)
+- Phase 4: injected-library navigation and opening (`402ab9e`)
+- Phase 5: shared reader commands and continuous reader extraction (`51dfb10`, `ed81c49`, `5d63c91`)
+- Phase 6: shared mobile API contracts and response handling (`c0cae66`)
+
+Final verification: macOS suite 392 passed, 2 skipped, 0 failures; iOS simulator suite 5 passed, 1 environment-dependent skip, 0 failures. The phase 3 work moves filtering, sorting and availability checks off the render path and cancels stale requests. The project has no input-to-paint benchmark harness, so those structural changes are verified with result-set, cancellation and responsiveness-oriented tests rather than a before/after UI latency number.
