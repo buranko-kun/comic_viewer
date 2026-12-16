@@ -1,0 +1,8 @@
+{
+  "groups": [{"id":"folder:series","name":"Series","count":2}],
+  "comics": [
+    {"id":"book:one","title":"Readable Issue","isArchive":true,"pageCount":24,"progress":{"index":6,"count":24}},
+    {"id":"book:two","title":"Unread Issue","isArchive":false,"pageCount":8}
+  ],
+  "scanning":false
+}

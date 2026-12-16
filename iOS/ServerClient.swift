@@ -43,17 +43,7 @@ struct ServerClient: Sendable {
         let name = await MainActor.run { UIDevice.current.name }
         req.httpBody = try JSONSerialization.data(withJSONObject: ["code": code, "deviceName": name])
 
-        let (data, response) = try await PinnedSharingTransport.shared.data(for: req, baseURL: baseURL, fingerprint: fingerprint)
-        if let http = response as? HTTPURLResponse {
-            if http.statusCode == 401 { throw ClientError.unauthorized }
-            if http.statusCode == 429 { throw ClientError.rateLimited }
-            guard (200...299).contains(http.statusCode) else {
-                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let message = object["error"] as? String {
-                    throw ClientError.source(message)
-                }
-                throw ClientError.badResponse
-            }
-        }
+        let data = try await validatedData(for: req)
         return try JSONDecoder().decode(PairingResponse.self, from: data)
     }
 
@@ -87,12 +77,8 @@ struct ServerClient: Sendable {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(token ?? code, forHTTPHeaderField: "X-Comic-Auth")
         req.httpBody = try JSONEncoder().encode(payload)
-        let (data, response) = try await PinnedSharingTransport.shared.data(for: req, baseURL: baseURL, fingerprint: fingerprint)
-        guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse }
-        if http.statusCode == 401 { throw ClientError.unauthorized }
-            if http.statusCode == 429 { throw ClientError.rateLimited }
-        guard (200...299).contains(http.statusCode),
-              let ack = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let data = try await validatedData(for: req)
+        guard let ack = try JSONSerialization.jsonObject(with: data) as? [String: Any],
               ack["ok"] as? Bool == true else { throw ClientError.badResponse }
     }
 
@@ -117,12 +103,7 @@ struct ServerClient: Sendable {
         var request = URLRequest(url: url)
         guard let token else { throw ClientError.unauthorized }
         request.setValue(token, forHTTPHeaderField: "X-Comic-Auth")
-        let (data, response) = try await PinnedSharingTransport.shared.data(for: request, baseURL: baseURL, fingerprint: fingerprint)
-        guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse }
-        if http.statusCode == 401 { throw ClientError.unauthorized }
-            if http.statusCode == 429 { throw ClientError.rateLimited }
-        guard (200...299).contains(http.statusCode), data.count <= 32 * 1024 * 1024 else { throw ClientError.badResponse }
-        return data
+        return try await validatedData(for: request, maximumBytes: 32 * 1024 * 1024)
     }
 
     // MARK: Core GET
@@ -135,18 +116,24 @@ struct ServerClient: Sendable {
         guard let url = comps.url else { throw ClientError.badResponse }
         var req = URLRequest(url: url)
         if authed { req.setValue(token ?? code, forHTTPHeaderField: "X-Comic-Auth") }
-        let (data, response) = try await PinnedSharingTransport.shared.data(for: req, baseURL: baseURL, fingerprint: fingerprint)
-        if let http = response as? HTTPURLResponse {
-            if http.statusCode == 401 { throw ClientError.unauthorized }
-            if http.statusCode == 429 { throw ClientError.rateLimited }
-            guard (200...299).contains(http.statusCode) else {
-                if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let message = object["error"] as? String {
-                    throw ClientError.source(message)
-                }
-                throw ClientError.badResponse
-            }
-        }
+        let data = try await validatedData(for: req)
         return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// One status/error policy for pairing, JSON GETs, progress writes, and image requests.
+    private func validatedData(for request: URLRequest, maximumBytes: Int? = nil) async throws -> Data {
+        let (data, response) = try await PinnedSharingTransport.shared.data(for: request, baseURL: baseURL,
+                                                                             fingerprint: fingerprint)
+        guard let http = response as? HTTPURLResponse else { throw ClientError.badResponse }
+        if http.statusCode == 401 { throw ClientError.unauthorized }
+        if http.statusCode == 429 { throw ClientError.rateLimited }
+        guard (200...299).contains(http.statusCode) else {
+            if let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+               let message = object["error"] as? String { throw ClientError.source(message) }
+            throw ClientError.badResponse
+        }
+        if let maximumBytes, data.count > maximumBytes { throw ClientError.badResponse }
+        return data
     }
 }
 

@@ -119,19 +119,26 @@ extension ServerAuthenticationTests {
         configuration.timeoutIntervalForResource = 15
         let session = URLSession(configuration: configuration, delegate: TestSharingTrust(server.certificateFingerprint), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
-        let (_, ping) = try await session.data(from: base.appendingPathComponent("api/ping"))
+        let (pingData, ping) = try await session.data(from: base.appendingPathComponent("api/ping"))
         XCTAssertEqual((ping as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertNoThrow(try JSONDecoder().decode(AppInfo.self, from: pingData))
         var pair = URLRequest(url: base.appendingPathComponent("api/pair"))
         pair.httpMethod = "POST"
         pair.httpBody = try JSONSerialization.data(withJSONObject: ["code": server.pairingCode, "deviceName": "Test phone"])
         let (data, response) = try await session.data(for: pair)
         XCTAssertEqual((response as? HTTPURLResponse)?.statusCode, 200)
-        let obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        let token = try XCTUnwrap(obj["token"] as? String)
+        let pairing = try JSONDecoder().decode(PairingResponse.self, from: data)
+        let token = pairing.token
         var protected = URLRequest(url: base.appendingPathComponent("api/collections"))
         protected.setValue(token, forHTTPHeaderField: "X-Comic-Auth")
-        let (_, accepted) = try await session.data(for: protected)
+        let (collectionData, accepted) = try await session.data(for: protected)
         XCTAssertEqual((accepted as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertNoThrow(try JSONDecoder().decode(CollectionsResponse.self, from: collectionData))
+        var libraryRequest = URLRequest(url: base.appendingPathComponent("api/library"))
+        libraryRequest.setValue(token, forHTTPHeaderField: "X-Comic-Auth")
+        let (libraryData, libraryResponse) = try await session.data(for: libraryRequest)
+        XCTAssertEqual((libraryResponse as? HTTPURLResponse)?.statusCode, 200)
+        XCTAssertNoThrow(try JSONDecoder().decode(LibraryLevel.self, from: libraryData))
         var opds = URLRequest(url: base.appendingPathComponent("opds"))
         opds.setValue("Basic " + Data(("reader:" + server.opdsPassword).utf8).base64EncodedString(),
                       forHTTPHeaderField: "Authorization")

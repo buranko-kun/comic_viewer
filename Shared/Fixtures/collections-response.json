@@ -1,0 +1,7 @@
+{
+  "collections": [{"id":"favorites","name":"Favorites","items":[
+    {"id":"local-1","title":"Readable Issue","kind":"library","comicId":"book:one"},
+    {"id":"online-1","title":"Online Series","kind":"online","cover":"https://example.invalid/cover.jpg","comicId":"remote:one","opensCatalog":true,"mustRead":true},
+    {"id":"legacy-1","title":"Legacy Item","kind":"online"}
+  ]}]
+}

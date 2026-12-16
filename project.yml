@@ -36,6 +36,7 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: Sources
+      - path: Shared/SharingModels.swift
     dependencies:
       - package: Swifter
         product: Swifter
@@ -63,6 +64,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: iOS
+      - path: Shared/SharingModels.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: org.example.comicviewer.ios
@@ -84,6 +86,7 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: Tests
+      - path: Shared/Fixtures
     dependencies:
       - target: ComicViewer
     settings:
@@ -98,6 +101,7 @@ targets:
     deploymentTarget: "17.0"
     sources:
       - path: iOSTests
+      - path: Shared/Fixtures
     dependencies:
       - target: ComicViewerMobile
     settings:

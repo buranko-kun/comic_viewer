@@ -164,36 +164,11 @@ final class TorrentManager {
         try FileManager.default.createDirectory(at: savePath, withIntermediateDirectories: true)
 
         let params = try AddTorrentParams.fromFile(url.path, savePath: savePath.path)
-        guard let infoHash = params.infoHash else { throw TorrentManagerError.invalidTorrent }
+        guard params.infoHash != nil else { throw TorrentManagerError.invalidTorrent }
 
         guard let session else { throw TorrentManagerError.sessionUnavailable }
         let handle = try await session.addTorrent(params)
-        let status = await handle.status()
-        let magnet = MagnetLink(
-            infoHash: status.infoHash,
-            displayName: status.name
-        ).uri
-
-        let id = status.infoHash.description
-        downloadHandles[id] = handle
-        upsert(Item(
-            id: id,
-            name: status.name,
-            infoHash: id,
-            magnet: magnet,
-            totalSize: status.totalSize,
-            state: mapState(status.state),
-            progress: status.progress,
-            peers: status.numPeers,
-            downloadRate: status.downloadRate,
-            uploadRate: status.uploadRate,
-            totalDownloaded: status.totalDownloaded,
-            totalUploaded: status.totalUploaded,
-            sourceURL: nil,
-            torrentURL: url.standardizedFileURL,
-            error: nil
-        ))
-        _ = infoHash
+        await registerDownload(handle, torrentURL: url.standardizedFileURL)
     }
 
     func addMagnet(_ uri: String, destination: URL? = nil) async throws {
@@ -205,6 +180,10 @@ final class TorrentManager {
         let params = try AddTorrentParams.fromMagnet(uri, savePath: savePath.path)
         guard let session else { throw TorrentManagerError.sessionUnavailable }
         let handle = try await session.addTorrent(params)
+        await registerDownload(handle, torrentURL: nil)
+    }
+
+    private func registerDownload(_ handle: TorrentHandle, torrentURL: URL?) async {
         let status = await handle.status()
         let magnet = MagnetLink(
             infoHash: status.infoHash,
@@ -227,7 +206,7 @@ final class TorrentManager {
             totalDownloaded: status.totalDownloaded,
             totalUploaded: status.totalUploaded,
             sourceURL: nil,
-            torrentURL: nil,
+            torrentURL: torrentURL,
             error: nil
         ))
     }
