@@ -88,5 +88,6 @@ After phase 3, review the number of places touched by a reading-rule change, the
 - Validation passed. The macOS build succeeds and the full test suite ran 376 tests with 2 skipped and 0 failures.
 - The collection store has moved to `Sources/CollectionStore.swift`. Reading-list creation, detail, card, and editor views have moved to `Sources/ReadingListViews.swift`. XcodeGen regenerated the project file.
 - After those file moves, the focused collection and Home suites passed 27 tests with 0 failures.
+- Cover rendering, custom artwork storage, and local and remote cover selection have moved to `Sources/CollectionCoverViews.swift`. The same 27 focused tests pass after this extraction.
 
 Phase 1 still needs the data and view responsibilities separated into feature files. It also needs error handling checked in every collection editing surface, especially drag-and-drop and reading-list editing. The store currently exposes its most recent persistence error for the Collections screen. Some callers outside that screen do not have a visible error presentation yet.
