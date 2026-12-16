@@ -22,10 +22,6 @@ final class OnlineSearchState {
 /// Unified search across every loaded online catalog.
 /// The search remains indexed and local after the configured sources have loaded.
 struct OnlineSearchView: View {
-    private static let issueNumberRegex = try! NSRegularExpression(
-        pattern: "#\\s*0*(\\d{1,4})\\b|\\b(?:issue|no\\.?|number)\\s*0*(\\d{1,4})\\b",
-        options: [.caseInsensitive]
-    )
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
     @State private var searchState = OnlineSearchState.shared
@@ -43,15 +39,19 @@ struct OnlineSearchView: View {
         if searchState.selectedSourceKey == "__library__" { return [] }
         guard let selected = searchState.selectedSourceKey else { return allResults }
         let scoped = allResults.filter { $0.sourceName == selected }
-        return hideInLibrary ? scoped.filter { !isInLibrary($0) } : scoped
+        return hideInLibrary && libraryIdentityRevision == library.contentRevision
+            ? scoped.filter { !isInLibrary($0) } : scoped
     }
     private var displayedResults: [RemoteComic] {
-        guard hideInLibrary, searchState.selectedSourceKey == nil else { return results }
+        guard hideInLibrary, searchState.selectedSourceKey == nil,
+              libraryIdentityRevision == library.contentRevision else { return results }
         return results.filter { !isInLibrary($0) }
     }
     @State private var libraryIdentityKeys: Set<String> = []
+    @State private var libraryIdentityRevision = -1
     @State private var hideInLibrary = false
     @State private var localResults: [Comic] = []
+    @State private var localResultsToken = ""
     @State private var searching = false
     @State private var searchTask: Task<Void, Never>?
     @State private var openTask: Task<Void, Never>?
@@ -85,7 +85,17 @@ struct OnlineSearchView: View {
             await DownloadManager.shared.refreshCompletedDownloads()
             await OfflineComicStore.shared.refreshAvailability()
         }
-        .task(id: library.contentRevision) { rebuildLibraryIdentityIndex() }
+        .task(id: library.contentRevision) {
+            let revision = library.contentRevision
+            let comics = library.comics
+            let keys = await Task.detached(priority: .utility) {
+                LocalComicSearch.identityKeys(in: comics)
+            }.value
+            guard !Task.isCancelled, revision == library.contentRevision else { return }
+            libraryIdentityKeys = keys
+            libraryIdentityRevision = revision
+            runSearch()
+        }
         .onAppear { runSearch() }
         .task { if !aggregator.loadedOnce { await aggregator.loadRoots() } }
         .onReceive(NotificationCenter.default.publisher(for: .refreshCurrentSection)) { _ in
@@ -103,7 +113,7 @@ struct OnlineSearchView: View {
             HStack(spacing: 10) {
                 Button { router.escapeBack() } label: { Image(systemName: "chevron.left") }
                     .help("Back to Online").pointingHandCursor()
-                SectionHeading(title: "Search", detail: searchState.selectedSourceKey == "__library__" ? "\(localResults.count) books" : "\(results.count) results")
+                SectionHeading(title: "Search", detail: searchState.selectedSourceKey == "__library__" ? "\(localResults.count) books" : "\(displayedResults.count) results")
             }
         } search: {
             NavigationSearchField(prompt: "Search all loaded catalogs", text: $state.query, onlineSuggestions: true, suggestionComics: aggregator.comics, suggestionRevision: String(aggregator.revision))
@@ -189,35 +199,9 @@ struct OnlineSearchView: View {
             }
     }
 
-    private func titleKey(_ title: String) -> String {
-        TitleCleaner.clean(title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
-            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
-    }
-
-    private func issueIdentity(title: String, series: String?) -> String? {
-        let nsTitle = title as NSString
-        let fullRange = NSRange(location: 0, length: nsTitle.length)
-        guard let match = Self.issueNumberRegex.firstMatch(in: title, range: fullRange) else { return nil }
-        let numberRange = match.range(at: match.range(at: 1).location == NSNotFound ? 2 : 1)
-        guard numberRange.location != NSNotFound, let number = Int(nsTitle.substring(with: numberRange)) else { return nil }
-        let inferred = series ?? nsTitle.substring(to: match.range.location)
-        let seriesKey = titleKey(inferred)
-        guard !seriesKey.isEmpty else { return nil }
-        return "issue:\(seriesKey)#\(number)"
-    }
-
     private func isInLibrary(_ comic: RemoteComic) -> Bool {
-        if libraryIdentityKeys.contains("title:" + titleKey(comic.title)) { return true }
-        return issueIdentity(title: comic.title, series: comic.series).map(libraryIdentityKeys.contains) ?? false
-    }
-
-    private func rebuildLibraryIdentityIndex() {
-        var keys = Set<String>()
-        for comic in library.comics where !comic.isRemote {
-            keys.insert("title:" + titleKey(comic.title))
-            if let issue = issueIdentity(title: comic.title, series: comic.series) { keys.insert(issue) }
-        }
-        libraryIdentityKeys = keys
+        if libraryIdentityKeys.contains("title:" + LocalComicSearch.titleKey(comic.title)) { return true }
+        return LocalComicSearch.issueIdentity(title: comic.title, series: comic.series).map(libraryIdentityKeys.contains) ?? false
     }
 
     private func open(_ item: RemoteComic) {
@@ -244,40 +228,55 @@ struct OnlineSearchView: View {
         if q.isEmpty {
             allResults = []; searchState.resultsToken = ""
             localResults = []
+            localResultsToken = ""
             searching = false
             return
         }
 
-        let token = q + "|" + String(aggregator.revision)
-        if searchState.resultsToken == token { searching = false; return }
+        let libraryRevision = library.contentRevision
+        let localToken = q + "|" + String(libraryRevision)
+        let needsLocalSearch = localResultsToken != localToken
+        let catalogRevision = aggregator.revision
+        let catalogToken = q + "|" + String(catalogRevision)
+        let needsCatalogSearch = searchState.resultsToken != catalogToken
+        if !needsLocalSearch && (!needsCatalogSearch || searchState.selectedSourceKey == "__library__") {
+            searching = false
+            return
+        }
         searching = true
         searchTask = Task {
             try? await Task.sleep(for: .milliseconds(180))
             if Task.isCancelled { return }
 
-            let localSnapshot = LibraryModel.shared.comics
-            let localQuery = q.localizedLowercase
-            let matches = await Task.detached(priority: .userInitiated) {
-                localSnapshot.filter { comic in
-                    comic.title.localizedLowercase.contains(localQuery)
-                        || comic.series.localizedLowercase.contains(localQuery)
-                        || (comic.tooltip?.localizedLowercase.contains(localQuery) ?? false)
-                }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            }.value
-            guard !Task.isCancelled, q == searchState.query.trimmingCharacters(in: .whitespaces) else { return }
-            localResults = matches
+            if needsLocalSearch {
+                let localSnapshot = library.comics
+                let localMatches = await Task.detached(priority: .userInitiated) {
+                    LocalComicSearch.results(in: localSnapshot, query: q)
+                }.value
+                guard !Task.isCancelled,
+                      q == searchState.query.trimmingCharacters(in: .whitespaces),
+                      libraryRevision == library.contentRevision else { return }
+                localResults = localMatches
+                localResultsToken = localToken
+            }
             if searchState.selectedSourceKey == "__library__" {
                 searching = false
                 return
             }
+            guard needsCatalogSearch else { searching = false; return }
 
             let catalogItems = aggregator.comics
-            let revision = aggregator.revision
+            let revision = catalogRevision
             let ranked: [RemoteComic]
             do {
                 ranked = try await CatalogSearchCache.shared.search(comics: catalogItems, scope: "unified",
                     revision: String(revision), query: q, mode: .unified)
-            } catch { return }
+            } catch {
+                if !Task.isCancelled,
+                   q == searchState.query.trimmingCharacters(in: .whitespaces),
+                   revision == aggregator.revision { searching = false }
+                return
+            }
             guard revision == aggregator.revision else { return }
             if Task.isCancelled { return }
             guard q == searchState.query.trimmingCharacters(in: .whitespaces) else { return }
@@ -286,13 +285,62 @@ struct OnlineSearchView: View {
                 searchState.resultsQuery = q
             }
             allResults = ranked
-            searchState.resultsToken = q + "|" + String(aggregator.revision)
+            searchState.resultsToken = catalogToken
             searching = false
         }
     }
 
     private func centered<V: View>(@ViewBuilder _ content: () -> V) -> some View {
         content().frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+enum LocalComicSearch {
+    private static let issueNumberRegex = try! NSRegularExpression(
+        pattern: "#\\s*0*(\\d{1,4})\\b|\\b(?:issue|no\\.?|number)\\s*0*(\\d{1,4})\\b",
+        options: [.caseInsensitive]
+    )
+
+    static func results(in comics: [Comic], query: String) -> [Comic] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !term.isEmpty else { return [] }
+        let normalized = SeriesIdentity.key(term)
+        return comics.filter { comic in
+            guard !comic.isRemote else { return false }
+            return [comic.title, comic.series, comic.tooltip ?? ""].contains { field in
+                field.localizedCaseInsensitiveContains(term)
+                    || (!normalized.isEmpty && SeriesIdentity.key(field).contains(normalized))
+            }
+        }.sorted {
+            let order = $0.title.localizedStandardCompare($1.title)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    static func identityKeys(in comics: [Comic]) -> Set<String> {
+        var keys = Set<String>()
+        for comic in comics where !comic.isRemote {
+            keys.insert("title:" + titleKey(comic.title))
+            if let issue = issueIdentity(title: comic.title, series: comic.series) { keys.insert(issue) }
+        }
+        return keys
+    }
+
+    static func titleKey(_ title: String) -> String {
+        TitleCleaner.clean(title).folding(options: [.diacriticInsensitive, .caseInsensitive], locale: .current)
+            .unicodeScalars.filter { CharacterSet.alphanumerics.contains($0) }.map(String.init).joined()
+    }
+
+    static func issueIdentity(title: String, series: String?) -> String? {
+        let nsTitle = title as NSString
+        let fullRange = NSRange(location: 0, length: nsTitle.length)
+        guard let match = issueNumberRegex.firstMatch(in: title, range: fullRange) else { return nil }
+        let numberRange = match.range(at: match.range(at: 1).location == NSNotFound ? 2 : 1)
+        guard numberRange.location != NSNotFound, let number = Int(nsTitle.substring(with: numberRange)) else { return nil }
+        let inferred = series ?? nsTitle.substring(to: match.range.location)
+        let seriesKey = titleKey(inferred)
+        guard !seriesKey.isEmpty else { return nil }
+        return "issue:\(seriesKey)#\(number)"
     }
 }
 

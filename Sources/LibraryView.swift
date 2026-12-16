@@ -49,8 +49,9 @@ struct LibraryView: View {
         get { router.localQuery }
         nonmutating set { router.localQuery = newValue }
     }
-    @AppStorage("library.localFilter") private var localFilter: LocalFilter = .all
-    @AppStorage("library.localSort") private var localSort: LocalSort = .title
+    @AppStorage("library.localFilter") private var localFilter: LocalLibraryFilter = .all
+    @AppStorage("library.localSort") private var localSort: LocalLibrarySort = .title
+    @State private var localResultSet: LocalLibraryResultSet?
     @State private var pendingTorrentSource: URL?
 
     private struct HomeRequest: Equatable {
@@ -62,73 +63,11 @@ struct LibraryView: View {
         HomeSection.ordered(shelfOrder).filter { !hiddenShelves.split(separator: ",").contains(Substring($0.rawValue)) }
     }
 
-    private enum LocalFilter: String, CaseIterable, Identifiable {
-        case all
-        case unread
-        case inProgress
-        case completed
-        case hasChapters
-        case available
-        case missing
-
-        var id: String { rawValue }
-
-        var label: String {
-            switch self {
-            case .all: return "All"
-            case .unread: return "Unread"
-            case .inProgress: return "In Progress"
-            case .completed: return "Completed"
-            case .hasChapters: return "Has Chapters"
-            case .available: return "Downloaded"
-            case .missing: return "Not Downloaded"
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .all: return "books.vertical"
-            case .unread: return "circle"
-            case .inProgress: return "play.circle"
-            case .completed: return "checkmark.circle"
-            case .hasChapters: return "bookmark"
-            case .available: return "checkmark.circle"
-            case .missing: return "icloud.slash"
-            }
-        }
-    }
-
-    private enum LocalSort: String, CaseIterable, Identifiable {
-        case title
-        case manual
-        case series
-        case lastRead
-        case recentlyAdded
-        case progress
-
-        var id: String { rawValue }
-
-        var label: String {
-            switch self {
-            case .title: return "Title"
-            case .manual: return "Custom Order"
-            case .series: return "Series"
-            case .lastRead: return "Last Read"
-            case .recentlyAdded: return "Recently Added"
-            case .progress: return "Progress"
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .title: return "textformat"
-            case .manual: return "hand.draw"
-            case .series: return "rectangle.stack"
-            case .lastRead: return "clock"
-            case .recentlyAdded: return "calendar"
-            case .progress: return "chart.bar"
-            }
-        }
+    private var localResultRequest: LocalLibraryResultRequest {
+        LocalLibraryResultRequest(libraryRevision: library.contentRevision,
+                                  query: localSearchText,
+                                  filter: localFilter,
+                                  sort: localSort)
     }
 
     private var isPortrait: Bool { router.libraryPortrait }
@@ -239,6 +178,27 @@ struct LibraryView: View {
                              active: !localOnly && router.currentDir == nil && router.selectedComic == nil)) {
             if !localOnly && router.currentDir == nil && router.selectedComic == nil { await library.refreshHomeSnapshot() }
         }
+        .task(id: localResultRequest) {
+            guard localOnly else { return }
+            let request = localResultRequest
+            if !request.query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                try? await Task.sleep(for: .milliseconds(150))
+                guard !Task.isCancelled else { return }
+            }
+            let snapshot = library.comics
+            let worker = Task.detached(priority: .userInitiated) {
+                try LocalLibraryResultBuilder.build(snapshot, request: request)
+            }
+            let result: LocalLibraryResultSet
+            do {
+                result = try await withTaskCancellationHandler(operation: { try await worker.value },
+                                                              onCancel: { worker.cancel() })
+            } catch { return }
+            guard !Task.isCancelled,
+                  request == localResultRequest,
+                  request.libraryRevision == library.contentRevision else { return }
+            localResultSet = result
+        }
     }
 
     /// Escape moves up one library level, matching the visible back control.
@@ -250,9 +210,10 @@ struct LibraryView: View {
         guard localOnly, router.currentDir == nil, router.selectedComic == nil, presentation == "all",
               let responder = NSApp.keyWindow?.firstResponder,
               !(responder is NSTextView), !(responder is NSTextField) else { return false }
-        let comics = localSortComics(filteredLocalComics)
+        guard let resultSet = localResultSet, resultSet.request == localResultRequest else { return false }
+        let comics = resultSet.comics
         guard !comics.isEmpty else { return false }
-        let current = keyboardFocusedComicID.flatMap { id in comics.firstIndex { $0.id == id } }
+        let current = keyboardFocusedComicID.flatMap { resultSet.indexByID[$0] }
         if e.keyCode == 36 || e.keyCode == 76 {
             guard let index = current else { return false }
             let comic = comics[index]
@@ -307,9 +268,9 @@ struct LibraryView: View {
         if presentation == "series" && localSearchText.isEmpty {
             seriesGrid
         } else {
-        let comics = localSortComics(filteredLocalComics)
-        RecyclingCoverGrid(ids: comics.map(\.id),
-            revision: "\(library.contentRevision)|\(library.coverRevision)|\(localSort.rawValue)|select:\(selectingComics)|focus:\(keyboardFocusedComicID ?? "")",
+        let comics = localResultSet?.comics ?? []
+        RecyclingCoverGrid(ids: localResultSet?.ids ?? [],
+            revision: "\(library.coverRevision)|\(localResultRequest.token)|select:\(selectingComics)|focus:\(keyboardFocusedComicID ?? "")",
             scrollToIndex: keyboardFocusedComicID.flatMap { id in comics.firstIndex { $0.id == id } }) { index in
                 let comic = comics[index]
                 return AnyView(CoverCell(comic: comic, cache: coverCache, action: {
@@ -326,7 +287,9 @@ struct LibraryView: View {
         }
         .preservingVerticalScrollPosition("library:flat")
         .overlay {
-            if comics.isEmpty {
+            if comics.isEmpty && localResultSet?.request != localResultRequest {
+                ProgressView("Updating library…").frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if comics.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: localSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                           && localFilter == .all ? "books.vertical" : "magnifyingglass")
@@ -371,7 +334,7 @@ struct LibraryView: View {
         let ordered = groups.keys.sorted {
             (groups[$0]?.name ?? $0).localizedStandardCompare(groups[$1]?.name ?? $1) == .orderedAscending
         }
-        return RecyclingCoverGrid(ids: ordered, revision: "series|\(library.contentRevision)|\(library.coverRevision)") { index in
+        return RecyclingCoverGrid(ids: ordered, revision: "series|\(library.coverRevision)|\(localResultRequest.token)") { index in
             let key = ordered[index]
             let name = groups[key]?.name ?? key
             let issues = groups[key]?.comics ?? []
@@ -382,40 +345,8 @@ struct LibraryView: View {
         }.preservingVerticalScrollPosition("library:series")
     }
 
-    /// Search covers title, series, and ComicInfo-derived metadata, then applies a reading-state
-    /// filter and sorts the remaining cards.
     private var filteredLocalComics: [Comic] {
-        let query = localSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
-        if query.isEmpty && localFilter == .all { return library.comics }
-        let normalizedQuery = SeriesIdentity.key(query)
-        let matched = library.comics.filter { comic in
-            let searchFields = [comic.title, comic.series, comic.tooltip ?? ""]
-            let textMatches = query.isEmpty || searchFields.contains { field in
-                field.localizedCaseInsensitiveContains(query)
-                    || (!normalizedQuery.isEmpty && SeriesIdentity.key(field).contains(normalizedQuery))
-            }
-
-            guard textMatches else { return false }
-
-            switch localFilter {
-            case .all:
-                return true
-            case .unread:
-                return ReadingStatus.of(comic.progress) == .unread
-            case .inProgress:
-                return ReadingStatus.of(comic.progress) == .inProgress
-            case .completed:
-                return ReadingStatus.of(comic.progress) == .completed
-            case .hasChapters:
-                return comic.chapterCount > 0
-            case .available:
-                return comic.url.isFileURL && FileManager.default.fileExists(atPath: comic.url.path)
-            case .missing:
-                return !comic.url.isFileURL || !FileManager.default.fileExists(atPath: comic.url.path)
-            }
-        }
-
-        return matched
+        localResultSet?.comics ?? []
     }
 
     private var localEmptyMessage: String {
@@ -432,46 +363,6 @@ struct LibraryView: View {
         }
     }
 
-    private func localSortComics(_ comics: [Comic]) -> [Comic] {
-        func titleOrder(_ a: Comic, _ b: Comic) -> Bool {
-            let title = a.title.localizedStandardCompare(b.title)
-            if title != .orderedSame { return title == .orderedAscending }
-            return a.url.path.localizedStandardCompare(b.url.path) == .orderedAscending
-        }
-
-        switch localSort {
-        case .manual:
-            return comics
-        case .title:
-            return ComicTitleSort.ordered(comics)
-
-        case .series:
-            return comics.sorted {
-                let series = $0.series.localizedStandardCompare($1.series)
-                if series != .orderedSame { return series == .orderedAscending }
-                return titleOrder($0, $1)
-            }
-
-        case .lastRead:
-            return LibraryComicSort.ordered(comics, mode: .lastRead) { comic in
-                CentralStore.lastReadDate(forKey: comic.readingKey)
-            }
-
-        case .recentlyAdded:
-            return LibraryComicSort.ordered(comics, mode: .recentlyAdded) { comic in
-                try? comic.url.resourceValues(forKeys: [.creationDateKey]).creationDate
-            }
-
-        case .progress:
-            return comics.sorted {
-                let a = $0.progress?.fraction ?? 0
-                let b = $1.progress?.fraction ?? 0
-                if a != b { return a > b }
-                return titleOrder($0, $1)
-            }
-        }
-    }
-
     /// The current folder level: sub-folder groups (series / sub-series) to drill into,
     /// followed by the comics that live directly here. Mirrors the on-disk folder tree.
     private func folderGrid(smartCollections: [(kind: SmartCollectionKind, comics: [Comic])]) -> some View {
@@ -479,7 +370,9 @@ struct LibraryView: View {
         let entries = library.entries(at: router.currentDir, matching: unfiltered ? nil : filteredLocalComics, hideEmptyFolders: hideEmptyFolders)
         let atRoot = router.currentDir == nil
         let hasShelves = !smartCollections.isEmpty
-        let visibleIssues = localOnly && localSort != .title ? localSortComics(entries.comics) : entries.comics
+        let visibleIssues = localOnly && localSort != .title
+            ? LocalLibraryResultBuilder.ordered(entries.comics, by: localSort)
+            : entries.comics
         let _ = historyRefresh
         let level = router.path.map { $0.standardizedFileURL.path }.joined(separator: "/")
         let scrollKey = localOnly
@@ -487,7 +380,7 @@ struct LibraryView: View {
             : "library:folder:\(level.isEmpty ? "root" : level)"
         let groups = cardOrder.sorted(entries.groups, at: scrollKey, id: { $0.url.path })
         let issues = localOnly && localSort != .manual ? visibleIssues : cardOrder.sorted(visibleIssues, at: scrollKey, id: { $0.url.path })
-        let version = "\(library.contentRevision)|\(library.coverRevision)|\(organizing)|\(localSort.rawValue)|\(hideEmptyFolders)"
+        let version = "\(library.coverRevision)|\(localResultRequest.token)|\(organizing)|\(hideEmptyFolders)"
         return VStack(spacing: 0) {
             if !atRoot && groups.isEmpty && !issues.isEmpty {
                 seriesHeader(library.entries(at: router.currentDir).comics).padding(.top, 50)
@@ -901,7 +794,7 @@ struct LibraryView: View {
             organizationControls
             Button { library.rescan() } label: { Image(systemName: "arrow.clockwise") }.help("Refresh (⌘R)")
             Menu {
-                ForEach(LocalFilter.allCases) { filter in
+                ForEach(LocalLibraryFilter.allCases) { filter in
                     Button {
                         localFilter = filter
                     } label: {
@@ -921,7 +814,7 @@ struct LibraryView: View {
             .pointingHandCursor()
 
             Menu {
-                ForEach(LocalSort.allCases) { sort in
+                ForEach(LocalLibrarySort.allCases) { sort in
                     Button {
                         localSort = sort
                     } label: {
@@ -942,8 +835,10 @@ struct LibraryView: View {
 
     private var localCountLabel: String {
         let total = library.comics.count
-        let shown = filteredLocalComics.count
-        let count = shown == total ? "\(total) comics" : "\(shown) of \(total)"
+        let count: String
+        if let results = localResultSet, results.request == localResultRequest {
+            count = results.count == total ? "\(total) comics" : "\(results.count) of \(total)"
+        } else { count = "Updating…" }
         return selectingComics ? "\(selectedComicIDs.count) selected · \(count)" : count
     }
 
@@ -1068,66 +963,6 @@ struct LibraryView: View {
                 .rotationEffect(isPortrait ? .degrees(90) : .zero)
                 .frame(width: geo.size.width, height: geo.size.height)
         }
-    }
-}
-
-/// Decorate-sort-undecorate for the library's metadata-backed orders. Metadata is resolved once
-/// per candidate; the comparator only compares immutable values and never reads files or state.
-enum LibraryComicSort {
-    enum Mode: String {
-        case recentlyAdded
-        case lastRead
-    }
-
-    private struct Prepared {
-        let comic: Comic
-        let date: Date
-        let originalIndex: Int
-    }
-
-    static func ordered(_ comics: [Comic], mode: Mode,
-                        dateForComic: (Comic) -> Date?) -> [Comic] {
-        let totalStart = ReaderPerformance.now()
-        let totalID = ReaderPerformance.begin("library_sort_derivation")
-        defer {
-            ReaderPerformance.end("library_sort_derivation", totalID)
-            ReaderPerformance.metric(
-                "library_sort_total mode=\(mode.rawValue) items=\(comics.count)",
-                milliseconds: ReaderPerformance.milliseconds(since: totalStart)
-            )
-        }
-
-        let keyStart = ReaderPerformance.now()
-        let keyID = ReaderPerformance.begin("library_sort_key_extraction")
-        let prepared = comics.enumerated().map { index, comic in
-            Prepared(comic: comic, date: dateForComic(comic) ?? .distantPast,
-                     originalIndex: index)
-        }
-        ReaderPerformance.end("library_sort_key_extraction", keyID)
-        ReaderPerformance.metric(
-            "library_sort_key_extraction mode=\(mode.rawValue) items=\(comics.count)",
-            milliseconds: ReaderPerformance.milliseconds(since: keyStart)
-        )
-
-        let sortStart = ReaderPerformance.now()
-        let sortID = ReaderPerformance.begin("library_sort_prepared_values")
-        let sorted = prepared.sorted { lhs, rhs in
-            if lhs.date != rhs.date { return lhs.date > rhs.date }
-
-            let title = lhs.comic.title.localizedStandardCompare(rhs.comic.title)
-            if title != .orderedSame { return title == .orderedAscending }
-
-            let path = lhs.comic.url.path.localizedStandardCompare(rhs.comic.url.path)
-            if path != .orderedSame { return path == .orderedAscending }
-
-            return lhs.originalIndex < rhs.originalIndex
-        }
-        ReaderPerformance.end("library_sort_prepared_values", sortID)
-        ReaderPerformance.metric(
-            "library_sort_prepared_values mode=\(mode.rawValue) items=\(comics.count)",
-            milliseconds: ReaderPerformance.milliseconds(since: sortStart)
-        )
-        return sorted.map(\.comic)
     }
 }
 

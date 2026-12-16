@@ -99,3 +99,9 @@ After phase 3, review the number of places touched by a reading-rule change, the
 - Focused Home and Library Organization suites pass 31 tests after these changes. The final full macOS suite passes 380 tests, 2 skipped, 0 failures.
 
 `Collections.swift` is down from about 1,650 lines to 811 lines, with the store, disk persistence, models, sorting, reading-list screens, cover management, download status, filesystem watcher, and saved-link resolution separated. Batch drag/drop reports commit failure, reading-list setup is one write, multi-file relocation rolls back written files on failure, and Undo/Redo preserves order across reload. Focused persistence and organization suites pass 31 tests, and the full macOS suite passes 380 tests with 2 skipped and 0 failures. **Phase 1 exit criteria are met.** Phase 2 (one reading-status definition across Library and Smart Collections) is next in the roadmap.
+
+## Phase 3 progress — December 16, 2026
+
+- Local Library now derives one revisioned result set for filtering, sort order, IDs, lookup, keyboard indexes and visible count. Search is debounced, work runs away from the main actor, and obsolete builds stop on cancellation. Availability and date checks occur in result derivation rather than repeated grid or arrow-key work. Folder issue selection now uses the exact group key.
+- Unified Search uses its injected LibraryModel and has independent library/query and catalog/query revisions. Local results refresh when the library changes; in-flight local work is cancelled and late results are rejected. The “in library” identity index is prepared away from rendering. The header count uses the same list as the visible cards.
+- Focused LibraryResultSetTests and OnlineSearchTests pass (5 tests). Coverage includes filtering/order consistency, availability, cancellation, identity keys, metadata matching, and remote exclusion. The full macOS suite passes 386 tests with 0 failures and 0 skips.
