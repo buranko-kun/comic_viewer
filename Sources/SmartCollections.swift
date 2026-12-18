@@ -714,7 +714,7 @@ enum HomeSnapshotBuilder {
         var scanned: [Record] = []
         for comic in input.comics { try Task.checkCancellation(); scanned.append(record(comic)) }
         var all = scanned
-        var seen = Set(all.map { $0.comic.id })
+        var seen = Set(all.map(\.key))
         for issue in input.history {
             try Task.checkCancellation()
             guard let url = URL(string: issue.key), seen.insert(issue.readingKey).inserted,
@@ -732,7 +732,8 @@ enum HomeSnapshotBuilder {
             return order == .orderedSame ? a.comic.url.path < b.comic.url.path : order == .orderedAscending
         }
         func visible(_ records: [Record], in kind: SmartCollectionKind) -> [Comic] {
-            records.filter {
+            if input.dismissals.isEmpty { return records.map(\.comic) }
+            return records.filter {
                 guard let hidden = input.dismissals["\(kind.rawValue)|\($0.key)"] else { return true }
                 return ($0.readAt?.timeIntervalSince1970 ?? 0) > hidden
             }.map(\.comic)
@@ -743,12 +744,13 @@ enum HomeSnapshotBuilder {
             return left == right ? byTitle($0, $1) : left > right
         }
         let added = local
-        let addedEntries = RecentlyAddedEntry.grouped(visible(added, in: .recentlyAdded), roots: input.roots)
+        let addedEntries = RecentlyAddedEntry.grouped(visible(added, in: .recentlyAdded), roots: input.roots,
+                                                     alreadyTitleSorted: true)
         let localComics = local.map(\.comic)
-        let readDates = Dictionary(local.compactMap { record in record.readAt.map { (record.comic.id, $0) } },
+        let readDates = Dictionary(local.compactMap { record in record.readAt.map { (record.key, $0) } },
                                    uniquingKeysWith: { first, _ in first })
         let next = HomeRecommendations.upNext(localComics, roots: input.roots, readDates: readDates)
-        let recordsByID = Dictionary(local.map { ($0.comic.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let recordsByID = Dictionary(local.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let shelves = SmartCollectionKind.allCases.compactMap { kind -> (kind: SmartCollectionKind, comics: [Comic])? in
             let records: [Record]
             switch kind {
@@ -809,7 +811,7 @@ struct RecentlyAddedEntry: Identifiable, Sendable {
         }.map(\.0)
     }
 
-    static func grouped(_ comics: [Comic], roots: [URL],
+    static func grouped(_ comics: [Comic], roots: [URL], alreadyTitleSorted: Bool = false,
                         date: (Comic) -> Date = { (try? $0.url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast }) -> [Self] {
         var buckets: [String: [(Comic, Date)]] = [:]
         for comic in comics {
@@ -818,7 +820,9 @@ struct RecentlyAddedEntry: Identifiable, Sendable {
             buckets[key, default: []].append((comic, date(comic)))
         }
         return buckets.values.map { members in
-            let ordered = ComicTitleSort.ordered(members.map(\.0))
+            // Filtering a title-sorted shelf preserves each folder's member order.
+            let issues = members.map(\.0)
+            let ordered = alreadyTitleSorted ? issues : ComicTitleSort.ordered(issues)
             let first = ordered[0]
             return Self(comic: first, folder: members.count > 1 ? first.url.deletingLastPathComponent() : nil,
                         count: members.count, members: ordered, addedAt: members.map(\.1).max() ?? .distantPast)

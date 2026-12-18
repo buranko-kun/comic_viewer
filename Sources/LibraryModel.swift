@@ -969,9 +969,8 @@ struct LibraryDirectoryIndex: Sendable {
         final class Bucket {
             var comics: [Comic] = []
             var groups: [String: Group] = [:]
-            func add(_ comic: Comic, child: URL, direct: Bool) {
-                if direct { comics.append(comic); return }
-                group(for: child).add(comic)
+            enum Destination {
+                case direct, grouped(Group), outside
             }
             func group(for child: URL) -> Group {
                 let key = child.standardizedFileURL.path
@@ -997,6 +996,7 @@ struct LibraryDirectoryIndex: Sendable {
         let bases = roots.map(\.standardizedFileURL)
         // Resolve each folder's ancestors once, retaining title order for cover selection.
         var ancestors: [String: [Group]] = [:]
+        var destinations: [String: Bucket.Destination] = [:]
         for comic in ComicTitleSort.ordered(comics) {
             let url = comic.url.standardizedFileURL
             let folder = url.deletingLastPathComponent()
@@ -1018,13 +1018,25 @@ struct LibraryDirectoryIndex: Sendable {
                 }
                 for group in ancestors[path] ?? [] { group.add(comic) }
             }
-            for base in bases where url.path.hasPrefix(base.path == "/" ? "/" : base.path + "/") {
-                let prefixCount = base.path == "/" ? 1 : base.path.count + 1
-                let relative = String(url.path.dropFirst(prefixCount))
-                let first = relative.split(separator: "/", maxSplits: 1)
-                if first.count == 1 { root.add(comic, child: url, direct: true) }
-                else { root.add(comic, child: base.appendingPathComponent(String(first[0])), direct: false) }
-                break // overlapping configured roots preserve the original first-match behavior
+            // Siblings have the same first matching library root, including overlapping roots.
+            if destinations[path] == nil {
+                destinations[path] = .outside
+                for base in bases {
+                    let prefix = base.path == "/" ? "/" : base.path + "/"
+                    guard url.path.hasPrefix(prefix) else { continue }
+                    let parts = url.path.dropFirst(prefix.count).split(separator: "/", maxSplits: 1)
+                    if parts.count == 2 {
+                        destinations[path] = .grouped(root.group(for: base.appendingPathComponent(String(parts[0]))))
+                    } else {
+                        destinations[path] = .direct
+                    }
+                    break
+                }
+            }
+            switch destinations[path] {
+            case .direct: root.comics.append(comic)
+            case .grouped(let group): group.add(comic)
+            case .outside, nil: break
             }
         }
         for (path, subdirectories) in children {
