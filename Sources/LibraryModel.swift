@@ -971,9 +971,14 @@ struct LibraryDirectoryIndex: Sendable {
             var groups: [String: Group] = [:]
             func add(_ comic: Comic, child: URL, direct: Bool) {
                 if direct { comics.append(comic); return }
+                group(for: child).add(comic)
+            }
+            func group(for child: URL) -> Group {
                 let key = child.standardizedFileURL.path
-                if groups[key] == nil { groups[key] = Group(child) }
-                groups[key]?.add(comic)
+                if let existing = groups[key] { return existing }
+                let group = Group(child)
+                groups[key] = group
+                return group
             }
             func addEmpty(_ url: URL) {
                 let key = url.standardizedFileURL.path
@@ -990,18 +995,28 @@ struct LibraryDirectoryIndex: Sendable {
         var buckets: [String: Bucket] = [:]
         let root = Bucket()
         let bases = roots.map(\.standardizedFileURL)
+        // Resolve each folder's ancestors once, retaining title order for cover selection.
+        var ancestors: [String: [Group]] = [:]
         for comic in ComicTitleSort.ordered(comics) {
             let url = comic.url.standardizedFileURL
-            var child = url
-            var parent = child.deletingLastPathComponent()
-            var direct = true
-            while parent.path != child.path {
-                if buckets[parent.path] == nil { buckets[parent.path] = Bucket() }
-                buckets[parent.path]?.add(comic, child: child, direct: direct)
-                if parent.path == "/" { break }
-                child = parent
-                parent = parent.deletingLastPathComponent()
-                direct = false
+            let folder = url.deletingLastPathComponent()
+            let path = folder.path
+            if path != url.path {
+                if buckets[path] == nil { buckets[path] = Bucket() }
+                buckets[path]?.comics.append(comic)
+                if ancestors[path] == nil {
+                    var groups: [Group] = []
+                    var child = folder
+                    while child.path != "/" {
+                        let parent = child.deletingLastPathComponent()
+                        guard parent.path != child.path else { break }
+                        if buckets[parent.path] == nil { buckets[parent.path] = Bucket() }
+                        if let bucket = buckets[parent.path] { groups.append(bucket.group(for: child)) }
+                        child = parent
+                    }
+                    ancestors[path] = groups
+                }
+                for group in ancestors[path] ?? [] { group.add(comic) }
             }
             for base in bases where url.path.hasPrefix(base.path == "/" ? "/" : base.path + "/") {
                 let prefixCount = base.path == "/" ? 1 : base.path.count + 1

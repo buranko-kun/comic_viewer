@@ -135,6 +135,10 @@ final class PreparedHomeSnapshotTests: XCTestCase {
         XCTAssertNotNil(library.homeSnapshot?.shelves.first(where: { $0.kind == .completed }))
     }
 
+    func testStateFilenameCompatibility() {
+        XCTAssertEqual(CentralStore.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
     func testSnapshotKeepsLegacyProgressAndExcludesPreviewFromRecentlyRead() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).standardizedFileURL
         let old = root.appendingPathComponent("Old.cbz")
@@ -149,6 +153,20 @@ final class PreparedHomeSnapshotTests: XCTestCase {
         let result = try HomeSnapshotBuilder.build(input)
         XCTAssertEqual(result.shelves.first(where: { $0.kind == .recentlyRead })?.comics.map(\.id), [old.path])
         XCTAssertEqual(result.shelves.first(where: { $0.kind == .continueReading })?.comics.count, 2)
+
+        let unread = (0..<150).map { i in
+            Comic(url: root.appendingPathComponent("Unread \(i).cbz"), series: "Series", isArchive: true,
+                  coverURL: nil, pageCount: 10, progress: nil, chapterCount: 0, metaTitle: nil, tooltip: nil)
+        }
+        let large = HomeSnapshotInput(comics: comics + unread, history: [], offline: [], offlineDirectory: root, dismissals: [:])
+        let indexed = try HomeSnapshotBuilder.build(large)
+        for kind in [SmartCollectionKind.recentlyRead, .continueReading] {
+            XCTAssertEqual(indexed.shelves.first { $0.kind == kind }?.comics.map(\.id),
+                           result.shelves.first { $0.kind == kind }?.comics.map(\.id))
+        }
+        try FileManager.default.removeItem(at: stateURLs[0])
+        let refreshed = try HomeSnapshotBuilder.build(large)
+        XCTAssertTrue(refreshed.shelves.first { $0.kind == .recentlyRead }?.comics.isEmpty ?? true)
     }
 
     func testBackgroundSnapshotScalesToLargeLibraryAndCancelsStaleWork() async throws {

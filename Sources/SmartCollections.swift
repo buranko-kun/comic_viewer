@@ -655,24 +655,41 @@ enum HomeSnapshotBuilder {
             let title: String
             let readAt: Date?
         }
+        // Scope the directory listing to this build so later saves are visible on refresh.
+        let directory = CentralStore.stateDir
+        let names: Set<String>?
+        if input.comics.count + input.history.count >= 128,
+           let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            names = Set(files.filter { $0.hasSuffix(".json") })
+        } else {
+            names = nil // Direct reads for small libraries or an unavailable listing.
+        }
+        var stateURLs: [String: URL] = [:]
         var states: [String: ComicState?] = [:]
         var dates: [String: Date?] = [:]
         func state(for key: String) -> ComicState? {
             if let hit = states[key] { return hit }
-            let state = CentralStore.loadState(forKey: key)
+            if names?.isEmpty == true { return nil }
+            let filename = CentralStore.sha256(key) + ".json"
+            if let names, !names.contains(filename) { return nil }
+            let url = directory.appendingPathComponent(filename)
+            stateURLs[key] = url
+            let state = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(ComicState.self, from: $0) }
             states[key] = .some(state)
             return state
         }
         func record(_ comic: Comic) -> Record {
             let key = comic.readingKey
-            let state = state(for: comic.readingKey)
+            let state = state(for: key)
             let date: Date?
             if let hit = dates[key] { date = hit }
             else {
                 if state?.readingQualified == false { date = nil }
                 else if let saved = state?.lastReadAt { date = saved }
                 else {
-                    date = ((try? FileManager.default.attributesOfItem(atPath: CentralStore.stateURL(for: key).path))?[.modificationDate]) as? Date
+                    date = stateURLs[key].flatMap { url in
+                        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                    }
                 }
                 dates[key] = .some(date)
             }
@@ -854,6 +871,7 @@ enum HomeRecommendations {
     }
 
     static func upNext(_ comics: [Comic], roots: [URL], readDates: [String: Date]) -> [Comic] {
+        guard comics.contains(where: completed) else { return [] }
         let eligible = comics.filter {
             !$0.isRemote && $0.url.isFileURL
                 && LibraryIssueNavigation.isSeriesFolder($0.url.deletingLastPathComponent(), roots: roots)
