@@ -248,17 +248,60 @@ final class PreparedDirectoryIndexTests: XCTestCase {
         XCTAssertEqual(index.updating(updated).entries(at: root.appendingPathComponent("Series")).comics.first?.progress?.page, 4)
         XCTAssertNil(index.entries(at: root.appendingPathComponent("Series")).comics.first?.progress)
     }
+    func testReaderNavigationPreservesOrderAndProgressAcrossIndexing() async {
+        let root = URL(fileURLWithPath: "/reader-fixture")
+        let first = comic("/reader-fixture/Series/Issue 2.cbz")
+        let last = comic("/reader-fixture/Series/Issue 10.cbz")
+        let single = comic("/reader-fixture/Standalone.cbz")
+        let model = LibraryModel(rootFolders: [root], initialComics: [last, single, first])
+        for prepared in [false, true] {
+            if prepared { await model.prepareDirectoryIndex() }
+            XCTAssertEqual(model.adjacentIssue(to: first, offset: 1), last)
+            XCTAssertEqual(model.adjacentIssue(to: last, offset: -1), first)
+            XCTAssertNil(model.adjacentIssue(to: first, offset: -1))
+            XCTAssertNil(model.adjacentIssue(to: last, offset: 1))
+            XCTAssertNil(model.adjacentIssue(to: single, offset: 1))
+            XCTAssertNil(model.comic(forReadingKey: "missing"))
+        }
+        model.applyReadingState(comicKey: last.readingKey, chapterCount: 7)
+        XCTAssertEqual(model.comic(forReadingKey: last.readingKey)?.chapterCount, 7)
+        XCTAssertEqual(model.adjacentIssue(to: first, offset: 1)?.chapterCount, 7)
+        XCTAssertEqual(model.directoryIndexBuilds, 1)
+    }
+
     func testLargeLibraryDirectoryQueriesUsePreparedData() async {
         let root = URL(fileURLWithPath: "/index-benchmark")
         let comics = (0..<120).flatMap { series in (0..<80).map { comic("/index-benchmark/Series \(series)/Issue \($0).cbz") } }
         let model = LibraryModel(rootFolders: [root], initialComics: comics)
         let paths = (0..<120).map { root.appendingPathComponent("Series \($0)") }
+        // Sample across the whole library. Include current-issue resolution in both paths.
+        let keys = stride(from: 0, to: 120, by: 5).map { comics[$0 * 80 + 39].readingKey }
+        let navigationStart = ReaderPerformance.now()
+        let expected = keys.map { key -> String? in
+            guard let current = comics.first(where: { $0.readingKey == key }) else { return nil }
+            let parent = current.url.deletingLastPathComponent().standardizedFileURL
+            guard LibraryIssueNavigation.isSeriesFolder(parent, roots: [root]) else { return nil }
+            let issues = comics.filter { $0.url.deletingLastPathComponent().standardizedFileURL == parent }
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            guard let i = issues.firstIndex(where: { $0.readingKey == key }),
+                  issues.indices.contains(i + 1) else { return nil }
+            return issues[i + 1].readingKey
+        }
+        let legacyNavigation = ReaderPerformance.milliseconds(since: navigationStart)
         let baselineStart = ReaderPerformance.now()
         for path in paths { XCTAssertEqual(model.entries(at: path).comics.count, 80) }
         let baseline = ReaderPerformance.milliseconds(since: baselineStart)
         let buildStart = ReaderPerformance.now()
         await model.prepareDirectoryIndex()
         let build = ReaderPerformance.milliseconds(since: buildStart)
+        let nextStart = ReaderPerformance.now()
+        let actual = keys.map { key in
+            model.comic(forReadingKey: key).flatMap { model.adjacentIssue(to: $0, offset: 1)?.readingKey }
+        }
+        let navigation = ReaderPerformance.milliseconds(since: nextStart)
+        XCTAssertEqual(actual, expected)
+        XCTAssertEqual(actual.compactMap { $0 }.count, keys.count)
+        print("READER_NEXT comics=9600 requests=\(keys.count) legacy_ms=\(legacyNavigation) indexed_ms=\(navigation)")
         let indexedStart = ReaderPerformance.now()
         for _ in 0..<10 { for path in paths { XCTAssertEqual(model.entries(at: path).comics.count, 80) } }
         let indexed = ReaderPerformance.milliseconds(since: indexedStart)

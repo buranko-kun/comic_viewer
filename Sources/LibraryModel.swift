@@ -57,8 +57,36 @@ final class LibraryModel {
         if !isScanning && !folders.isEmpty && (!hasScanned || !conversionWatchers.allSatisfy { $0.isWatching || $0.isStarting }) { scan() }
     }
 
+    private func position(forReadingKey key: String) -> Int? {
+        if let directoryIndex { return directoryIndex.positions[key] }
+        return comics.firstIndex { $0.readingKey == key }
+    }
+
+    func comic(forReadingKey key: String) -> Comic? {
+        let source = comics // Observe changes even for an indexed miss.
+        return position(forReadingKey: key).map { source[$0] }
+    }
+
+    func adjacentIssue(to current: Comic, offset: Int) -> Comic? {
+        let parent = current.url.deletingLastPathComponent().standardizedFileURL
+        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: folders) else { return nil }
+        let siblings: [Comic]
+        if current.url.isFileURL, let directoryIndex {
+            _ = contentRevision
+            siblings = directoryIndex.entries(at: parent).comics
+        } else {
+            siblings = ComicTitleSort.ordered(comics.filter {
+                $0.url.deletingLastPathComponent().standardizedFileURL == parent
+            })
+        }
+        let key = current.readingKey
+        guard let index = siblings.firstIndex(where: { $0.readingKey == key }) else { return nil }
+        let target = index + offset
+        return siblings.indices.contains(target) ? siblings[target] : nil
+    }
+
     func applyReadingState(comicKey: String, chapterCount: Int? = nil) {
-        if let index = comics.firstIndex(where: { $0.readingKey == comicKey }) {
+        if let index = position(forReadingKey: comicKey) {
             let updated = comics[index].withReadingState(CentralStore.loadState(forKey: comicKey), chapterCount: chapterCount)
             if comics[index] != updated {
                 let prepared = directoryIndex?.updating(updated)
@@ -931,6 +959,7 @@ struct LibraryDirectoryIndex: Sendable {
     }
     var directories: [String: Listing]
     var root: Listing
+    let positions: [String: Int]
     let buildMilliseconds: Double
 
     func entries(at directory: URL?) -> Listing {
@@ -1044,7 +1073,10 @@ struct LibraryDirectoryIndex: Sendable {
             for directory in subdirectories { buckets[path]?.addEmpty(directory) }
         }
         for base in bases { for directory in children[base.path] ?? [] { root.addEmpty(directory) } }
-        return Self(directories: buckets.mapValues(\.listing), root: root.listing,
+        // Preserve first-match semantics for duplicate identities in scan order.
+        let positions = Dictionary(comics.enumerated().lazy.map { ($0.element.readingKey, $0.offset) },
+                                   uniquingKeysWith: { first, _ in first })
+        return Self(directories: buckets.mapValues(\.listing), root: root.listing, positions: positions,
                     buildMilliseconds: ReaderPerformance.milliseconds(since: started))
     }
 }
