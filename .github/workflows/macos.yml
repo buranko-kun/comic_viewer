@@ -24,7 +24,10 @@ jobs:
         run: xcodegen generate
 
       - name: Test macOS app
-        run: xcodebuild test -scheme ComicViewer -destination 'platform=macOS' -derivedDataPath build/ci
+        run: xcodebuild test -scheme ComicViewer -destination 'platform=macOS' -derivedDataPath build/ci CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
+
+      - name: Test iOS app
+        run: xcodebuild test -scheme ComicViewerMobile -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath build/ios-ci
 
       - uses: actions/setup-node@v4
         with:

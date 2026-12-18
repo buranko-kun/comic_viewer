@@ -5,10 +5,12 @@ import UniformTypeIdentifiers
 @main
 struct ComicViewerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @State private var model = AppModel.shared
-    @State private var router = AppRouter.shared
-    @State private var library = LibraryModel.shared
+    @State private var dependencies = AppDependencies.shared
     @FocusedValue(\.sectionRefresh) private var sectionRefresh
+
+    private var model: AppModel { dependencies.model }
+    private var router: AppRouter { dependencies.router }
+    private var library: LibraryModel { dependencies.library }
 
     init() {
         SnapshotMode.runIfRequested()   // headless test path; exits if --snapshot given

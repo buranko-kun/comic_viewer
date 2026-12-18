@@ -173,7 +173,12 @@ extension View {
 @MainActor
 @Observable
 final class AppRouter {
-    static let shared = AppRouter(defaults: .standard)
+    static let shared = AppRouter(
+        collectionStore: .shared,
+        model: .shared,
+        defaults: .standard,
+        library: .shared
+    )
     private let readingCollections: CollectionStore
     private let readerModel: AppModel
     private let navigationLibrary: LibraryModel
