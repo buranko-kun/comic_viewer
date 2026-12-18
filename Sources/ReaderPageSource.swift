@@ -60,12 +60,13 @@ enum ReaderPageSource: Sendable {
             // Begin decoding each ready neighbor immediately instead of waiting for every
             // archive extraction. Extraction remains serialized inside the streamer.
             await withTaskGroup(of: Void.self) { group in
-                for url in urls.prefix(3) {
+                let targets = await cache.preparePrefetch(Array(urls.prefix(3)))
+                for url in targets {
                     guard !Task.isCancelled else { break }
                     guard await streamer.ensure(url), !Task.isCancelled else { continue }
                     group.addTask(priority: .utility) {
                         guard !Task.isCancelled else { return }
-                        _ = await cache.image(for: url, maxPixel: maxPixel, priority: .utility)
+                        _ = await cache.preload(url, maxPixel: maxPixel)
                     }
                 }
             }

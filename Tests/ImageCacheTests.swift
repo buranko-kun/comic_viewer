@@ -56,6 +56,73 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertEqual(bytes, cost)
     }
 
+    func testTwoPageBudgetPrioritizesNextAndAvoidsReDecodingVisiblePage() async throws {
+        let pages = try (0..<4).map { try makeImage(named: "page-\($0)", width: 768, height: 1024) }
+        defer { for page in pages { try? FileManager.default.removeItem(at: page) } }
+        let decoded = try XCTUnwrap(ImageLoader.decodeDisplay(pages[0], maxPixel: 1024))
+        let budget = 2 * ImageCache.estimatedCost(of: decoded)
+        let cache = ImageCache(maxBytes: budget)
+        let current = await cache.image(for: pages[1], maxPixel: 1024)
+        await cache.prefetch([pages[2], pages[0], pages[3]], maxPixel: 1024)
+        let again = await cache.image(for: pages[1], maxPixel: 1024)
+        let next = await cache.image(for: pages[2], maxPixel: 1024)
+        XCTAssertNotNil(current)
+        XCTAssertTrue(current?.cgImage === again?.cgImage)
+        XCTAssertNotNil(next)
+        let count = await cache.decodeCount
+        let bytes = await cache.estimatedMemoryBytes
+        XCTAssertEqual(count, 2)
+        XCTAssertLessThanOrEqual(bytes, budget)
+    }
+
+    func testOversizedPrefetchCannotEvictDemandedPage() async throws {
+        let small = try makeImage(named: "small", width: 64, height: 64)
+        let large = try makeImage(named: "large", width: 512, height: 512)
+        defer {
+            try? FileManager.default.removeItem(at: small)
+            try? FileManager.default.removeItem(at: large)
+        }
+        let cache = ImageCache(maxBytes: 128 * 1024)
+        let first = await cache.image(for: small, maxPixel: 512)
+        await cache.prefetch([large], maxPixel: 512)
+        let second = await cache.image(for: small, maxPixel: 512)
+        XCTAssertNotNil(first)
+        XCTAssertTrue(first?.cgImage === second?.cgImage)
+        let bytes = await cache.estimatedMemoryBytes
+        XCTAssertLessThanOrEqual(bytes, 128 * 1024)
+    }
+
+    func testSinglePageBudgetDecodeBenchmark() async throws {
+        let current = try makeImage(named: "current", width: 1024, height: 1536)
+        let neighbor = try makeImage(named: "neighbor", width: 1024, height: 1536)
+        defer {
+            try? FileManager.default.removeItem(at: current)
+            try? FileManager.default.removeItem(at: neighbor)
+        }
+        let sample = try XCTUnwrap(ImageLoader.decodeDisplay(current, maxPixel: 1536))
+        let budget = ImageCache.estimatedCost(of: sample)
+        let control = ImageCache(maxBytes: budget)
+        let cache = ImageCache(maxBytes: budget)
+        // Reproduce the previous unconditional single-neighbor load on each refresh.
+        let start = ReaderPerformance.now()
+        for _ in 0..<8 {
+            _ = await control.image(for: current, maxPixel: 1536)
+            _ = await control.image(for: neighbor, maxPixel: 1536)
+        }
+        let controlMS = ReaderPerformance.milliseconds(since: start)
+        let optimizedStart = ReaderPerformance.now()
+        for _ in 0..<8 {
+            _ = await cache.image(for: current, maxPixel: 1536)
+            await cache.prefetch([neighbor], maxPixel: 1536)
+        }
+        let optimizedMS = ReaderPerformance.milliseconds(since: optimizedStart)
+        let before = await control.decodeCount
+        let after = await cache.decodeCount
+        XCTAssertEqual(before, 16)
+        XCTAssertEqual(after, 1)
+        print("PAGE_CACHE_REFRESH budget=\(budget) control_decodes=\(before) optimized_decodes=\(after) control_ms=\(controlMS) optimized_ms=\(optimizedMS)")
+    }
+
     private func makeImage(named name: String, width: Int, height: Int) throws -> URL {
         let url = FileManager.default.temporaryDirectory
             .appendingPathComponent("ComicViewerImageCache-\(UUID().uuidString)-\(name).png")
