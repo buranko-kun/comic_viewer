@@ -350,9 +350,14 @@ final class LibraryOrganizationTests: XCTestCase {
         let comic = Comic(url: series.appendingPathComponent("Issue.cbz"), series: "Series", isArchive: true,
                           coverURL: nil, pageCount: 0, progress: nil, chapterCount: 0, metaTitle: nil, tooltip: nil)
         let model = LibraryModel(rootFolders: [root], initialComics: [comic])
-        let empty = try model.createSubfolder(named: "Empty", in: root)
-        let containingEmpty = try model.createSubfolder(named: "Nested empty", in: root)
-        _ = try model.createSubfolder(named: "Child", in: containingEmpty)
+        // Keep the injected comic snapshot stable while the index builds. Creating
+        // folders through the UI action would rescan and discard the synthetic comic.
+        let empty = root.appendingPathComponent("Empty", isDirectory: true)
+        let containingEmpty = root.appendingPathComponent("Nested empty", isDirectory: true)
+        for folder in [empty, containingEmpty, containingEmpty.appendingPathComponent("Child", isDirectory: true)] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+            model.recordCreatedFolder(folder)
+        }
         XCTAssertEqual(model.entries(at: root).groups.count, 3)
         XCTAssertEqual(model.entries(at: root, hideEmptyFolders: true).groups.map(\.name), ["Series"])
         XCTAssertEqual(model.entries(at: root).groups.count, 3)

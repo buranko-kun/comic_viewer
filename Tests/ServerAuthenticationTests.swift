@@ -107,12 +107,15 @@ extension ServerAuthenticationTests {
         let server = ComicServer(secrets: secrets, listeningPort: 0)
         server.start()
         defer { server.stop() }
-        for _ in 0..<500 {
-            if server.isRunning || server.lastError != nil { break }
-            try await Task.sleep(for: .milliseconds(20))
+        // Key generation and listener startup can take longer on hosted runners.
+        let deadline = ContinuousClock.now + .seconds(60)
+        while !server.isRunning && server.lastError == nil && ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        guard server.isRunning, server.port > 0 else {
+            return XCTFail(server.lastError ?? "TLS server did not bind a port within 60 seconds")
         }
         XCTAssertNil(server.lastError)
-        XCTAssertTrue(server.isRunning)
         let base = try XCTUnwrap(URL(string: "https://127.0.0.1:\(server.port)"))
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 10
