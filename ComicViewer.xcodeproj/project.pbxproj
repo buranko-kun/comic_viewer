@@ -129,6 +129,11 @@
 		CA765DD61D89688A4E9D9F4D /* OnlineSearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C29AE722473211BE4D0326FD /* OnlineSearchTests.swift */; };
 		CB545FBBCD8E1E5688B4EBDA /* ArchiveSessionManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4804EAFB9B2C68F7BBBDEF97 /* ArchiveSessionManagerTests.swift */; };
 		CBBE0FFCC71817858A868BD0 /* NotionTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4DAE6185D8AF34BCD96FB461 /* NotionTracker.swift */; };
+		02F4726E583D2391B0DFCDDA /* NotionSyncQueue.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4034AF6018FAD78C52FE136 /* NotionSyncQueue.swift */; };
+		E7103B10618FF11C797479AC /* NotionActivityList.swift in Sources */ = {isa = PBXBuildFile; fileRef = 69A1181F8968CEEF08E1E2C8 /* NotionActivityList.swift */; };
+		8B681D7BF661A8EB16602745 /* NotionKeychainVault.swift in Sources */ = {isa = PBXBuildFile; fileRef = E89E93DE385610EA78EA2373 /* NotionKeychainVault.swift */; };
+		F8E4FEB379FBBC75D8053009 /* NotionTrackerClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89D726D871BDA7E2DFF08644 /* NotionTrackerClient.swift */; };
+		216DE58407175E0A438B39B2 /* NotionModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18E7AD89C0880C6DA693F855 /* NotionModels.swift */; };
 		CF2E96679DD85A651ADF9C29 /* ReaderShortcut.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B50B4E613515CDFC8FFC209 /* ReaderShortcut.swift */; };
 		CF6235A4593B70670C3F9FAD /* ConnectView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 637B86E95D70DCD32F86BB31 /* ConnectView.swift */; };
 		CF86749D198CE0093C3228F8 /* ReaderSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 13EB91E44B273B6BC82D3C30 /* ReaderSettingsTests.swift */; };
@@ -250,6 +255,11 @@
 		4D14E42BBAF753F7BCA79278 /* ThumbnailCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThumbnailCache.swift; sourceTree = "<group>"; };
 		4D7E438C988B393BF539C75A /* ReaderSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSettings.swift; sourceTree = "<group>"; };
 		4DAE6185D8AF34BCD96FB461 /* NotionTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionTracker.swift; sourceTree = "<group>"; };
+		E4034AF6018FAD78C52FE136 /* NotionSyncQueue.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionSyncQueue.swift; sourceTree = "<group>"; };
+		69A1181F8968CEEF08E1E2C8 /* NotionActivityList.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionActivityList.swift; sourceTree = "<group>"; };
+		E89E93DE385610EA78EA2373 /* NotionKeychainVault.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionKeychainVault.swift; sourceTree = "<group>"; };
+		89D726D871BDA7E2DFF08644 /* NotionTrackerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionTrackerClient.swift; sourceTree = "<group>"; };
+		18E7AD89C0880C6DA693F855 /* NotionModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionModels.swift; sourceTree = "<group>"; };
 		4EE4B23C552D374B87AD94BD /* SourcePluginStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourcePluginStore.swift; sourceTree = "<group>"; };
 		545BD9C995A6DF92EEB3167D /* TorrentSeedServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentSeedServer.swift; sourceTree = "<group>"; };
 		5469652751829E202471D013 /* ComicViewerMobile.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = ComicViewerMobile.app; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -455,6 +465,11 @@
 				421D43DFC844659E72AD4123 /* MirrorStore.swift */,
 				3D82C0DB4E21A6FDBB5AEA94 /* NavTest.swift */,
 				4DAE6185D8AF34BCD96FB461 /* NotionTracker.swift */,
+				E4034AF6018FAD78C52FE136 /* NotionSyncQueue.swift */,
+				69A1181F8968CEEF08E1E2C8 /* NotionActivityList.swift */,
+				E89E93DE385610EA78EA2373 /* NotionKeychainVault.swift */,
+				89D726D871BDA7E2DFF08644 /* NotionTrackerClient.swift */,
+				18E7AD89C0880C6DA693F855 /* NotionModels.swift */,
 				4CFAAADDD3E6BCDCBF3ADC0A /* OfflineComicStore.swift */,
 				3F27463F662C89A999734E98 /* OnlineSearchView.swift */,
 				9D680F496B370C08B5E491D8 /* OPDSClient.swift */,
@@ -852,6 +867,11 @@
 				29F0D8C92D176ACCC7CA2C8B /* MirrorStore.swift in Sources */,
 				54AA351F41222A338CFF6DEE /* NavTest.swift in Sources */,
 				CBBE0FFCC71817858A868BD0 /* NotionTracker.swift in Sources */,
+				02F4726E583D2391B0DFCDDA /* NotionSyncQueue.swift in Sources */,
+				E7103B10618FF11C797479AC /* NotionActivityList.swift in Sources */,
+				8B681D7BF661A8EB16602745 /* NotionKeychainVault.swift in Sources */,
+				F8E4FEB379FBBC75D8053009 /* NotionTrackerClient.swift in Sources */,
+				216DE58407175E0A438B39B2 /* NotionModels.swift in Sources */,
 				21F1CC8963BFE3B703E82D62 /* OPDSClient.swift in Sources */,
 				24CFEBDEBE52D2D84D18AD43 /* OPDSModels.swift in Sources */,
 				E71BCFA996A600A82F39DCEE /* OPDSServer.swift in Sources */,

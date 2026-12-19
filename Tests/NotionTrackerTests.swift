@@ -3,6 +3,69 @@ import AppKit
 import Security
 @testable import ComicViewer
 
+final class NotionSyncQueueTests: XCTestCase {
+    private let event = NotionReadingEvent(comicKey: "old", title: "Issue", series: nil,
+                                           dataSourceID: "source", finishedAt: nil)
+
+    func testLateAcknowledgementDoesNotDiscardNewerCompletion() {
+        var queue = NotionSyncQueue()
+        let newer = NotionReadingEvent(comicKey: event.comicKey, title: event.title, series: nil,
+                                       dataSourceID: event.dataSourceID, finishedAt: Date())
+        queue.pending[newer.queueID] = newer
+        queue.activity[newer.queueID] = .init(event: newer, state: .ready)
+        queue.acknowledge(event, linkKey: "source|file", pageID: "page", status: event.status)
+        queue.recordFailure(event, message: "stale", priorFailures: 0)
+        XCTAssertEqual(queue.links["source|file"]?.pageID, "page")
+        XCTAssertEqual(queue.pending[newer.queueID], newer)
+        XCTAssertEqual(queue.activity[newer.queueID]?.state, .ready)
+        queue.acknowledge(newer, linkKey: "source|file", pageID: "page", status: newer.status)
+        XCTAssertNil(queue.pending[newer.queueID])
+        XCTAssertEqual(queue.acknowledged[newer.queueID], "Done")
+    }
+
+    func testRetryScheduleSurvivesMoveAndRestart() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = NotionQueueStore(fileURL: folder.appendingPathComponent("queue.json"))
+        let now = Date(timeIntervalSince1970: 1000)
+        var queue = NotionSyncQueue()
+        queue.pending[event.queueID] = event
+        queue.recordFailure(event, message: "retry", priorFailures: 2, now: now)
+        NotionSyncQueue.migrateReferences(in: &queue, from: "old", to: "new")
+        try store.save(&queue)
+        let restored = store.load()
+        XCTAssertNil(restored.activity[event.queueID])
+        XCTAssertEqual(restored.pending["source|new"]?.comicKey, "new")
+        XCTAssertEqual(restored.activity["source|new"]?.failureCount, 3)
+        XCTAssertEqual(restored.activity["source|new"]?.retryAfter, now.addingTimeInterval(240))
+    }
+
+    func testReceiptRetentionOnlyAfterSuccessfulWriteAndNeverForPendingItems() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        var queue = NotionSyncQueue()
+        for i in 0...500 {
+            let id = "receipt-\(i)"
+            queue.activity[id] = .init(id: id, title: "Issue", readingStatus: "Done", state: .synced,
+                                       date: Date(timeIntervalSince1970: Double(i)))
+        }
+        queue.pending[event.queueID] = event
+        queue.activity[event.queueID] = .init(event: event, state: .syncing, date: .distantPast)
+        let blocked = root.appendingPathComponent("file")
+        try Data().write(to: blocked)
+        XCTAssertThrowsError(try NotionQueueStore(fileURL: blocked.appendingPathComponent("queue.json")).save(&queue))
+        XCTAssertEqual(queue.activity.count, 502)
+        let store = NotionQueueStore(fileURL: root.appendingPathComponent("queue.json"))
+        try store.save(&queue)
+        let restored = store.load()
+        XCTAssertEqual(restored.activity.count, 501)
+        XCTAssertNil(restored.activity["receipt-0"])
+        XCTAssertEqual(restored.pending[event.queueID], event)
+        XCTAssertEqual(restored.activity[event.queueID]?.state, .ready)
+    }
+}
+
 @MainActor
 final class NotionTrackerTests: XCTestCase {
     func testStableIdentityMigrationPreservesLinkedPagesAndAcknowledgements() throws {
