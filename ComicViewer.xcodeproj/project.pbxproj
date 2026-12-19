@@ -171,6 +171,13 @@
 		F55490749D19AEF298C2EE43 /* ComicViewerMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ABD0337175EE14B24081DC1 /* ComicViewerMobileApp.swift */; };
 		FA0984DBFED10D45878EF2F7 /* CentralStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1492FB6A54E047EFAFCD05 /* CentralStore.swift */; };
 		FA7639D761ED37951745D38E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 128548028513C0A702EF0041 /* ContentView.swift */; };
+		976ACC31A4E8668643A4920B /* ReaderContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED47B28BAFC3FAE07AA6CC5 /* ReaderContextMenu.swift */; };
+		B133FC8BEE5AAD9F3EC99230 /* ReaderTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50CBD2594F7FACF25BEFC9B /* ReaderTimeline.swift */; };
+		D61C4B0785BDC71F6E483B67 /* ReaderIssueNavigator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68E077457ED86201F72CF6FF /* ReaderIssueNavigator.swift */; };
+		AA331E8A7CB179416F0EC97A /* CursorAutohider.swift in Sources */ = {isa = PBXBuildFile; fileRef = C880BC3CE12EDB0CE9F0F491 /* CursorAutohider.swift */; };
+		C8E90E2EFF9140B7C4E5D802 /* ReaderUpNextOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8817791CC9C685C5FCA1C28 /* ReaderUpNextOverlay.swift */; };
+		B250926F15E674D245DF9F6F /* ReaderViewport.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8D3BD441206AAFE70D285AFB /* ReaderViewport.swift */; };
+		44AD347F7996E53F6B47C9C6 /* ReaderPageCanvas.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90A9C22BDBD7111580C44B16 /* ReaderPageCanvas.swift */; };
 		FABC6938D14C5FD6CF449DFC /* ReadingListViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9DB5FF0BB5878655E46C74 /* ReadingListViews.swift */; };
 		FB72B80A3BB28D894C52A2E1 /* SupportedTypes.swift in Sources */ = {isa = PBXBuildFile; fileRef = B976B59A28A99771F721066D /* SupportedTypes.swift */; };
 		FB7948B5DA947ECDBFD2B412 /* ComicState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09C011329AB59220B71B8DDF /* ComicState.swift */; };
@@ -205,6 +212,13 @@
 		0B9DB5FF0BB5878655E46C74 /* ReadingListViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingListViews.swift; sourceTree = "<group>"; };
 		1145BC5DD1615763404755D3 /* ComicServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicServer.swift; sourceTree = "<group>"; };
 		128548028513C0A702EF0041 /* ContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ContentView.swift; sourceTree = "<group>"; };
+		2ED47B28BAFC3FAE07AA6CC5 /* ReaderContextMenu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderContextMenu.swift; sourceTree = "<group>"; };
+		C50CBD2594F7FACF25BEFC9B /* ReaderTimeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderTimeline.swift; sourceTree = "<group>"; };
+		68E077457ED86201F72CF6FF /* ReaderIssueNavigator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderIssueNavigator.swift; sourceTree = "<group>"; };
+		C880BC3CE12EDB0CE9F0F491 /* CursorAutohider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CursorAutohider.swift; sourceTree = "<group>"; };
+		F8817791CC9C685C5FCA1C28 /* ReaderUpNextOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderUpNextOverlay.swift; sourceTree = "<group>"; };
+		8D3BD441206AAFE70D285AFB /* ReaderViewport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderViewport.swift; sourceTree = "<group>"; };
+		90A9C22BDBD7111580C44B16 /* ReaderPageCanvas.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderPageCanvas.swift; sourceTree = "<group>"; };
 		13EB91E44B273B6BC82D3C30 /* ReaderSettingsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSettingsTests.swift; sourceTree = "<group>"; };
 		1751CCD02397455AEACCC32B /* SmartCollectionsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SmartCollectionsTests.swift; sourceTree = "<group>"; };
 		175846609DC627047E7AA94D /* StorageUtility.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageUtility.swift; sourceTree = "<group>"; };
@@ -437,6 +451,13 @@
 				E3C6C59A83B84AFBFAECDEEF /* ComicViewerApp.swift */,
 				3A9BBCCE4631C68FCA6DDDF1 /* ComicVine.swift */,
 				128548028513C0A702EF0041 /* ContentView.swift */,
+				2ED47B28BAFC3FAE07AA6CC5 /* ReaderContextMenu.swift */,
+				C50CBD2594F7FACF25BEFC9B /* ReaderTimeline.swift */,
+				68E077457ED86201F72CF6FF /* ReaderIssueNavigator.swift */,
+				C880BC3CE12EDB0CE9F0F491 /* CursorAutohider.swift */,
+				F8817791CC9C685C5FCA1C28 /* ReaderUpNextOverlay.swift */,
+				8D3BD441206AAFE70D285AFB /* ReaderViewport.swift */,
+				90A9C22BDBD7111580C44B16 /* ReaderPageCanvas.swift */,
 				E936918413F1E8EDF683785F /* ContinuousComicReader.swift */,
 				758250795B3F59CE7C14AA2C /* DirectoryWatcher.swift */,
 				A311CCF811CA961B49FE9827 /* DisplayImage.swift */,
@@ -837,6 +858,13 @@
 				658CE98968D06D2723A947BB /* ComicViewerApp.swift in Sources */,
 				6F84DB744B1D7994F3C26C58 /* ComicVine.swift in Sources */,
 				FA7639D761ED37951745D38E /* ContentView.swift in Sources */,
+				976ACC31A4E8668643A4920B /* ReaderContextMenu.swift in Sources */,
+				B133FC8BEE5AAD9F3EC99230 /* ReaderTimeline.swift in Sources */,
+				D61C4B0785BDC71F6E483B67 /* ReaderIssueNavigator.swift in Sources */,
+				AA331E8A7CB179416F0EC97A /* CursorAutohider.swift in Sources */,
+				C8E90E2EFF9140B7C4E5D802 /* ReaderUpNextOverlay.swift in Sources */,
+				B250926F15E674D245DF9F6F /* ReaderViewport.swift in Sources */,
+				44AD347F7996E53F6B47C9C6 /* ReaderPageCanvas.swift in Sources */,
 				7F2AB7AE415488D6930430CF /* ContinuousComicReader.swift in Sources */,
 				4019A9798257D082F74ABFA4 /* DirectoryWatcher.swift in Sources */,
 				C5000B15903115DE7D8434C3 /* DisplayImage.swift in Sources */,
