@@ -44,7 +44,10 @@ final class LibraryBoundaryTests: XCTestCase {
         let snapshot = LibraryScanner(readingState: store).scanLibrary([root, series])
         XCTAssertEqual(snapshot.comics.count, 1)
         XCTAssertEqual(snapshot.comics.first?.progress?.page, 3)
-        XCTAssertEqual(snapshot.children[root.path]?.map(\.path), [series.path])
+        // macOS may enumerate the temporary directory through /private/var or /var.
+        let children = try XCTUnwrap(snapshot.children[root.path])
+        XCTAssertEqual(children.map { $0.resolvingSymlinksInPath().path },
+                       [series.resolvingSymlinksInPath().path])
         let model = LibraryModel(rootFolders: [], initialComics: snapshot.comics, readingState: store)
         await model.prepareDirectoryIndex()
         try store.save(ComicState(lastPage: "5.jpg", lastIndex: 4, pageCount: 10), forKey: key)
