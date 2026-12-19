@@ -26,6 +26,18 @@ jobs:
       - name: Test macOS app
         run: xcodebuild test -scheme ComicViewer -destination 'platform=macOS' -derivedDataPath build/ci CODE_SIGN_IDENTITY=- DEVELOPMENT_TEAM=
 
+      - name: Measure macOS startup to first root appearance
+        run: |
+          python3 - <<'PY'
+          import os, subprocess, time
+          binary = "build/ci/Build/Products/Debug/ComicViewer.app/Contents/MacOS/ComicViewer"
+          env = dict(os.environ, COMIC_VIEWER_BENCHMARK_START=str(time.time()))
+          result = subprocess.run([binary], env=env, stdout=subprocess.PIPE, text=True, timeout=45, check=True)
+          print(result.stdout)
+          if "APP_ROOT_APPEAR_MS=" not in result.stdout:
+              raise SystemExit("Missing startup measurement")
+          PY
+
       - name: Test iOS app
         run: xcodebuild test -scheme ComicViewerMobile -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath build/ios-ci
 

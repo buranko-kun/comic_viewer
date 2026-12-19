@@ -23,6 +23,30 @@ final class ContinuousReaderLayoutTests: XCTestCase {
         check(720, nil)
     }
 
+    func testScrollingLayoutBenchmark() {
+        let aspects = (0..<2000).map { CGFloat(60 + $0 % 20) / 100 }
+        func run(rebuild: Bool) -> (ranges: [ClosedRange<Int>], ms: Double) {
+            var metrics = ContinuousReaderPageMetrics(aspects: aspects, width: 900)
+            var ranges: [ClosedRange<Int>] = []
+            let start = ReaderPerformance.now()
+            for step in 0..<500 {
+                if rebuild {
+                    metrics = ContinuousReaderPageMetrics(aspects: aspects, width: 900)
+                } else {
+                    metrics.refresh(aspects: aspects, width: 900, firstChange: nil)
+                }
+                let y = CGFloat(step * 140)
+                if let range = metrics.visiblePages(from: y, through: y + 1000) { ranges.append(range) }
+            }
+            return (ranges, ReaderPerformance.milliseconds(since: start))
+        }
+        let baseline = run(rebuild: true)
+        let cached = run(rebuild: false)
+        XCTAssertEqual(baseline.ranges, cached.ranges)
+        XCTAssertEqual(cached.ranges.count, 500)
+        print("SCROLL_LAYOUT pages=2000 updates=500 rebuild_ms=\(baseline.ms) cached_ms=\(cached.ms)")
+    }
+
     func testAspectMetricsProduceStablePageOriginsAndTotalHeight() {
         let layout = ContinuousReaderPageMetrics(aspects: [1, 0.5, 2], width: 100)
 

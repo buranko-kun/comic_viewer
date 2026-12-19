@@ -47,6 +47,45 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertEqual(pages.bytes, ImageCache.estimatedCost(of: image) * 8)
     }
 
+    @MainActor
+    func testReaderPageTurnBenchmark() async throws {
+        var urls: [URL] = []
+        let session = ReaderSession()
+        defer {
+            session.cancel()
+            for url in urls { try? FileManager.default.removeItem(at: url) }
+        }
+        for index in 0..<10 {
+            urls.append(try makeImage(named: "turn-\(index)", width: 1200, height: 1800))
+        }
+        // Include state setup and first decode, but exclude fixture generation.
+        let start = ReaderPerformance.now()
+        session.prepareForOpen(name: "Page turn benchmark", remote: false)
+        session.beginComic(items: urls, folder: nil, comicKey: nil)
+        func waitForPage(_ index: Int) async throws {
+            let deadline = ContinuousClock.now + .seconds(10)
+            while session.isLoadingPage && ContinuousClock.now < deadline {
+                try await Task.sleep(for: .milliseconds(1))
+            }
+            XCTAssertFalse(session.isLoadingPage)
+            XCTAssertEqual(session.index, index)
+            XCTAssertNotNil(session.current)
+            XCTAssertNil(session.failedURL)
+        }
+        try await waitForPage(0)
+        let first = ReaderPerformance.milliseconds(since: start)
+        var samples: [Double] = []
+        for index in 1..<urls.count {
+            try await Task.sleep(for: .milliseconds(100))
+            let before = ReaderPerformance.now()
+            session.next()
+            try await waitForPage(index)
+            samples.append(ReaderPerformance.milliseconds(since: before))
+        }
+        samples.sort()
+        print("READER_SESSION png=1200x1800 first_ms=\(first) turns=\(samples.count) median_ms=\(samples[4]) worst_ms=\(samples[8])")
+    }
+
     func testCacheEvictsOldestImagesToStayWithinByteBudget() async throws {
         let firstURL = try makeImage(named: "first", width: 64, height: 64)
         let secondURL = try makeImage(named: "second", width: 64, height: 64)

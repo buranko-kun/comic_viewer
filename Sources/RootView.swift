@@ -110,6 +110,14 @@ struct RootView: View {
             appKeyMonitor.start(key: handleAppKey)
             cursorHider.start()
             if router.route == .library { maximizeWindow() }
+            #if DEBUG
+            if let value = ProcessInfo.processInfo.environment["COMIC_VIEWER_BENCHMARK_START"],
+               let start = Double(value) {
+                let milliseconds = (Date().timeIntervalSince1970 - start) * 1000
+                print("APP_ROOT_APPEAR_MS=\(milliseconds)")
+                DispatchQueue.main.async { NSApp.terminate(nil) }
+            }
+            #endif
         }
         .onDisappear {
             appKeyMonitor.stop()
