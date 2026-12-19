@@ -17,6 +17,48 @@ private actor ProgressSender {
 
 @MainActor
 final class ProgressSyncTests: XCTestCase {
+    func testLateAcknowledgementAfterDisconnectLeavesProgressForRetry() async throws {
+        let suite = "ProgressSyncTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("first.local", forKey: "conn.host")
+        let started = expectation(description: "Sending")
+        let returned = expectation(description: "Late acknowledgement")
+        let connection = ServerConnection(defaults: defaults, sendProgress: { _, _ in
+            started.fulfill()
+            // Simulate a transport that reports success even after cancellation.
+            try? await Task.sleep(for: .seconds(10))
+            returned.fulfill()
+        })
+        connection.queueProgress(comicID: "issue", index: 7, count: 12, seconds: 10, visited: 3)
+        connection.retryPendingProgress()
+        await fulfillment(of: [started], timeout: 3)
+        connection.disconnect()
+        await fulfillment(of: [returned], timeout: 3)
+        await Task.yield()
+        let data = try XCTUnwrap(defaults.data(forKey: "progress.pending"))
+        let pending = try JSONDecoder().decode([String: PendingReadingProgress].self, from: data)
+        XCTAssertEqual(pending.values.first?.index, 7)
+    }
+
+    func testRetrySleepDoesNotRetainDiscardedConnection() async throws {
+        let suite = "ProgressSyncTests-" + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("first.local", forKey: "conn.host")
+        var connection: ServerConnection? = ServerConnection(defaults: defaults, progressRetryDelay: .seconds(10),
+            sendProgress: { _, _ in throw URLError(.networkConnectionLost) })
+        weak var reference = connection
+        connection?.queueProgress(comicID: "issue", index: 1, count: 3, seconds: 10, visited: 3)
+        connection?.retryPendingProgress()
+        for _ in 0..<100 where connection?.progressSyncError == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNotNil(connection?.progressSyncError)
+        connection = nil
+        XCTAssertNil(reference)
+    }
+
     func testLiveMacPairingImagesAndAcknowledgedProgress() async throws {
         let env = ProcessInfo.processInfo.environment
         guard let raw = env["CV_SHARING_HOST"], let url = URL(string: raw),

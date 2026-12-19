@@ -100,9 +100,10 @@ struct NativeContinuousComicReader: NSViewRepresentable {
         context.coordinator.synchronize()
     }
     static func dismantleNSView(_ scroll: ContinuousReaderScrollView, coordinator: Coordinator) {
-        if let observer = coordinator.observer { NotificationCenter.default.removeObserver(observer) }
-        for task in coordinator.tasks.values { task.cancel() }
+        coordinator.detach()
         scroll.didLayout = nil
+        scroll.makeContextMenu = nil
+        (scroll.documentView as? ContinuousReaderDocument)?.makeContextMenu = nil
     }
 
     @MainActor final class Coordinator {
@@ -128,6 +129,17 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             visiblePage = model.index
             pendingJump = model.index
         }
+        func detach() {
+            if let observer { NotificationCenter.default.removeObserver(observer) }
+            observer = nil
+            scroll = nil
+            for task in tasks.values { task.cancel() }
+            tasks.removeAll()
+            for host in hosts.values { host.removeFromSuperview() }
+            hosts.removeAll()
+            hostedRange = nil
+        }
+
         func synchronize() {
             if aspects.count != model.items.count {
                 aspects = Array(aspects.prefix(model.items.count))
@@ -201,10 +213,10 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             guard tasks[index] == nil, let host = hosts[index] else { return }
             host.showLoading()
             let pixels = min(4096, Int(max(1, contentWidth) * (scroll?.window?.backingScaleFactor ?? 2) * 2))
-            tasks[index] = Task { @MainActor [weak self] in
-                guard let self else { return }
+            tasks[index] = Task { @MainActor [weak self, model] in
+                guard !Task.isCancelled else { return }
                 let image = await model.continuousPage(at: index, maxPixel: pixels)
-                guard !Task.isCancelled, let host = hosts[index] else { return }
+                guard !Task.isCancelled, let self, let host = self.hosts[index] else { return }
                 tasks[index] = nil
                 if let image {
                     host.show(image.cgImage)

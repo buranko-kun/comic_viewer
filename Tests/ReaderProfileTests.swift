@@ -109,6 +109,15 @@ final class ReaderProfileTests: XCTestCase {
             peak = max(peak, try residentMiB())
         }
         XCTAssertLessThanOrEqual(maxHosts, 4)
+        model.goTo(index: 0)
+        coordinator.synchronize()
+        let outstanding = Array(coordinator.tasks.values)
+        XCTAssertFalse(outstanding.isEmpty)
+        NativeContinuousComicReader.dismantleNSView(scroll, coordinator: coordinator)
+        XCTAssertTrue(outstanding.allSatisfy { $0.isCancelled })
+        XCTAssertTrue(coordinator.tasks.isEmpty)
+        XCTAssertTrue(document.subviews.isEmpty)
+        XCTAssertNil(coordinator.scroll)
         draws.sort()
         print("CBZ_PROFILE pages=20 first_ms=\(first) draw_median_ms=\(draws[10]) draw_p95_ms=\(draws[18]) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) max_hosts=\(maxHosts)")
     }

@@ -255,26 +255,32 @@ final class ServerConnection {
         guard pendingProgress.values.contains(where: { $0.server == server }) else { return }
         let generation = UUID()
         progressGeneration = generation
+        // Never retain the connection over a network request or retry delay.
+        let send = sendProgress
+        let delay = progressRetryDelay
         progressTask = Task { [weak self] in
-            guard let self else { return }
-            defer { if self.progressGeneration == generation { self.progressTask = nil } }
-            while !Task.isCancelled, self.serverIdentifier == server {
-                guard let row = self.pendingProgress.values.filter({ $0.server == server }).min(by: { $0.sequence < $1.sequence }),
-                      let client = self.client else { return }
+            defer { if self?.progressGeneration == generation { self?.progressTask = nil } }
+            while !Task.isCancelled, self?.progressGeneration == generation,
+                  self?.serverIdentifier == server {
+                guard let row = self?.pendingProgress.values.filter({ $0.server == server }).min(by: { $0.sequence < $1.sequence }),
+                      let client = self?.client else { return }
                 do {
-                    try await self.sendProgress(client, row)
+                    try await send(client, row)
+                    guard !Task.isCancelled, let self, self.progressGeneration == generation,
+                          self.serverIdentifier == server else { return }
                     if self.pendingProgress[row.key]?.sequence == row.sequence {
                         self.pendingProgress[row.key] = nil
                         self.persistProgress()
                     }
                     self.progressSyncError = nil
                 } catch ServerClient.ClientError.unauthorized {
-                    self.progressSyncError = "Reconnect to sync progress"
+                    guard !Task.isCancelled, self?.progressGeneration == generation else { return }
+                    self?.progressSyncError = "Reconnect to sync progress"
                     return
                 } catch {
-                    guard !Task.isCancelled, self.progressGeneration == generation else { return }
-                    self.progressSyncError = "Progress waiting to sync"
-                    do { try await Task.sleep(for: self.progressRetryDelay) } catch { return }
+                    guard !Task.isCancelled, self?.progressGeneration == generation else { return }
+                    self?.progressSyncError = "Progress waiting to sync"
+                    do { try await Task.sleep(for: delay) } catch { return }
                 }
             }
         }
@@ -282,6 +288,7 @@ final class ServerConnection {
 
     func disconnect() {
         isConnected = false
+        progressGeneration = UUID()
         progressTask?.cancel()
         progressTask = nil
     }

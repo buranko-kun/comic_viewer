@@ -13,6 +13,7 @@ actor FileDownloadService: FileTransferring {
     func perform(from url: URL, title: String,
                                 destinationFolder: URL, referrer: URL?,
                                 onProgress: @escaping @Sendable (Double?) -> Void) async throws -> URL {
+        try Task.checkCancellation()
         let fm = FileManager.default
 
         let tempURL: URL
@@ -132,7 +133,7 @@ private final class ProgressDelegate: NSObject, URLSessionDataDelegate, @uncheck
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
     private var task: URLSessionDataTask?
-    private var cancelled = false
+    private var finished = false
     private let stagedURL: URL
     private var handle: FileHandle?
     private var response: URLResponse?
@@ -158,9 +159,8 @@ private final class ProgressDelegate: NSObject, URLSessionDataDelegate, @uncheck
         try await withTaskCancellationHandler {
             try await withCheckedThrowingContinuation { continuation in
                 lock.lock()
-                if cancelled {
+                if finished {
                     lock.unlock()
-                    try? FileManager.default.removeItem(at: stagedURL)
                     continuation.resume(throwing: CancellationError())
                 } else {
                     self.continuation = continuation
@@ -171,23 +171,24 @@ private final class ProgressDelegate: NSObject, URLSessionDataDelegate, @uncheck
                 }
             }
         } onCancel: {
-            self.lock.lock()
-            self.cancelled = true
-            let task = self.task
-            self.lock.unlock()
-            task?.cancel()
-            self.finish(.failure(CancellationError()))
+            self.finish(.failure(CancellationError()), cancelTransport: true)
         }
     }
 
-    private func finish(_ result: Result<(URL, URLResponse), Error>) {
+    private func finish(_ result: Result<(URL, URLResponse), Error>, cancelTransport: Bool = false) {
         lock.lock()
+        // Only one callback owns the continuation and staged file. A late cancellation
+        // must not delete a file already handed off for validation.
+        guard !finished else { lock.unlock(); return }
+        finished = true
+        let taskToCancel = cancelTransport ? task : nil
         let continuation = self.continuation
         self.continuation = nil
         self.task = nil
         try? handle?.close()
         handle = nil
         lock.unlock()
+        taskToCancel?.cancel()
         if case .failure = result {
             try? FileManager.default.removeItem(at: stagedURL)
             TemporaryWorkStore.shared.release(stagedURL)
