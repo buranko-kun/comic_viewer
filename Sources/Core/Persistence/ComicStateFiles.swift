@@ -13,6 +13,22 @@ struct ComicStateFiles: Sendable {
         directory.appendingPathComponent(CentralStore.sha256(key) + ".json")
     }
 
+    // A bounded set of process-local locks shared by all stores. Nested writes
+    // re-enter the same lock. Keep transactions synchronous and confined to one file.
+    private static let locks = (0..<64).map { _ in NSRecursiveLock() }
+
+    static func transaction<T>(at url: URL, _ body: () throws -> T) rethrows -> T {
+        let lock = locks[url.standardizedFileURL.path.hashValue & 63]
+        lock.lock()
+        defer { lock.unlock() }
+        return try body()
+    }
+
+    static func existing(at url: URL) throws -> ComicState? {
+        do { return try read(at: url) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
     static func read(at url: URL) throws -> ComicState {
         try decode(Data(contentsOf: url))
     }
@@ -22,8 +38,10 @@ struct ComicStateFiles: Sendable {
     }
 
     static func write(_ state: ComicState, to url: URL) throws {
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        try transaction(at: url) {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        }
     }
 
     func load(forKey key: String) -> ComicState? {

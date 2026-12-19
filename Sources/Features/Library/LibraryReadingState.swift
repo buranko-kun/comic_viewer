@@ -15,20 +15,22 @@ struct LibraryReadingState: Sendable {
     func save(_ state: ComicState, forKey key: String) throws { try files.save(state, forKey: key) }
 
     func reset(_ key: String, removingChapters: Bool) throws {
-        guard var state = load(forKey: key) else { return }
-        if removingChapters && state.horizontalFormat == nil {
-            try FileManager.default.removeItem(at: url(for: key))
-            return
+        try ComicStateFiles.transaction(at: url(for: key)) {
+            guard var state = load(forKey: key) else { return }
+            if removingChapters && state.horizontalFormat == nil {
+                try FileManager.default.removeItem(at: url(for: key))
+                return
+            }
+            if removingChapters {
+                state.chapters = []
+                state.chapterNames = [:]
+            }
+            state.lastPage = nil
+            state.lastIndex = nil
+            state.pageCount = nil
+            state.lastReadAt = nil
+            state.readingQualified = false
+            try save(state, forKey: key)
         }
-        if removingChapters {
-            state.chapters = []
-            state.chapterNames = [:]
-        }
-        state.lastPage = nil
-        state.lastIndex = nil
-        state.pageCount = nil
-        state.lastReadAt = nil
-        state.readingQualified = false
-        try save(state, forKey: key)
     }
 }

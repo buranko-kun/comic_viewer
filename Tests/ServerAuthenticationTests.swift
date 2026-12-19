@@ -6,6 +6,16 @@ import Security
 
 @MainActor
 final class ServerAuthenticationTests: XCTestCase {
+    func testSharingLibrariesUseIndependentCatalogs() {
+        let first = LibraryModel(rootFolders: [])
+        let second = LibraryModel(rootFolders: [])
+        let a = SharingLibrary(library: { first }, collections: { [] }, flush: { _ in })
+        let b = SharingLibrary(library: { second }, collections: { [] }, flush: { _ in })
+        XCTAssertTrue(a.library() === first)
+        XCTAssertTrue(b.library() === second)
+        XCTAssertFalse(a.online === b.online)
+    }
+
     func testCodeExpiresAndDeviceCredentialsPersistAndRevoke() throws {
         let secrets = SharingSecrets(persistent: false)
         let server = ComicServer(secrets: secrets)

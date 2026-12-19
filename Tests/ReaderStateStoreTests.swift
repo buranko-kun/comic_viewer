@@ -4,6 +4,51 @@ import XCTest
 
 @MainActor
 final class ReaderStateStoreTests: XCTestCase {
+    func testConcurrentTransactionsKeepAllAnnotations() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = ComicStateFiles(directory: directory).url(for: "book")
+        try ComicStateFiles.write(ComicState(), to: url)
+        DispatchQueue.concurrentPerform(iterations: 32) { index in
+            do {
+                try ComicStateFiles.transaction(at: url) {
+                    var state = try ComicStateFiles.read(at: url)
+                    state.chapters.append(String(index))
+                    try ComicStateFiles.write(state, to: url)
+                }
+            } catch { XCTFail(String(describing: error)) }
+        }
+        XCTAssertEqual(try Set(ComicStateFiles.read(at: url).chapters), Set((0..<32).map { String($0) }))
+    }
+
+    func testDelayedDesktopAnnotationsRespectPhoneProgressUntilNavigation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ComicStateFiles(directory: directory)
+        let reader = ReaderStateStore(files: files)
+        let key = "book"
+        var desktop = ComicState(lastPage: "a", lastIndex: 0, pageCount: 10, path: key)
+        try files.save(desktop, forKey: key)
+        reader.configure(comicKey: key, legacyStateURLs: [])
+        desktop.chapters = ["a"]
+        reader.scheduleSave(desktop)
+        XCTAssertTrue(try ServerProgress.commit(key: key, index: 5, count: 10, lastPage: "f",
+            seconds: 31, visited: 4, clientID: UUID().uuidString, sequence: 1, directory: directory))
+        reader.flush()
+        XCTAssertEqual(files.load(forKey: key)?.lastIndex, 5)
+        XCTAssertEqual(files.load(forKey: key)?.chapters, ["a"])
+        desktop.lastPage = "b"
+        desktop.lastIndex = 1
+        XCTAssertTrue(reader.save(desktop).succeeded)
+        XCTAssertEqual(files.load(forKey: key)?.lastIndex, 1)
+        let damaged = Data("damaged".utf8)
+        try damaged.write(to: files.url(for: key))
+        XCTAssertFalse(reader.save(desktop).succeeded)
+        XCTAssertThrowsError(try ServerProgress.commit(key: key, index: 2, count: 10, lastPage: "c",
+            seconds: 31, visited: 4, clientID: nil, sequence: nil, directory: directory))
+        XCTAssertEqual(try Data(contentsOf: files.url(for: key)), damaged)
+    }
+
     func testReaderAndLibraryShareInjectedFilesAcrossRelocation() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

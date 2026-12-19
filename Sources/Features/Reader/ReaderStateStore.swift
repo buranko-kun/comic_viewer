@@ -26,6 +26,7 @@ final class ReaderStateStore {
     private var saveTask: Task<Void, Never>?
     private var pendingState: ComicState?
     private var activity = ReadingActivity()
+    private var lastLocalState: ComicState?
     private var previousReadAt: Date?
     private var previouslyQualified = false
 
@@ -45,6 +46,7 @@ final class ReaderStateStore {
         self.legacyStateURLs = legacyStateURLs
         activity = ReadingActivity()
         let previous = load().state
+        lastLocalState = previous
         previousReadAt = previous?.lastReadAt
         if previous?.readingQualified == nil, let stateURL {
             previousReadAt = previousReadAt ?? ((try? FileManager.default.attributesOfItem(atPath: stateURL.path))?[.modificationDate] as? Date)
@@ -97,32 +99,47 @@ final class ReaderStateStore {
         state.readingQualified = previouslyQualified || qualifiesAsReading
         state.lastReadAt = qualifiesAsReading ? Date() : previousReadAt
         guard let stateURL else { return SaveResult(succeeded: false, removedEmptyState: false) }
-        // Reader navigation doesn't own the user's chosen artwork.
-        let stored = load().state
-        state.customCover = stored?.customCover
-        state.progressVersions = stored?.progressVersions
-        state.horizontalFormat = stored?.horizontalFormat
-
-        if state.chapters.isEmpty && state.lastPage == nil && state.customCover == nil && state.horizontalFormat == nil {
-            do {
-                if FileManager.default.fileExists(atPath: stateURL.path) {
-                    try FileManager.default.removeItem(at: stateURL)
-                }
-                pendingState = nil
-                ReadingStateRevision.shared.changed()
-                return SaveResult(succeeded: true, removedEmptyState: true)
-            } catch {
-                pendingState = input
-                return SaveResult(succeeded: false, removedEmptyState: false)
-            }
-        }
-
         do {
-            try ComicStateFiles.write(state, to: stateURL)
+            let removed = try ComicStateFiles.transaction(at: stateURL) {
+                let stored = try ComicStateFiles.existing(at: stateURL) ?? load().state
+                state.customCover = stored?.customCover
+                state.progressVersions = stored?.progressVersions
+                state.horizontalFormat = stored?.horizontalFormat
+                // A metadata-only desktop save must not undo newer phone progress.
+                if let stored, input.lastPage != nil,
+                   stored.progressVersions != lastLocalState?.progressVersions,
+                   input.lastPage == lastLocalState?.lastPage, input.lastIndex == lastLocalState?.lastIndex {
+                    state.lastPage = stored.lastPage
+                    state.lastIndex = stored.lastIndex
+                    state.pageCount = stored.pageCount
+                    state.lastReadAt = stored.lastReadAt
+                    state.readingQualified = stored.readingQualified
+                }
+                if let stored, input.lastPage != nil, input.chapters == lastLocalState?.chapters,
+                   input.chapterNames == lastLocalState?.chapterNames {
+                    state.chapters = stored.chapters
+                    state.chapterNames = stored.chapterNames
+                }
+                if state.chapters.isEmpty && state.lastPage == nil && state.customCover == nil && state.horizontalFormat == nil {
+                    if FileManager.default.fileExists(atPath: stateURL.path) {
+                        try FileManager.default.removeItem(at: stateURL)
+                    }
+                    return true
+                }
+                try ComicStateFiles.write(state, to: stateURL)
+                return false
+            }
+            if input.lastPage != lastLocalState?.lastPage || input.lastIndex != lastLocalState?.lastIndex {
+                lastLocalState = input
+                lastLocalState?.progressVersions = state.progressVersions
+            } else {
+                lastLocalState?.chapters = input.chapters
+                lastLocalState?.chapterNames = input.chapterNames
+            }
             pendingState = nil
             ReadingStateRevision.shared.changed()
-            if qualifiesAsReading, let comicKey, !NotionTracker.isTestHost { NotionTracker.shared.capture(key: comicKey, state: state) }
-            return SaveResult(succeeded: true, removedEmptyState: false)
+            if !removed, qualifiesAsReading, let comicKey, !NotionTracker.isTestHost { NotionTracker.shared.capture(key: comicKey, state: state) }
+            return SaveResult(succeeded: true, removedEmptyState: removed)
         } catch {
             pendingState = input
             return SaveResult(succeeded: false, removedEmptyState: false)
@@ -135,6 +152,7 @@ final class ReaderStateStore {
         comicKey = key
         stateURL = files.url(for: key)
         legacyStateURLs = []
+        lastLocalState = load().state
     }
 
     func removeLegacyStateFiles() {

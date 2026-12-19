@@ -277,13 +277,15 @@ final class ComicFormatStore {
     private func setPreference(_ value: Bool?, for key: String) throws {
         willChange(key)
         let url = stateURL(key)
-        var state = try readState(key) ?? ComicState()
-        let previousDate = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-        state.horizontalFormat = value
-        state.path = key
-        if state.lastPage == nil, state.readingQualified == nil { state.readingQualified = false }
-        try ComicStateFiles.write(state, to: url)
-        if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: url.path) }
+        try ComicStateFiles.transaction(at: url) {
+            var state = try readState(key) ?? ComicState()
+            let previousDate = (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+            state.horizontalFormat = value
+            state.path = key
+            if state.lastPage == nil, state.readingQualified == nil { state.readingQualified = false }
+            try ComicStateFiles.write(state, to: url)
+            if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: url.path) }
+        }
         remember(value, for: key)
         didChange(key)
         ReadingStateRevision.shared.changed()

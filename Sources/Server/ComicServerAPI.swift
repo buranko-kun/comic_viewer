@@ -219,24 +219,28 @@ enum ServerProgress {
         }
         if directory == CentralStore.stateDir { sharing?.flush(key) }
         let files = ComicStateFiles(directory: directory)
-        var state = files.load(forKey: key) ?? ComicState()
-        if let clientID, let sequence {
-            guard UUID(uuidString: clientID) != nil, sequence > 0 else { throw CocoaError(.coderInvalidValue) }
-            if (state.progressVersions?[clientID] ?? 0) >= sequence { return false }
-            var versions = state.progressVersions ?? [:]
-            guard versions[clientID] != nil || versions.count < 64 else { throw CocoaError(.coderInvalidValue) }
-            versions[clientID] = sequence
-            state.progressVersions = versions
-        }
-        let qualified = state.readingQualified ?? (state.lastPage != nil)
         let reading = ReadingActivity.qualifies(seconds: seconds, visited: visited)
-        state.lastPage = lastPage
-        state.lastIndex = index
-        state.pageCount = count
-        state.path = key
-        state.readingQualified = qualified || reading
-        if reading { state.lastReadAt = Date() }
-        try files.save(state, forKey: key)
+        let committed = try ComicStateFiles.transaction(at: files.url(for: key)) { () -> ComicState? in
+            var state = try ComicStateFiles.existing(at: files.url(for: key)) ?? ComicState()
+            if let clientID, let sequence {
+                guard UUID(uuidString: clientID) != nil, sequence > 0 else { throw CocoaError(.coderInvalidValue) }
+                if (state.progressVersions?[clientID] ?? 0) >= sequence { return nil }
+                var versions = state.progressVersions ?? [:]
+                guard versions[clientID] != nil || versions.count < 64 else { throw CocoaError(.coderInvalidValue) }
+                versions[clientID] = sequence
+                state.progressVersions = versions
+            }
+            let qualified = state.readingQualified ?? (state.lastPage != nil)
+            state.lastPage = lastPage
+            state.lastIndex = index
+            state.pageCount = count
+            state.path = key
+            state.readingQualified = qualified || reading
+            if reading { state.lastReadAt = Date() }
+            try files.save(state, forKey: key)
+            return state
+        }
+        guard let state = committed else { return false }
         ReadingStateRevision.shared.changed()
         if directory == CentralStore.stateDir {
             sharing?.library().applyReadingState(comicKey: key)

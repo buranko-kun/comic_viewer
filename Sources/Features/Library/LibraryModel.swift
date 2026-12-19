@@ -107,13 +107,15 @@ final class LibraryModel {
     func setCustomCover(_ filename: String?, for folder: URL) throws {
         let key = CentralStore.key(for: folder)
         let destination = readingState.url(for: key)
-        let previousDate = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.modificationDate] as? Date
-        var state = readingState.load(forKey: key) ?? ComicState()
-        if state.readingQualified == nil, state.lastPage == nil { state.readingQualified = false }
-        state.path = key
-        state.customCover = filename
-        try readingState.save(state, forKey: key)
-        if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: destination.path) }
+        try ComicStateFiles.transaction(at: destination) {
+            let previousDate = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.modificationDate] as? Date
+            var state = try ComicStateFiles.existing(at: destination) ?? ComicState()
+            if state.readingQualified == nil, state.lastPage == nil { state.readingQualified = false }
+            state.path = key
+            state.customCover = filename
+            try readingState.save(state, forKey: key)
+            if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: destination.path) }
+        }
         coverRevision &+= 1
     }
     private var hidden: Set<String> = []   // standardized paths removed from the library (kept on disk)
@@ -676,21 +678,25 @@ final class LibraryModel {
     /// ComicInfo bookmarks (they have no state entry). Returns true if the state changed.
     @discardableResult
     nonisolated static func renameChapter(comicKey: String, key: String, to name: String) -> Bool {
-        guard var st = CentralStore.loadState(forKey: comicKey), st.chapters.contains(key) else { return false }
-        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { st.chapterNames[key] = nil } else { st.chapterNames[key] = trimmed }
-        writeState(st, comicKey: comicKey)
-        return true
+        ComicStateFiles.transaction(at: CentralStore.stateURL(for: comicKey)) {
+            guard var st = CentralStore.loadState(forKey: comicKey), st.chapters.contains(key) else { return false }
+            let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { st.chapterNames[key] = nil } else { st.chapterNames[key] = trimmed }
+            writeState(st, comicKey: comicKey)
+            return true
+        }
     }
 
     /// Remove a manual chapter marker (and its name) from a comic's saved state.
     @discardableResult
     nonisolated static func deleteChapter(comicKey: String, key: String) -> Bool {
-        guard var st = CentralStore.loadState(forKey: comicKey) else { return false }
-        st.chapters.removeAll { $0 == key }
-        st.chapterNames[key] = nil
-        writeState(st, comicKey: comicKey)
-        return true
+        ComicStateFiles.transaction(at: CentralStore.stateURL(for: comicKey)) {
+            guard var st = CentralStore.loadState(forKey: comicKey) else { return false }
+            st.chapters.removeAll { $0 == key }
+            st.chapterNames[key] = nil
+            writeState(st, comicKey: comicKey)
+            return true
+        }
     }
 
     private nonisolated static func writeState(_ state: ComicState, comicKey: String) {
