@@ -16,6 +16,14 @@
 		0C6B12673A186143719DDFE3 /* OnlineSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F27463F662C89A999734E98 /* OnlineSearchView.swift */; };
 		0D1F5FF5ADFDC21D472091BF /* SourcePluginRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 242DA1EFE0BD3A8DF263E73A /* SourcePluginRuntimeTests.swift */; };
 		0D46D753D3F03074058F221F /* BrowseKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99AE58145C6382466376AC9B /* BrowseKit.swift */; };
+		B8130E8C6E9DCFAEE5D3F860 /* RecyclingCoverGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */; };
+		0C7758EEB9699986D4F0F62C /* NavigationSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */; };
+		1E981DC85E5156F36EBE8BC2 /* WindowedCoverGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */; };
+		37507E63C8E53DD037A20FFC /* RandomShelf.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C51FCB325CE2A53E1C26031 /* RandomShelf.swift */; };
+		80748820ECD203E713693954 /* CatalogSearchRank.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0FA7369C5476ACE38E0AA58 /* CatalogSearchRank.swift */; };
+		4BC8BEB13A838F605F39DDAC /* CatalogDisplay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 29D57356DF8E82A90F6B1517 /* CatalogDisplay.swift */; };
+		C9F84A6A508782775665A918 /* BrowseCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B74FF162C6201487919E658 /* BrowseCards.swift */; };
+		BC4B2D896E7E5AEC884C90A2 /* BrowseState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37798095DFFDC6080250989E /* BrowseState.swift */; };
 		0D6CF1CF61A9B0F3369D161B /* CollectionCoverViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3CF074546475921A8A80E51 /* CollectionCoverViews.swift */; };
 		0F97FF301E9CC68401AB0C99 /* ImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75B949C4BC1A5CD1273F7148 /* ImageCache.swift */; };
 		1305F58642E0CE2FE0863C9B /* SwiftTorrent in Frameworks */ = {isa = PBXBuildFile; productRef = 19E025688B7F8074138CF47D /* SwiftTorrent */; };
@@ -343,6 +351,14 @@
 		89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryReadingState.swift; sourceTree = "<group>"; };
 		70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryScanner.swift; sourceTree = "<group>"; };
 		99AE58145C6382466376AC9B /* BrowseKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseKit.swift; sourceTree = "<group>"; };
+		6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecyclingCoverGrid.swift; sourceTree = "<group>"; };
+		AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationSearchField.swift; sourceTree = "<group>"; };
+		483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowedCoverGrid.swift; sourceTree = "<group>"; };
+		0C51FCB325CE2A53E1C26031 /* RandomShelf.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RandomShelf.swift; sourceTree = "<group>"; };
+		B0FA7369C5476ACE38E0AA58 /* CatalogSearchRank.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogSearchRank.swift; sourceTree = "<group>"; };
+		29D57356DF8E82A90F6B1517 /* CatalogDisplay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogDisplay.swift; sourceTree = "<group>"; };
+		6B74FF162C6201487919E658 /* BrowseCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseCards.swift; sourceTree = "<group>"; };
+		37798095DFFDC6080250989E /* BrowseState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseState.swift; sourceTree = "<group>"; };
 		99EC0C2BC8B5D0E9917C1999 /* SharingModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingModels.swift; sourceTree = "<group>"; };
 		9CA61370FE17C911F186B7BC /* OrientationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrientationTests.swift; sourceTree = "<group>"; };
 		9D680F496B370C08B5E491D8 /* OPDSClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSClient.swift; sourceTree = "<group>"; };
@@ -469,6 +485,14 @@
 				711EA25C461BFA8D80556BC8 /* ArchiveTest.swift */,
 				1B3BD1EEFC2B0AA807DE8EA9 /* Assets.xcassets */,
 				99AE58145C6382466376AC9B /* BrowseKit.swift */,
+				6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */,
+				AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */,
+				483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */,
+				0C51FCB325CE2A53E1C26031 /* RandomShelf.swift */,
+				B0FA7369C5476ACE38E0AA58 /* CatalogSearchRank.swift */,
+				29D57356DF8E82A90F6B1517 /* CatalogDisplay.swift */,
+				6B74FF162C6201487919E658 /* BrowseCards.swift */,
+				37798095DFFDC6080250989E /* BrowseState.swift */,
 				F954B9D302C1CE8231AA2817 /* BrowseView.swift */,
 				D5646B794E05552705681426 /* CatalogAggregator.swift */,
 				C2A2780901CB7B717E3FC711 /* CatalogProvider.swift */,
@@ -893,6 +917,14 @@
 				E3553D826D2593D1C908D904 /* ArchiveStreamer.swift in Sources */,
 				BDA5BF7C9432B71ABB689871 /* ArchiveTest.swift in Sources */,
 				0D46D753D3F03074058F221F /* BrowseKit.swift in Sources */,
+				B8130E8C6E9DCFAEE5D3F860 /* RecyclingCoverGrid.swift in Sources */,
+				0C7758EEB9699986D4F0F62C /* NavigationSearchField.swift in Sources */,
+				1E981DC85E5156F36EBE8BC2 /* WindowedCoverGrid.swift in Sources */,
+				37507E63C8E53DD037A20FFC /* RandomShelf.swift in Sources */,
+				80748820ECD203E713693954 /* CatalogSearchRank.swift in Sources */,
+				4BC8BEB13A838F605F39DDAC /* CatalogDisplay.swift in Sources */,
+				C9F84A6A508782775665A918 /* BrowseCards.swift in Sources */,
+				BC4B2D896E7E5AEC884C90A2 /* BrowseState.swift in Sources */,
 				3FF129F4E0F6F247B48DF045 /* BrowseView.swift in Sources */,
 				A6E65627360EB1EC5CF54495 /* CatalogAggregator.swift in Sources */,
 				B0E9625A806D1E4D44FBC588 /* CatalogProvider.swift in Sources */,
