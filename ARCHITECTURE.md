@@ -5,7 +5,7 @@ This document records the current architectural direction for Comic Viewer. It i
 ## Current shape
 
 - Two application targets: macOS (`Sources`) and iOS (`iOS`).
-- Shared API contracts and fixtures live under `Shared/`.
+- `Shared/` contains API contracts, fixtures, and the reading activity and position rules compiled into both apps.
 - The macOS app uses feature folders within one application target. XcodeGen discovers sources recursively.
 - `Sources/App` owns app composition and navigation. `Features` groups Reader, Library, Browse, Collections, Downloads and Settings.
 - `Core` holds models, persistence and performance instrumentation. `Services` handles images, networking and archives.
@@ -81,14 +81,19 @@ Do not split files solely to reduce line counts, and do not add a ViewModel for 
 - Run both macOS and iOS test schemes in CI.
 - Treat manual performance observations separately from automated correctness tests.
 
-## Incremental refactoring order
+## Cross-platform reading
 
-1. Establish and use the app composition root.
-2. Replace hidden global lookups in core workflows with explicit collaborators, starting with `LibraryModel` and reader/archive operations.
-3. Separate Notion transport, credentials, synchronization and presentation.
-4. Extract reader archive-editing workflows from `ContentView`.
-5. Organize source files by feature once ownership is clear.
-6. Consider local Swift packages only where a real compilation or dependency boundary exists.
+The Mac reader and iOS reader supply visible-page samples to `Shared/ReadingActivity.swift`. A sample adds at most one second. Reading qualifies at 30 seconds or at 10 seconds across at least three distinct pages. The desktop sync endpoint applies the same threshold to incoming totals. Both platforms use zero-based positions for resume and sync. Keep the local library's one-based display conversion at the boundary.
+
+## Task ownership
+
+- The continuous reader coordinator cancels page tasks and releases hosted views and notification observers when dismantled. Decodes shared by other readers can finish independently.
+- The download delegate uses a lock to hand off its staged file or clean up a failure exactly once. After handoff the transfer service owns cleanup.
+- The iOS progress writer sends sequence-numbered updates. Acknowledgements must match both the connection generation and the pending sequence. A disconnected writer leaves its row available for retry.
+
+## Audit and profiling
+
+Run `node tools/audit-architecture.mjs` from the checkout with Node 22 and Git. The [Phase 20 review](audits/architecture-phase-20.md) records the inventory, native profiling procedure and remaining work.
 
 ## Guardrails
 
