@@ -3,6 +3,110 @@ import CoreGraphics
 import ImageIO
 @testable import ComicViewer
 
+@MainActor
+final class ReaderArchiveEditorTests: XCTestCase {
+    private let original = URL(fileURLWithPath: "/fixture/Book.cbr")
+    private let output = URL(fileURLWithPath: "/fixture/Book.cbz")
+    private let pages = ["cover", "keep", "next"].map { URL(fileURLWithPath: "/fixture/" + $0) }
+    private enum Failure: Error { case trim, save }
+    private var events: [String] = []
+    private var saved: ComicState?
+    private var opened: URL?
+    private var position: Int?
+
+    private func editor(paths: [String] = ["cover", "keep"], cover: Bool = true,
+                        failure: Failure? = nil) -> ReaderArchiveEditor {
+        ReaderArchiveEditor(
+            paths: { pages, archive in
+                self.events.append("map")
+                XCTAssertEqual(pages, Array(self.pages.prefix(2)))
+                XCTAssertEqual(archive, self.original)
+                return paths
+            },
+            preserveCover: { _ in self.events.append("cover"); return cover },
+            closeSession: { _ in
+                self.events.append("close")
+                return ComicState(chapters: ["cover", "keep"], chapterNames: ["cover": "A", "keep": "B"],
+                                  manualRotate: true)
+            },
+            trim: { _, removed in
+                self.events.append("trim")
+                XCTAssertEqual(removed, Set(["cover"]))
+                if failure == .trim { throw Failure.trim }
+                return .init(archiveURL: self.output, retainedOriginalURL: nil,
+                             removedPageCount: 1, remainingPageCount: 2)
+            },
+            copyCover: { from, to in
+                self.events.append("copy")
+                XCTAssertEqual(from, self.original)
+                XCTAssertEqual(to, self.output)
+            },
+            save: { state, key in
+                self.events.append("save")
+                XCTAssertEqual(key, self.output.path)
+                if failure == .save { throw Failure.save }
+                self.saved = state
+            },
+            rescan: { self.events.append("scan") },
+            open: { url, index in
+                self.events.append("open")
+                self.opened = url
+                self.position = index
+            })
+    }
+
+    private func request() throws -> ReaderArchiveEditor.Request {
+        try XCTUnwrap(.init(key: original.path, index: 1, pages: pages))
+    }
+
+    func testPreparationFailuresLeaveSessionOpen() async throws {
+        XCTAssertNil(ReaderArchiveEditor.Request(key: original.path, index: 0, pages: pages))
+        XCTAssertNil(ReaderArchiveEditor.Request(key: original.path, index: pages.count, pages: pages))
+        XCTAssertNil(ReaderArchiveEditor.Request(key: "/fixture/file.pdf", index: 1, pages: pages))
+        for service in [editor(paths: []), editor(paths: ["keep", "keep"]), editor(cover: false)] {
+            do {
+                _ = try await service.deletePrevious(request())
+                XCTFail("Invalid preparation should stop before closing the session")
+            } catch is ReaderArchiveEditor.PreparationError { }
+        }
+        XCTAssertEqual(events, ["map", "map", "map", "cover"])
+    }
+
+    func testVerifiedOutputRetainsChaptersAndResumeState() async throws {
+        let completion = try await editor().deletePrevious(request())
+        XCTAssertNil(completion.stateWarning)
+        XCTAssertEqual(events, ["map", "cover", "close", "trim", "copy", "save", "scan", "open"])
+        let state = try XCTUnwrap(saved)
+        XCTAssertEqual(state.chapters, ["keep"])
+        XCTAssertEqual(state.chapterNames, ["keep": "B"])
+        XCTAssertEqual(state.lastPage, "keep")
+        XCTAssertEqual(state.lastIndex, 0)
+        XCTAssertEqual(state.pageCount, 2)
+        XCTAssertEqual(state.path, output.path)
+        XCTAssertEqual(state.manualRotate, true)
+        XCTAssertEqual(opened, output)
+        XCTAssertEqual(position, 0)
+    }
+
+    func testTrimFailureRestoresOriginalPosition() async throws {
+        do {
+            _ = try await editor(failure: .trim).deletePrevious(request())
+            XCTFail("Trim error must reach the reader")
+        } catch Failure.trim { }
+        XCTAssertEqual(events, ["map", "cover", "close", "trim", "open"])
+        XCTAssertEqual(opened, original)
+        XCTAssertEqual(position, 1)
+    }
+
+    func testSaveFailureStillOpensVerifiedOutput() async throws {
+        let completion = try await editor(failure: .save).deletePrevious(request())
+        XCTAssertNotNil(completion.stateWarning)
+        XCTAssertEqual(opened, output)
+        XCTAssertEqual(position, 0)
+        XCTAssertEqual(events.suffix(2), ["scan", "open"])
+    }
+}
+
 final class TemporaryWorkStoreTests: XCTestCase {
     private var directory: URL!
     override func setUpWithError() throws {

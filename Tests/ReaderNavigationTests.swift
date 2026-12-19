@@ -932,7 +932,8 @@ final class ReaderNumberShortcutUITests: XCTestCase {
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Numbered navigation test"
-        window.contentView = NSHostingView(rootView: ContentView().environment(model).environment(router))
+        window.contentView = NSHostingView(rootView: ContentView().environment(model).environment(router)
+            .environment(LibraryModel(rootFolders: [])))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(window.contentView)

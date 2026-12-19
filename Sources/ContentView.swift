@@ -6,7 +6,7 @@ struct ContentView: View {
     @Environment(AppRouter.self) private var router
     @State private var keyMonitor = KeyMonitor()
     @State private var readerSettings = ReaderSettings.shared
-    @State private var library = LibraryModel.shared
+    @Environment(LibraryModel.self) private var library
     @AppStorage("interface.showClock") private var showClock = false
     @State private var showResetReading = false
 
@@ -239,7 +239,7 @@ struct ContentView: View {
             } message: {
                 Text(deleteReadMessage)
             }
-            .alert("Couldn’t trim archive", isPresented: Binding(
+            .alert("Archive editing", isPresented: Binding(
                 get: { archiveEditError != nil },
                 set: { if !$0 { archiveEditError = nil } }
             )) {
@@ -1356,19 +1356,12 @@ struct ContentView: View {
         .transition(.opacity)
     }
 
-    private var pageRangeBeforeCurrent: Range<Int>? {
-        guard model.index > 0, model.index < model.items.count else { return nil }
-        return 0..<model.index
+    private var trimRequest: ReaderArchiveEditor.Request? {
+        .init(key: model.currentComicKey, index: model.index, pages: model.items)
     }
 
-    private var pagesBeforeCurrent: Int { pageRangeBeforeCurrent?.count ?? 0 }
-
-    private var canTrimCurrentArchive: Bool {
-        guard let key = model.currentComicKey, let range = pageRangeBeforeCurrent,
-              range.count > 0, model.items.count > range.count else { return false }
-        let url = URL(fileURLWithPath: key)
-        return url.isFileURL && ["cbz", "cbr"].contains(url.pathExtension.lowercased())
-    }
+    private var pagesBeforeCurrent: Int { trimRequest?.index ?? 0 }
+    private var canTrimCurrentArchive: Bool { !isTrimmingArchive && trimRequest != nil }
 
     private var deleteReadTitle: String {
         "Delete \(pagesBeforeCurrent) page\(pagesBeforeCurrent == 1 ? "" : "s") before this page?"
@@ -1387,69 +1380,23 @@ struct ContentView: View {
     }
 
     private func deleteReadChapters() {
-        guard canTrimCurrentArchive,
-              let key = model.currentComicKey,
-              let range = pageRangeBeforeCurrent,
-              model.items.indices.contains(model.index) else { return }
-        let archive = URL(fileURLWithPath: key).standardizedFileURL
-        let oldIndex = model.index
-        let pagesToRemove = Array(model.items[range])
-        let currentPage = model.items[oldIndex]
-
+        guard !isTrimmingArchive, let request = trimRequest else { return }
+        let editor = AppDependencies.archiveEditor(model: model, library: library)
         isTrimmingArchive = true
         Task { @MainActor in
             defer { isTrimmingArchive = false }
-            let mappedPaths = await ArchiveSessionManager.shared.entryPaths(
-                for: pagesToRemove + [currentPage],
-                in: archive
-            )
-            guard let mappedPaths, mappedPaths.count == pagesToRemove.count + 1 else {
-                archiveEditError = "Could not map the pages in the open archive. Reopen it and try again."
-                return
-            }
-
-            guard await ArchiveCover.preserveThumbnail(for: archive) else {
-                archiveEditError = "Could not save the comic cover thumbnail, so no pages were deleted."
-                return
-            }
-
-            model.flushCurrentState()
-            var savedState = CentralStore.loadState(forKey: CentralStore.key(for: archive)) ?? ComicState()
-            await ArchiveSessionManager.shared.remove(archive)
-
             do {
-                let removedEntries = Set(mappedPaths.dropLast())
-                let currentEntry = mappedPaths[mappedPaths.count - 1]
-                let result = try await ArchiveChapterEditor.trim(
-                    archive: archive,
-                    removing: removedEntries
-                )
-                ArchiveCover.copyPreservedThumbnail(from: archive, to: result.archiveURL)
-
-                savedState.chapters.removeAll { removedEntries.contains($0) }
-                savedState.chapterNames = savedState.chapterNames.filter {
-                    !removedEntries.contains($0.key)
-                }
-                savedState.lastPage = currentEntry
-                savedState.lastIndex = max(0, oldIndex - pagesToRemove.count)
-                savedState.pageCount = result.remainingPageCount
-                savedState.path = CentralStore.key(for: result.archiveURL)
-                savedState.lastReadAt = Date()
-                let stateKey = CentralStore.key(for: result.archiveURL)
-                if let data = try? JSONEncoder().encode(savedState) {
-                    try data.write(to: CentralStore.stateURL(for: stateKey), options: .atomic)
-                }
-
-                LibraryModel.shared.rescan()
-                model.open(urls: [result.archiveURL], startIndex: max(0, oldIndex - pagesToRemove.count))
+                let completion = try await editor.deletePrevious(request)
                 showChapterGrid = false
-                if let retainedOriginal = result.retainedOriginalURL {
-                    flashToast("Trimmed, but couldn’t remove original: \(retainedOriginal.lastPathComponent)")
+                if let retained = completion.result.retainedOriginalURL {
+                    flashToast("Trimmed, but couldn’t remove original: \(retained.lastPathComponent)")
                 } else {
-                    flashToast("Deleted \(result.removedPageCount) pages · original removed")
+                    flashToast("Deleted \(completion.result.removedPageCount) pages · original removed")
+                }
+                if let warning = completion.stateWarning {
+                    archiveEditError = "Archive trimmed, but reading progress could not be saved. \(warning)"
                 }
             } catch {
-                model.open(urls: [archive], startIndex: oldIndex)
                 archiveEditError = error.localizedDescription
             }
         }
