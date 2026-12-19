@@ -3,6 +3,104 @@ import SwiftUI
 
 @testable import ComicViewer
 
+@MainActor
+final class ReaderViewportTests: XCTestCase {
+    private let square = CGSize(width: 400, height: 400)
+
+    func testWidthStartsAtTopAndRotationUsesDisplayedWidth() {
+        let pixels = CGSize(width: 800, height: 1600)
+        let upright = ReaderPageGeometry(pixels: pixels, portrait: true, rotate: false,
+                                         fitWide: true, container: square)
+        XCTAssertEqual(upright.fitted, CGSize(width: 200, height: 400))
+        XCTAssertEqual(upright.baseline(.width).zoom, 2)
+        XCTAssertEqual(upright.baseline(.width).pan, CGSize(width: 0, height: 200))
+        let rotated = ReaderPageGeometry(pixels: pixels, portrait: true, rotate: true,
+                                         fitWide: true, container: square)
+        XCTAssertEqual(rotated.fitted, CGSize(width: 400, height: 200))
+        XCTAssertEqual(rotated.baseline(.fit).zoom, 1)
+        XCTAssertEqual(rotated.baseline(.height).zoom, 2)
+        XCTAssertEqual(rotated.baseline(.actual).zoom, 4)
+    }
+
+    func testAutomaticWidthAndResolutionCaps() {
+        let wide = ReaderPageGeometry(pixels: CGSize(width: 1200, height: 800), portrait: false,
+                                      rotate: true, fitWide: true, container: CGSize(width: 900, height: 300))
+        XCTAssertEqual(wide.baseline(.fit).zoom, 2)
+        XCTAssertEqual(wide.baseline(.fit).pan.height, 150)
+        let small = ReaderPageGeometry(pixels: square, portrait: false, rotate: false,
+                                       fitWide: false, container: square)
+        XCTAssertEqual(small.maximumZoom, 2.5)
+        let large = ReaderPageGeometry(pixels: CGSize(width: 8000, height: 8000), portrait: false,
+                                       rotate: false, fitWide: false, container: square)
+        XCTAssertEqual(large.baseline(.actual).zoom, 8)
+        let empty = ReaderPageGeometry(pixels: .zero, portrait: false, rotate: false,
+                                       fitWide: false, container: .zero)
+        XCTAssertEqual(empty.baseline(.width).zoom, 1)
+        XCTAssertEqual(empty.clamped(square, zoom: 3), .zero)
+    }
+
+    func testPinchAnchorAndKeyboardHandoffAtPageEdge() {
+        let geometry = ReaderPageGeometry(pixels: square, portrait: false, rotate: false,
+                                          fitWide: false, container: square)
+        let viewport = ReaderViewport()
+        viewport.resize(geometry)
+        XCTAssertFalse(viewport.panBy(dx: 1, dy: 0, in: geometry))
+        viewport.magnify(from: 1, offset: .zero, scale: 2, anchor: CGPoint(x: 150, y: 250), in: geometry)
+        XCTAssertEqual(viewport.pan, CGSize(width: 50, height: -50))
+        XCTAssertTrue(viewport.panBy(dx: 1, dy: 0, in: geometry))
+        viewport.move(by: CGSize(width: 1000, height: 0), in: geometry)
+        XCTAssertEqual(viewport.pan.width, 200)
+        XCTAssertFalse(viewport.panBy(dx: 1, dy: 0, in: geometry))
+        XCTAssertTrue(viewport.panBy(dx: -1, dy: 0, in: geometry))
+        viewport.smartZoom(at: .zero, in: geometry)
+        XCTAssertEqual(viewport.zoom, 1)
+        XCTAssertEqual(viewport.pan, .zero)
+    }
+
+    func testFitShortcutResetsMagnificationBeforeCycling() {
+        let geometry = ReaderPageGeometry(pixels: square, portrait: false, rotate: false,
+                                          fitWide: false, container: square)
+        let viewport = ReaderViewport()
+        viewport.resize(geometry)
+        viewport.zoomBy(1.25, in: geometry)
+        XCTAssertEqual(viewport.cycleFit(in: geometry), "Fit to screen")
+        XCTAssertEqual(viewport.zoom, 1)
+        XCTAssertEqual(viewport.cycleFit(in: geometry), "Fit width")
+        XCTAssertEqual(viewport.cycleFit(in: geometry), "Fit height")
+        XCTAssertEqual(viewport.cycleFit(in: geometry), "Actual size")
+        XCTAssertEqual(viewport.cycleFit(in: geometry), "Fit page")
+    }
+}
+
+final class ReaderTimelinePositionTests: XCTestCase {
+    func testChapterRangesIncludeFrontMatterAndStopBeforeNextMarker() {
+        let markers = [2, 6, 9]
+        XCTAssertEqual(ReaderTimelinePosition.chapter(at: 1, count: 12, markers: markers), 0..<2)
+        XCTAssertEqual(ReaderTimelinePosition.chapter(at: 2, count: 12, markers: markers), 2..<6)
+        XCTAssertEqual(ReaderTimelinePosition.chapter(at: 11, count: 12, markers: markers), 9..<12)
+        XCTAssertEqual(ReaderTimelinePosition.chapter(at: 1, count: 4, markers: []), 0..<4)
+        XCTAssertNil(ReaderTimelinePosition.chapter(at: 0, count: 0, markers: []))
+        XCTAssertNil(ReaderTimelinePosition.chapter(at: 1, count: 4, markers: [0, 9]))
+    }
+
+    func testContinuationAppearsOnlyImmediatelyBeforeTheNextChapter() {
+        let markers = [2, 6, 9]
+        XCTAssertNil(ReaderTimelinePosition.nextChapter(at: 1, markers: markers))
+        XCTAssertNil(ReaderTimelinePosition.nextChapter(at: 4, markers: markers))
+        XCTAssertEqual(ReaderTimelinePosition.nextChapter(at: 5, markers: markers), 1)
+        XCTAssertEqual(ReaderTimelinePosition.nextChapter(at: 8, markers: markers), 2)
+        XCTAssertNil(ReaderTimelinePosition.nextChapter(at: 9, markers: markers))
+    }
+
+    func testSeriesSelectionClampsAndRoundsPagePosition() {
+        XCTAssertEqual(ReaderTimelinePosition.page(at: -1, count: 10), 0)
+        XCTAssertEqual(ReaderTimelinePosition.page(at: 0.5, count: 10), 5)
+        XCTAssertEqual(ReaderTimelinePosition.page(at: 2, count: 10), 9)
+        XCTAssertNil(ReaderTimelinePosition.page(at: 0.5, count: 1))
+        XCTAssertNil(ReaderTimelinePosition.page(at: .nan, count: 10))
+    }
+}
+
 final class ReadingListTests: XCTestCase {
     func testChapterThumbnailUsesSelectedPageAndKeepsCompactCachedImage() async throws {
         guard ArchiveExtractor.sevenz != nil else { throw XCTSkip("Archive listing requires 7-Zip") }
@@ -932,7 +1030,8 @@ final class ReaderNumberShortcutUITests: XCTestCase {
                               styleMask: [.titled, .closable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = "Numbered navigation test"
-        window.contentView = NSHostingView(rootView: ContentView().environment(model).environment(router))
+        window.contentView = NSHostingView(rootView: ContentView().environment(model).environment(router)
+            .environment(LibraryModel(rootFolders: [])))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(window.contentView)
