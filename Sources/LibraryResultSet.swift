@@ -59,7 +59,8 @@ struct LocalLibraryResultRequest: Hashable, Sendable {
     let query: String
     let filter: LocalLibraryFilter
     let sort: LocalLibrarySort
-    var token: String { "\(libraryRevision)|\(query)|\(filter.rawValue)|\(sort.rawValue)" }
+    var groupBySeries = false
+    var token: String { "\(libraryRevision)|\(query)|\(filter.rawValue)|\(sort.rawValue)|\(groupBySeries)" }
 }
 
 struct LocalLibraryResultSet: Sendable {
@@ -70,13 +71,46 @@ struct LocalLibraryResultSet: Sendable {
     let indexByID: [String: Int]
     var count: Int { ids.count }
 
-    init(request: LocalLibraryResultRequest, comics: [Comic]) {
+    let series: [LocalLibrarySeries]
+
+    init(request: LocalLibraryResultRequest, comics: [Comic], series: [LocalLibrarySeries] = []) {
+        self.series = series
         self.request = request
         self.comics = comics
         ids = comics.map(\.id)
         byID = Dictionary(comics.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         indexByID = Dictionary(ids.enumerated().map { ($0.element, $0.offset) },
                                uniquingKeysWith: { first, _ in first })
+    }
+}
+
+struct LocalLibrarySeries: Sendable {
+    let id: String
+    var name: String
+    var issues: [Comic]
+
+    /// The result builder already filtered remote items and established issue order.
+    static func grouped(_ comics: [Comic]) throws -> [Self] {
+        var positions: [String: Int] = [:]
+        var groups: [Self] = []
+        for (index, comic) in comics.enumerated() {
+            if index.isMultiple(of: 256) { try Task.checkCancellation() }
+            let trimmed = comic.series.trimmingCharacters(in: .whitespacesAndNewlines)
+            let name = trimmed.isEmpty ? comic.title : trimmed
+            let id = SeriesIdentity.key(name)
+            if let position = positions[id] {
+                if name != groups[position].name,
+                   name.localizedStandardCompare(groups[position].name) == .orderedAscending {
+                    groups[position].name = name
+                }
+                groups[position].issues.append(comic)
+            } else {
+                positions[id] = groups.count
+                groups.append(Self(id: id, name: name, issues: [comic]))
+            }
+        }
+        try Task.checkCancellation()
+        return groups.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 }
 
@@ -108,7 +142,9 @@ enum LocalLibraryResultBuilder {
             if matchesFilter { filtered.append(comic) }
         }
         try Task.checkCancellation()
-        return LocalLibraryResultSet(request: request, comics: ordered(filtered, by: request.sort))
+        let comics = ordered(filtered, by: request.sort)
+        let series = request.groupBySeries ? try LocalLibrarySeries.grouped(comics) : []
+        return LocalLibraryResultSet(request: request, comics: comics, series: series)
     }
 
     static func ordered(_ comics: [Comic], by sort: LocalLibrarySort) -> [Comic] {

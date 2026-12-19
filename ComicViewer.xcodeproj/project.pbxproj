@@ -102,6 +102,11 @@
 		9F006448AEE7B4693896063F /* SharingContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5FA5ACB5E434F4039B136FC3 /* SharingContractTests.swift */; };
 		9F95CEA679474148581BB0CB /* ComicInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 94C440EDA69ABFA0427CB0A9 /* ComicInfoTests.swift */; };
 		9F9D0FDAE04A849C6520C18F /* LibraryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A77DF4E16A0F5A913986B86C /* LibraryView.swift */; };
+		AAC3E0B6268AC2D6CD021088 /* LibraryFileActions.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3894B62BBFECB94737F38FE /* LibraryFileActions.swift */; };
+		099D1CA10F9E8AA41BA500D3 /* LibrarySheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2A5AB1AD06226041DB362BF /* LibrarySheets.swift */; };
+		A8A344D78D4B7610FEF74858 /* LibraryComicDetails.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6F2B0845136EE9D375856C30 /* LibraryComicDetails.swift */; };
+		F9B72F3F8732D18F3BA6B87F /* LibraryCards.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB1F5132D160999AAE251483 /* LibraryCards.swift */; };
+		1F9320C376ADFCFD83E021AB /* LibraryGridSelection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 947054C4D9F6E3CCECF74055 /* LibraryGridSelection.swift */; };
 		A03E0F0077AD4EB3BA472203 /* RemotePageProber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 892342B391CD8B14C6257F3A /* RemotePageProber.swift */; };
 		A17FB1237C1D13411E79387C /* LibraryBrowseView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82079DBFBB82FEAE9644E90 /* LibraryBrowseView.swift */; };
 		A2E6D0440199C3F697E29950 /* ServerImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D09E3BDCAC8C6099F367962 /* ServerImage.swift */; };
@@ -328,6 +333,11 @@
 		A311CCF811CA961B49FE9827 /* DisplayImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DisplayImage.swift; sourceTree = "<group>"; };
 		A64CF3CC26DDE8C53A211AA3 /* ServerClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerClient.swift; sourceTree = "<group>"; };
 		A77DF4E16A0F5A913986B86C /* LibraryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryView.swift; sourceTree = "<group>"; };
+		E3894B62BBFECB94737F38FE /* LibraryFileActions.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryFileActions.swift; sourceTree = "<group>"; };
+		A2A5AB1AD06226041DB362BF /* LibrarySheets.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySheets.swift; sourceTree = "<group>"; };
+		6F2B0845136EE9D375856C30 /* LibraryComicDetails.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryComicDetails.swift; sourceTree = "<group>"; };
+		CB1F5132D160999AAE251483 /* LibraryCards.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryCards.swift; sourceTree = "<group>"; };
+		947054C4D9F6E3CCECF74055 /* LibraryGridSelection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryGridSelection.swift; sourceTree = "<group>"; };
 		A84598DF856EDB980780BFAF /* pages-response.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "pages-response.json"; sourceTree = "<group>"; };
 		ABBDBD2CC3A74B3FF47FF2E7 /* ReaderSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSession.swift; sourceTree = "<group>"; };
 		ABC63741808E87D1C3445D2E /* OPDSTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OPDSTests.swift; sourceTree = "<group>"; };
@@ -485,6 +495,11 @@
 				1C8CB253143CFCB85C2E9D18 /* LibraryResultSet.swift */,
 				DDDA90224B85498C0B44EE8A /* LibraryTest.swift */,
 				A77DF4E16A0F5A913986B86C /* LibraryView.swift */,
+				E3894B62BBFECB94737F38FE /* LibraryFileActions.swift */,
+				A2A5AB1AD06226041DB362BF /* LibrarySheets.swift */,
+				6F2B0845136EE9D375856C30 /* LibraryComicDetails.swift */,
+				CB1F5132D160999AAE251483 /* LibraryCards.swift */,
+				947054C4D9F6E3CCECF74055 /* LibraryGridSelection.swift */,
 				AC54D9EB4D393C0072339270 /* LinkCipher.swift */,
 				3B9091E79078E279F1F5B55A /* MetadataRefresh.swift */,
 				5479768DC0BCA977CA61CD48 /* MetadataTest.swift */,
@@ -894,6 +909,11 @@
 				5A6269D00210AB8112166523 /* LibraryResultSet.swift in Sources */,
 				C518AA28A51A1E4E1466A13E /* LibraryTest.swift in Sources */,
 				9F9D0FDAE04A849C6520C18F /* LibraryView.swift in Sources */,
+				AAC3E0B6268AC2D6CD021088 /* LibraryFileActions.swift in Sources */,
+				099D1CA10F9E8AA41BA500D3 /* LibrarySheets.swift in Sources */,
+				A8A344D78D4B7610FEF74858 /* LibraryComicDetails.swift in Sources */,
+				F9B72F3F8732D18F3BA6B87F /* LibraryCards.swift in Sources */,
+				1F9320C376ADFCFD83E021AB /* LibraryGridSelection.swift in Sources */,
 				E6432362385C3F893D0B5177 /* LinkCipher.swift in Sources */,
 				17434583601FF5DEA00A5DA0 /* MetadataRefresh.swift in Sources */,
 				C2128F6920B0FB3F75355F63 /* MetadataTest.swift in Sources */,
