@@ -101,3 +101,19 @@ Run `node tools/audit-architecture.mjs` from the checkout with Node 22 and Git. 
 - Avoid changing reader behavior, archive semantics, or catalog ordering as a side effect of structural work.
 - Make one bounded architectural change per pull request.
 - Run the relevant test scheme before merging; do not describe a change as verified if CI has not run.
+
+## Reader memory and concurrent saves
+
+The local reader replaces its 128 MiB decoded cache on open and cancellation.
+This budget excludes mounted views, in-flight decodes and remote images.
+ReaderProfileTests reports sampled process RSS, cache cost and native drawing
+for 20 and 100 generated pages. To profile a local comic on a Mac, set
+COMIC_VIEWER_PROFILE_CBZ in the Xcode Test action to an absolute CBZ path
+and run testSustainedCBZReading. The test reads up to 100 pages of a temporary
+copy. Use a book with at least two pages and leave the path out of shared schemes.
+
+The server injects one SharingLibrary into both route sets. Its online catalog
+belongs to that server. Reader, format, cover, chapter, reset and server updates
+use ComicStateFiles.transaction for synchronous changes to a single state file.
+The locks coordinate participating writers in one process. Desktop annotation
+saves preserve newer versioned phone progress until local navigation resumes.

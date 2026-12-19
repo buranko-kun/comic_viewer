@@ -18,10 +18,10 @@ final class ReaderProfileTests: XCTestCase {
         return Double(info.resident_size) / 1_048_576
     }
 
-    private func makeArchive(in root: URL) throws -> URL {
+    private func makeArchive(in root: URL, count: Int) throws -> URL {
         let archive = root.appendingPathComponent("profile.cbz")
         var names: [String] = []
-        for page in 0..<20 {
+        for page in 0..<count {
             let name = String(format: "%03d.jpg", page)
             names.append(name)
             try autoreleasepool {
@@ -52,10 +52,24 @@ final class ReaderProfileTests: XCTestCase {
     }
 
     func testCBZReaderResidentMemoryAndNativeDrawing() async throws {
+        try await profile(count: 20)
+    }
+
+    func testSustainedCBZReading() async throws {
+        try await profile(count: 100, localPath: ProcessInfo.processInfo.environment["COMIC_VIEWER_PROFILE_CBZ"])
+    }
+
+    private func profile(count: Int, localPath: String? = nil) async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: root) }
-        let archive = try makeArchive(in: root)
+        let archive: URL
+        if let localPath {
+            archive = root.appendingPathComponent(UUID().uuidString + ".cbz")
+            try FileManager.default.copyItem(at: URL(fileURLWithPath: localPath), to: archive)
+        } else {
+            archive = try makeArchive(in: root, count: count)
+        }
         let model = AppModel()
         let rect = NSRect(x: 0, y: 0, width: 800, height: 900)
         let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -82,13 +96,15 @@ final class ReaderProfileTests: XCTestCase {
         }
         let first = ReaderPerformance.milliseconds(since: start)
         _ = try XCTUnwrap(model.current)
-        XCTAssertEqual(model.items.count, 20)
+        if localPath == nil { XCTAssertEqual(model.items.count, count) }
+        let pages = min(count, model.items.count)
+        guard pages > 1 else { throw CocoaError(.fileReadCorruptFile) }
         let bitmap = try XCTUnwrap(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds))
         var peak = try residentMiB()
         var peakCache = 0
         var draws: [Double] = []
         var maxHosts = 0
-        for index in 0..<20 {
+        for index in 0..<pages {
             if index != 0 { model.goTo(index: index) }
             coordinator.synchronize()
             let limit = ContinuousClock.now + .seconds(10)
@@ -110,7 +126,7 @@ final class ReaderProfileTests: XCTestCase {
             peakCache = max(peakCache, await model.decodedCacheBytes)
             peak = max(peak, try residentMiB())
         }
-        XCTAssertLessThanOrEqual(maxHosts, 4)
+        if localPath == nil { XCTAssertLessThanOrEqual(maxHosts, 4) }
         model.goTo(index: 0)
         coordinator.synchronize()
         let outstanding = Array(coordinator.tasks.values)
@@ -127,6 +143,6 @@ final class ReaderProfileTests: XCTestCase {
         XCTAssertEqual(remaining, 0)
         XCTAssertNil(model.current)
         draws.sort()
-        print("CBZ_PROFILE pages=20 first_ms=\(first) draw_median_ms=\(draws[10]) draw_p95_ms=\(draws[18]) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) max_hosts=\(maxHosts)")
+        print("CBZ_PROFILE pages=\(pages) first_ms=\(first) draw_median_ms=\(draws[pages / 2]) draw_p95_ms=\(draws[(pages * 95 - 1) / 100]) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) max_hosts=\(maxHosts)")
     }
 }
