@@ -900,6 +900,7 @@ final class NativeSourcesSettingsTests: XCTestCase {
 
 
 final class NativeSettingsFormTests: XCTestCase {
+    @MainActor
     func testEverySettingsPaneUsesAFullWidthNativeViewport() throws {
         let suite = "NativeSettingsPaneTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
