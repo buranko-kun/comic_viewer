@@ -29,6 +29,7 @@ final class AppModel {
     var items: [URL] { reader.items }
     var isLocalSource: Bool { reader.isLocalSource }
     var index: Int { reader.index }
+    var decodedCacheBytes: Int { get async { await reader.decodedCacheBytes } }
     var current: DisplayImage? { reader.current }
     var renderTick: Int { reader.renderTick }
     var failedName: String? { reader.failedName }

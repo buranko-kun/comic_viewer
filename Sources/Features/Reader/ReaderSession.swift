@@ -36,7 +36,9 @@ final class ReaderSession {
     private var source: ReaderPageSource = .local(streamer: nil)
     private var openSeq = 0
 
-    private let cache = ImageCache()
+    static let cacheBudget = 128 * 1024 * 1024
+    @ObservationIgnored private var cache = ImageCache(maxBytes: ReaderSession.cacheBudget)
+    var decodedCacheBytes: Int { get async { await cache.estimatedMemoryBytes } }
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
     private var openStartedAt: UInt64?
@@ -67,6 +69,7 @@ final class ReaderSession {
     func prepareForOpen(name: String, remote: Bool) -> Int {
         loadTask?.cancel()
         loadTask = nil
+        cache = ImageCache(maxBytes: Self.cacheBudget)
         orientationProbeTask?.cancel()
         orientationProbeTask = nil
         stateStore.cancel()
@@ -237,6 +240,7 @@ final class ReaderSession {
         loadTask?.cancel()
         loadToken += 1
         let token = loadToken
+        let cache = cache
         let url = items[index]
         let maxPixel = Self.displayMaxPixel()
         let source = source
@@ -474,8 +478,10 @@ final class ReaderSession {
 
     /// Cancel work belonging to the current session.
     func cancel() {
+        current = nil
         loadTask?.cancel()
         loadTask = nil
+        cache = ImageCache(maxBytes: Self.cacheBudget)
         orientationProbeTask?.cancel()
         orientationProbeTask = nil
         stateStore.cancel()

@@ -85,6 +85,7 @@ final class ReaderProfileTests: XCTestCase {
         XCTAssertEqual(model.items.count, 20)
         let bitmap = try XCTUnwrap(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds))
         var peak = try residentMiB()
+        var peakCache = 0
         var draws: [Double] = []
         var maxHosts = 0
         for index in 0..<20 {
@@ -106,6 +107,7 @@ final class ReaderProfileTests: XCTestCase {
                 scroll.cacheDisplay(in: scroll.bounds, to: bitmap)
             }
             draws.append(ReaderPerformance.milliseconds(since: before))
+            peakCache = max(peakCache, await model.decodedCacheBytes)
             peak = max(peak, try residentMiB())
         }
         XCTAssertLessThanOrEqual(maxHosts, 4)
@@ -118,7 +120,13 @@ final class ReaderProfileTests: XCTestCase {
         XCTAssertTrue(coordinator.tasks.isEmpty)
         XCTAssertTrue(document.subviews.isEmpty)
         XCTAssertNil(coordinator.scroll)
+        XCTAssertGreaterThan(peakCache, 0)
+        XCTAssertLessThanOrEqual(peakCache, ReaderSession.cacheBudget)
+        model.cleanupTempDirs()
+        let remaining = await model.decodedCacheBytes
+        XCTAssertEqual(remaining, 0)
+        XCTAssertNil(model.current)
         draws.sort()
-        print("CBZ_PROFILE pages=20 first_ms=\(first) draw_median_ms=\(draws[10]) draw_p95_ms=\(draws[18]) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) max_hosts=\(maxHosts)")
+        print("CBZ_PROFILE pages=20 first_ms=\(first) draw_median_ms=\(draws[10]) draw_p95_ms=\(draws[18]) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) max_hosts=\(maxHosts)")
     }
 }
