@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 
 /// The macOS application's composition boundary.
 ///
@@ -12,8 +13,41 @@ final class AppDependencies {
         model: .shared,
         router: .shared,
         library: .shared,
-        collections: .shared
+        collections: .shared,
+        downloads: .shared,
+        catalogs: .shared
     )
+
+    static func downloadServices() -> DownloadManager.Services {
+        // Resolve the reader and library on use. Constructing a queue alone should not start watchers.
+        DownloadManager.Services(
+            offline: .shared,
+            destination: .shared,
+            libraryFolder: { LibraryModel.shared.downloadFolder(forTitle: $0) },
+            rescan: { LibraryModel.shared.rescan() },
+            removed: { entry, pages in
+                Task { for page in pages { await ThumbnailCache.shared.invalidate(page) } }
+                resumeStreaming(entry, model: .shared)
+            },
+            notify: { AppNoticeCenter.shared.show($0) },
+            resources: { comic in
+                guard let id = comic.sourceID, let plugin = SourcePluginStore.shared.plugin(id: id),
+                      plugin.enabled else { throw OfflineComicStore.StoreError.invalidIssue }
+                return try await SourcePluginRuntime.shared.pageResources(for: plugin, comic: comic)
+            },
+            mirrors: { await MirrorStore.shared.mirrors(forLink: $0) }
+        )
+    }
+
+    private static func resumeStreaming(_ entry: OfflineComicStore.Entry, model: AppModel) {
+        let comic = entry.comic
+        guard let url = comic.pageURL, model.currentComicKey == comic.readingKey else { return }
+        let pages = entry.resources.map { PluginResourceRegistry.shared.boundURL(for: $0) }
+        model.openRemote(Comic(url: url, series: comic.series ?? comic.title,
+            isArchive: false, coverURL: comic.coverURL, pageCount: pages.count,
+            progress: nil, chapterCount: 0, metaTitle: comic.title, tooltip: nil,
+            remotePages: pages, onlineIdentity: comic.onlineIdentity), startIndex: model.index)
+    }
 
     static func archiveEditor(model: AppModel, library: LibraryModel) -> ReaderArchiveEditor {
         let sessions = ArchiveSessionManager.shared
@@ -40,16 +74,36 @@ final class AppDependencies {
     let router: AppRouter
     let library: LibraryModel
     let collections: CollectionStore
+    let downloads: DownloadManager
+    let catalogs: CatalogAggregator
 
     init(
         model: AppModel,
         router: AppRouter,
         library: LibraryModel,
-        collections: CollectionStore
+        collections: CollectionStore,
+        downloads: DownloadManager,
+        catalogs: CatalogAggregator
     ) {
         self.model = model
         self.router = router
         self.library = library
         self.collections = collections
+        self.downloads = downloads
+        self.catalogs = catalogs
+    }
+}
+
+extension View {
+    @MainActor func appEnvironment(_ app: AppDependencies) -> some View {
+        environment(app.model).environment(app.router).environment(app.library)
+            .environment(app.collections).environment(app.downloads)
+            .environment(app.catalogs)
+    }
+}
+
+extension DownloadManager {
+    convenience init(defaults: UserDefaults = .standard) {
+        self.init(defaults: defaults, services: AppDependencies.downloadServices())
     }
 }

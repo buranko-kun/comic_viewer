@@ -15,7 +15,9 @@ This document records the current architectural direction for Comic Viewer. It i
 
 ## Composition root
 
-`AppDependencies` is the macOS application composition boundary. It exposes the app's primary model, router, library, and collection store to the SwiftUI app entry point.
+Both macOS scenes use `appEnvironment` to supply the model, router, library, collections, downloads and catalogs from `AppDependencies`. Views read individual stores with typed SwiftUI environment properties. AppKit's recycled cells host independent SwiftUI trees, so the grid forwards the stores its cards need.
+
+The catalog aggregator owns references to its source and plugin stores. Download views use the queue's destination and offline store. `DownloadManager.Services` supplies cross-feature effects such as library rescans and restoring a streamed issue after removing its offline copy. Tests can substitute these effects without touching the live reader.
 
 This is a first step, not a claim that singleton coupling has been eliminated. Existing `.shared` access remains in legacy call sites so this change does not silently create duplicate stores or alter runtime behavior.
 

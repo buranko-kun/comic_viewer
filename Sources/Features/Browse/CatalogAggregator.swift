@@ -28,14 +28,20 @@ final class CatalogAggregator {
     private var coverWarmups: [String: Task<Void, Never>] = [:]
     private var generations: [String: UUID] = [:]
 
-    init(cacheDirectory: URL = CentralStore.baseDir.appendingPathComponent("catalog-snapshots")) {
+    let sourceStore: CatalogSourceStore
+    let pluginStore: SourcePluginStore
+
+    init(cacheDirectory: URL = CentralStore.baseDir.appendingPathComponent("catalog-snapshots"),
+         sourceStore: CatalogSourceStore? = nil, pluginStore: SourcePluginStore? = nil) {
+        self.sourceStore = sourceStore ?? .shared
+        self.pluginStore = pluginStore ?? .shared
         diskCache = CatalogSnapshotCache(directory: cacheDirectory)
     }
 
     /// Refresh sources independently, keeping successful results visible during refresh.
     func loadRoots(refresh: Bool = false) async {
-        let sources = CatalogSourceStore.shared.sources
-        let plugins = SourcePluginStore.shared.enabledPlugins
+        let sources = sourceStore.sources
+        let plugins = pluginStore.enabledPlugins
         let active = Set(sources.map(\.id) + plugins.map { "plugin:" + $0.id })
         cachedSources.formIntersection(active)
         previewSources.formIntersection(active)
@@ -96,13 +102,13 @@ final class CatalogAggregator {
         generations[key] = nil
         failures[key] = nil
         BrowseState.shared.invalidatePlugin(id)
-        if SourcePluginStore.shared.plugin(id: id)?.enabled != true { setCatalog(nil, for: key) }
+        if pluginStore.plugin(id: id)?.enabled != true { setCatalog(nil, for: key) }
         publish()
     }
 
     func refreshPlugin(_ id: String, full: Bool = false) async {
         invalidatePlugin(id)
-        guard let plugin = SourcePluginStore.shared.plugin(id: id), plugin.enabled else { return }
+        guard let plugin = pluginStore.plugin(id: id), plugin.enabled else { return }
         await start(key: "plugin:" + id, name: plugin.name, cacheKey: cacheKey(plugin), continuation: { url in
             try await SourcePluginRuntime.shared.catalog(plugin: plugin, at: url, cachedCatalog: self.results["plugin:" + id])
         }) {
@@ -128,7 +134,7 @@ final class CatalogAggregator {
 
     func retrySource(_ key: String) async {
         if key.hasPrefix("plugin:") { await refreshPlugin(String(key.dropFirst(7))); return }
-        guard let source = CatalogSourceStore.shared.sources.first(where: { $0.id == key }) else { return }
+        guard let source = sourceStore.sources.first(where: { $0.id == key }) else { return }
         await start(key: key, name: source.name, cacheKey: key) {
             try await self.loadSource(source)
         }.value
@@ -228,8 +234,8 @@ final class CatalogAggregator {
     }
 
     private func publish() {
-        let keys = CatalogSourceStore.shared.sources.map(\.id)
-            + SourcePluginStore.shared.enabledPlugins.map { "plugin:" + $0.id }
+        let keys = sourceStore.sources.map(\.id)
+            + pluginStore.enabledPlugins.map { "plugin:" + $0.id }
         comics = keys.flatMap { results[$0]?.comics ?? [] }
         folders = keys.flatMap { results[$0]?.childCatalogs ?? [] }
         errors = keys.compactMap { failures[$0].map { "\($0.name): \($0.detail)" } }

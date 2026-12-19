@@ -41,7 +41,8 @@ struct LibraryView: View {
     @AppStorage("home.hiddenShelves") private var hiddenShelves = ""
     @AppStorage("home.shelfOrder") private var shelfOrder = ""
     @State private var customizingHome = false
-    private let collectionsStore = CollectionStore.shared
+    @Environment(CollectionStore.self) private var collectionsStore
+    @Environment(DownloadManager.self) private var downloads
     private let cardOrder = LibraryCardOrder.shared
 
     private var localSearchText: String {
@@ -634,8 +635,8 @@ struct LibraryView: View {
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([comic.url]) }
         }
         Divider()
-        if let entry = OfflineComicStore.shared.displayEntry(for: comic.url) {
-            Button("Remove offline copy", role: .destructive) { DownloadManager.shared.removeOffline(entry) }
+        if let entry = downloads.offlineStore.displayEntry(for: comic.url) {
+            Button("Remove offline copy", role: .destructive) { downloads.removeOffline(entry) }
         }
         Button("Delete…", role: .destructive) { pendingDelete = comic }
     }

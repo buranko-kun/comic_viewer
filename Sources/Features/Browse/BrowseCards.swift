@@ -34,7 +34,8 @@ struct ComicCard: View {
     var lastOpened = false
     var isNew = false
     var onTap: () -> Void = {}
-    private let downloads = DownloadManager.shared
+    @Environment(DownloadManager.self) private var downloads
+    @Environment(LibraryModel.self) private var library
     @State private var hovering = false
     @State private var showDetail = false
 
@@ -72,7 +73,7 @@ struct ComicCard: View {
             .onTapGesture {
                 if selecting { onTap() }
                 else if comic.sourceID == nil,
-                        downloads.downloadedURL(for: CollectionItem(remote: comic), libraryComics: LibraryModel.shared.comics) == nil { showDetail = true }
+                        downloads.downloadedURL(for: CollectionItem(remote: comic), libraryComics: library.comics) == nil { showDetail = true }
                 else { onTap() }
             }
             .popover(isPresented: $showDetail, arrowEdge: .trailing) { detail }

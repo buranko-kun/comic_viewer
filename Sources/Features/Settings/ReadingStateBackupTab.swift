@@ -4,6 +4,7 @@ import UniformTypeIdentifiers
 
 /// Preferences → Backup: export/import the per-comic reading state stored by ComicViewer.
 struct ReadingStateBackupTab: View {
+    @Environment(LibraryModel.self) private var library
     @State private var note: String?
     @State private var showImportConfirmation = false
     @State private var pendingPlan: ReadingStateBackup.ImportPlan?
@@ -78,7 +79,7 @@ struct ReadingStateBackupTab: View {
             let backup = try ReadingStateBackup.decode(data)
             pendingPlan = ReadingStateBackup.makeImportPlan(
                 backup: backup,
-                currentLibraryRoots: LibraryModel.shared.folders
+                currentLibraryRoots: library.folders
             )
             showImportConfirmation = true
         } catch {
@@ -92,6 +93,6 @@ struct ReadingStateBackupTab: View {
         ComicFormatStore.shared.invalidate()
         self.pendingPlan = nil
         note = result.message
-        LibraryModel.shared.rescan()
+        library.rescan()
     }
 }

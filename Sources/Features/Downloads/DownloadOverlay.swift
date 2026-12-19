@@ -5,13 +5,13 @@ import SwiftUI
 struct DownloadOverlay: View {
     let item: CollectionItem
     var hovering = false
-    private let dl = DownloadManager.shared
+    @Environment(DownloadManager.self) private var dl
 
     var body: some View {
         ZStack {
             if item.kind == .online {
                 if let comic = item.remoteComic, comic.canRead, !comic.opensCatalog,
-                   let entry = OfflineComicStore.shared.displayEntry(for: comic) {
+                   let entry = dl.offlineStore.displayEntry(for: comic) {
                     VStack {
                         Spacer()
                         HStack(spacing: 5) {

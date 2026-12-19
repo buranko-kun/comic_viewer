@@ -9,20 +9,24 @@ final class AppRouter {
         collectionStore: .shared,
         model: .shared,
         defaults: .standard,
-        library: .shared
+        library: .shared,
+        downloads: .shared
     )
     private let readingCollections: CollectionStore
     private let readerModel: AppModel
     private let navigationLibrary: LibraryModel
+    private let downloads: DownloadManager
     private let navigationDefaults: UserDefaults?
     private var restoringNavigation = false
     private var history = NavigationHistory()
     private var localContext: NavigationSnapshot?
 
-    init(collectionStore: CollectionStore? = nil, model: AppModel? = nil, defaults: UserDefaults? = nil, library: LibraryModel? = nil) {
+    init(collectionStore: CollectionStore? = nil, model: AppModel? = nil, defaults: UserDefaults? = nil, library: LibraryModel? = nil,
+         downloads: DownloadManager? = nil) {
         readingCollections = collectionStore ?? .shared
         readerModel = model ?? .shared
         navigationLibrary = library ?? .shared
+        self.downloads = downloads ?? .shared
         navigationDefaults = defaults
         restoringNavigation = true
         collectionQueries = defaults?.dictionary(forKey: "navigation.collectionQueries") as? [String: String] ?? [:]
@@ -192,7 +196,7 @@ final class AppRouter {
     }
 
     func downloadedURL(for item: CollectionItem) -> URL? {
-        DownloadManager.shared.downloadedURL(for: item, libraryComics: navigationLibrary.comics)
+        downloads.downloadedURL(for: item, libraryComics: navigationLibrary.comics)
     }
 
     func openDownloadedChoice(_ comic: Comic, in bundle: DownloadBundleRequest, reopenChooser: Bool = true) {

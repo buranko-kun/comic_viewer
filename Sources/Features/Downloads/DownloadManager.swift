@@ -7,6 +7,21 @@ import Foundation
 final class DownloadManager {
     static let shared = DownloadManager()
 
+    /// Effects crossing into other features are supplied by the app, not the queue.
+    struct Services {
+        let offline: OfflineComicStore
+        let destination: DownloadDestinationStore
+        let libraryFolder: @MainActor (String) -> URL
+        let rescan: @MainActor () -> Void
+        let removed: @MainActor (OfflineComicStore.Entry, [URL]) -> Void
+        let notify: @MainActor (String) -> Void
+        let resources: @MainActor (RemoteComic) async throws -> [PluginResourceRequest]
+        let mirrors: @MainActor (String?) async -> [String]
+    }
+    private let services: Services
+    var offlineStore: OfflineComicStore { services.offline }
+    var destination: DownloadDestinationStore { services.destination }
+
     /// `.idle` = not in the queue. `.queued` = waiting for a slot. `downloading(nil)` =
     /// started/indeterminate; `downloading(x)` = fraction 0…1.
     enum Status: Equatable { case idle, queued, downloading(Double?), done, needsBrowser, failed }
@@ -41,7 +56,8 @@ final class DownloadManager {
     private var downloadedPaths: [String: CompletedDownload]
     private var unavailableDownloadIDs = Set<String>()
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults, services: Services) {
+        self.services = services
         self.defaults = defaults
         if let data = defaults.data(forKey: Self.downloadedPathsKey),
            let saved = try? JSONDecoder().decode([String: CompletedDownload].self, from: data) {
@@ -58,7 +74,7 @@ final class DownloadManager {
         unavailableDownloadIDs = Set(downloadedPaths.compactMap { id, record in
             Self.isAvailable(record) ? nil : id
         })
-        jobs = OfflineComicStore.shared.entries.map {
+        jobs = services.offline.entries.map {
             Job(id: $0.comic.id, item: CollectionItem(remote: $0.comic), status: .done, added: $0.savedAt)
         }
     }
@@ -171,7 +187,7 @@ final class DownloadManager {
     /// or downloading. Newly enqueued jobs go to the front and the queue is pumped.
     func download(_ item: CollectionItem) {
         guard item.kind == .online else { return }
-        if let comic = item.remoteComic, OfflineComicStore.shared.entry(for: comic) != nil { return }
+        if let comic = item.remoteComic, services.offline.entry(for: comic) != nil { return }
         let id = item.id
         if let existing = jobs.first(where: { $0.id == id }) {
             switch existing.status {
@@ -181,25 +197,17 @@ final class DownloadManager {
         }
         jobs.insert(Job(id: id, item: item, status: .queued, added: Date()), at: 0)
         pump()
-        if item.remoteComic?.canRead == true { AppNoticeCenter.shared.show("Queued for offline reading: \(item.title)") }
+        if item.remoteComic?.canRead == true { services.notify("Queued for offline reading: \(item.title)") }
     }
 
     func removeOffline(_ entry: OfflineComicStore.Entry) {
         do {
-            let localPages = OfflineComicStore.shared.localPages(for: entry)
-            try OfflineComicStore.shared.remove(entry)
-            Task { for page in localPages { await ThumbnailCache.shared.invalidate(page) } }
+            let localPages = services.offline.localPages(for: entry)
+            try services.offline.remove(entry)
             cancel(entry.comic.id)
-            if let url = entry.comic.pageURL,
-               AppModel.shared.currentComicKey == entry.comic.readingKey {
-                AppModel.shared.openRemote(Comic(url: url, series: entry.comic.series ?? entry.comic.title,
-                    isArchive: false, coverURL: entry.comic.coverURL, pageCount: entry.resources.count,
-                    progress: nil, chapterCount: 0, metaTitle: entry.comic.title, tooltip: nil,
-                    remotePages: entry.resources.map { PluginResourceRegistry.shared.boundURL(for: $0) }, onlineIdentity: entry.comic.onlineIdentity),
-                    startIndex: AppModel.shared.index)
-            }
-            AppNoticeCenter.shared.show("Offline copy removed: \(entry.comic.title)")
-        } catch { AppNoticeCenter.shared.show("Couldn't remove offline copy: \(error.localizedDescription)") }
+            services.removed(entry, localPages)
+            services.notify("Offline copy removed: \(entry.comic.title)")
+        } catch { services.notify("Couldn't remove offline copy: \(error.localizedDescription)") }
     }
 
     /// Retry a finished/failed job using its stored item.
@@ -259,12 +267,9 @@ final class DownloadManager {
 
             if let comic = item.remoteComic, comic.canRead, !comic.opensCatalog {
                 do {
-                    guard let pluginID = comic.sourceID, let plugin = SourcePluginStore.shared.plugin(id: pluginID), plugin.enabled else {
-                        throw OfflineComicStore.StoreError.invalidIssue
-                    }
-                    let resources = try await SourcePluginRuntime.shared.pageResources(for: plugin, comic: comic)
+                    let resources = try await services.resources(comic)
                     try Task.checkCancellation()
-                    try await OfflineComicStore.shared.download(comic, resources: resources, onProgress: { completed, total in
+                    try await services.offline.download(comic, resources: resources, onProgress: { completed, total in
                         guard self.generations[id] == generation, let index = self.jobs.firstIndex(where: { $0.id == id }) else { return }
                         self.jobs[index].completedPages = completed
                         self.jobs[index].totalPages = total
@@ -272,7 +277,7 @@ final class DownloadManager {
                     })
                     guard !Task.isCancelled, generations[id] == generation else { return }
                     setStatus(id, .done)
-                    AppNoticeCenter.shared.show("Available offline: \(item.title)")
+                    services.notify("Available offline: \(item.title)")
                 } catch {
                     guard !Task.isCancelled, generations[id] == generation else { return }
                     if let index = jobs.firstIndex(where: { $0.id == id }) { jobs[index].errorMessage = error.localizedDescription }
@@ -283,7 +288,7 @@ final class DownloadManager {
 
             let destinationFolder = destinationFolder(for: item.title)
             var mirrorStrings = item.mirrors
-            if mirrorStrings.isEmpty { mirrorStrings = await MirrorStore.shared.mirrors(forLink: item.page) }
+            if mirrorStrings.isEmpty { mirrorStrings = await services.mirrors(item.page) }
             guard !Task.isCancelled else { return }
             let urls = mirrorStrings.compactMap { URL(string: $0) }.filter { ["http", "https", "file"].contains($0.scheme ?? "") }
             guard !urls.isEmpty else { setStatus(id, .needsBrowser); return }
@@ -309,11 +314,11 @@ final class DownloadManager {
                         }
                     }
                     recordCompletedDownload(downloadedURL, forItem: id)
-                    let destinationMessage = DownloadDestinationStore.shared.isCustom
+                    let destinationMessage = services.destination.isCustom
                         ? "Downloaded: \(item.title)"
                         : "Downloaded to Library: \(item.title)"
-                    AppNoticeCenter.shared.show(destinationMessage)
-                    LibraryModel.shared.rescan()   // rescan → reconcile replaces the item
+                    services.notify(destinationMessage)
+                    services.rescan()   // rescan → reconcile replaces the item
                     return
                 } catch {
                     if Task.isCancelled { return }   // cancelled mid-download → bail quietly
@@ -444,11 +449,11 @@ final class DownloadManager {
     /// Resolve the destination once before starting a download so all filesystem work stays
     /// on the main actor and the async transfer can use a fixed path.
     private func destinationFolder(for title: String) -> URL {
-        if let custom = DownloadDestinationStore.shared.customFolder {
+        if let custom = services.destination.customFolder {
             try? FileManager.default.createDirectory(at: custom, withIntermediateDirectories: true)
             return custom
         }
-        return LibraryModel.shared.downloadFolder(forTitle: title)
+        return services.libraryFolder(title)
     }
 
     private static func sanitize(_ name: String) -> String {

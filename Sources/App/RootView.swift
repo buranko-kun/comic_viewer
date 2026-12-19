@@ -31,7 +31,8 @@ struct RootView: View {
     @Environment(AppModel.self) private var model
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
-    @State private var collectionStore = CollectionStore.shared
+    @Environment(CollectionStore.self) private var collectionStore
+    @Environment(DownloadManager.self) private var downloads
     @State private var appKeyMonitor = KeyMonitor()
     @State private var cursorHider = CursorAutohider()
     /// Covers the first-frame layout (small window + placeholder cover icons) until the window
@@ -93,14 +94,14 @@ struct RootView: View {
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             Task {
-                await OfflineComicStore.shared.refreshAvailability()
-                await DownloadManager.shared.refreshCompletedDownloads()
+                await downloads.offlineStore.refreshAvailability()
+                await downloads.refreshCompletedDownloads()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .refreshCurrentSection)) { _ in
             switch router.route {
             case .library, .local: library.rescan()
-            case .collections: CollectionStore.shared.reloadFromDisk(); library.rescan()
+            case .collections: collectionStore.reloadFromDisk(); library.rescan()
             case .reader: router.refreshReader()
             default: break // Online screens refresh their current level themselves.
             }

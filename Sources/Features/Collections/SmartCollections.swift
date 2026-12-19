@@ -147,7 +147,8 @@ struct SavedSmartCollectionCard: View {
 struct SavedSmartCollectionItemsView: View {
     let collection: SavedSmartCollection
     var query = ""
-    @State private var library = LibraryModel.shared
+    @Environment(LibraryModel.self) private var library
+    @Environment(AppRouter.self) private var router
 
     private var comics: [Comic] {
         collection.comics(in: library).filter {
@@ -166,7 +167,7 @@ struct SavedSmartCollectionItemsView: View {
                 ScrollView {
                     LazyVGrid(columns: GridStyle.columns(geo.size.width), alignment: .leading, spacing: GridStyle.rowSpacing) {
                         ForEach(comics) { comic in
-                            Button { AppRouter.shared.openComic(comic, origin: .collections) } label: {
+                            Button { router.openComic(comic, origin: .collections) } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     CoverTile {
                                         if let cover = comic.coverURL {
@@ -178,7 +179,7 @@ struct SavedSmartCollectionItemsView: View {
                                     Text(comic.title).font(.callout.weight(.medium)).lineLimit(2, reservesSpace: true).cardCaptionAlignment()
                                 }
                             }.buttonStyle(.plain).pointingHandCursor()
-                                .contextMenu { Button("Read") { AppRouter.shared.openComic(comic, origin: .collections) } }
+                                .contextMenu { Button("Read") { router.openComic(comic, origin: .collections) } }
                         }
                     }.padding(.horizontal, GridStyle.hPadding).padding(.vertical, 24)
                 }.preservingVerticalScrollPosition("collections:smart:" + collection.id)
@@ -392,10 +393,12 @@ struct LocalComicCover: View {
 /// The items inside a Smart Collection. The parent Collections screen owns the toolbar and
 /// back navigation; this view only renders the dynamic grid.
 struct SmartCollectionItemsView: View {
+    @Environment(DownloadManager.self) private var downloads
     let kind: SmartCollectionKind
     var query = ""
     var order: CollectionItemOrder = .added
-    @State private var library = LibraryModel.shared
+    @Environment(LibraryModel.self) private var library
+    @Environment(AppRouter.self) private var router
 
     private var comics: [Comic] {
         let filtered = kind.comics(in: library).filter {
@@ -420,7 +423,7 @@ struct SmartCollectionItemsView: View {
                         ) {
                             ForEach(comics) { comic in
                             Button {
-                                AppRouter.shared.openComic(comic, origin: .collections)
+                                router.openComic(comic, origin: .collections)
                             } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     CoverTile {
@@ -445,14 +448,14 @@ struct SmartCollectionItemsView: View {
                             .buttonStyle(.plain)
                             .contextMenu {
                                 Button("Read") {
-                                    AppRouter.shared.openComic(comic, origin: .collections)
+                                    router.openComic(comic, origin: .collections)
                                 }
                                 ComicFormatMenu(comicKey: comic.readingKey)
                                 Button("Hide from \(kind.title)") {
                                     SmartCollectionDismissalStore.shared.hide(comic, from: kind)
                                 }
-                                if let entry = OfflineComicStore.shared.displayEntry(for: comic.url) {
-                                    Button("Remove offline copy", role: .destructive) { DownloadManager.shared.removeOffline(entry) }
+                                if let entry = downloads.offlineStore.displayEntry(for: comic.url) {
+                                    Button("Remove offline copy", role: .destructive) { downloads.removeOffline(entry) }
                                 }
                                 if comic.url.isFileURL {
                                     Button("Open in Finder") {
@@ -488,7 +491,7 @@ struct SmartCollectionItemsView: View {
             ScrollView {
                 LazyVGrid(columns: GridStyle.columns(geometry.size.width), spacing: GridStyle.rowSpacing) {
                     ForEach(sorted) { entry in
-                        RecentlyAddedCard(entry: entry) { AppRouter.shared.openRecentlyAdded(entry) }
+                        RecentlyAddedCard(entry: entry) { router.openRecentlyAdded(entry) }
                     }
                 }.padding(.horizontal, GridStyle.hPadding).padding(.vertical, 24)
             }

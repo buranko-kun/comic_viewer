@@ -9,7 +9,7 @@ import CoreGraphics
 struct AddToCollectionMenu: View {
     let item: CollectionItem
     @Binding var pendingNew: CollectionItem?
-    private let store = CollectionStore.shared
+    @Environment(CollectionStore.self) private var store
 
     var body: some View {
         Menu("Add to Collection") {
@@ -32,7 +32,7 @@ struct AddToCollectionMenu: View {
 
 struct AddToReadingListMenu: View {
     let entry: ReadingListEntry
-    private let store = CollectionStore.shared
+    @Environment(CollectionStore.self) private var store
     var body: some View {
         if store.collections.contains(where: { $0.readingOrder != nil }) {
             Menu("Add to Reading List") {
@@ -57,7 +57,7 @@ struct NewCollectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
     @State private var saveError: String?
-    private let store = CollectionStore.shared
+    @Environment(CollectionStore.self) private var store
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -89,7 +89,7 @@ struct RenameCollectionSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var name: String
     @State private var saveError: String?
-    private let store = CollectionStore.shared
+    @Environment(CollectionStore.self) private var store
 
     init(collection: Collection) {
         self.collection = collection
@@ -126,10 +126,11 @@ struct RenameCollectionSheet: View {
 
 /// Browse and manage collections. Top level lists the collections; tapping one shows its items.
 struct CollectionsView: View {
+    @Environment(DownloadManager.self) private var downloads
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
     @Environment(\.undoManager) private var undoManager
-    private let store = CollectionStore.shared
+    @Environment(CollectionStore.self) private var store
     @State private var savedRules = SavedSmartCollectionStore.shared
     @State private var keyMonitor = KeyMonitor()
 
@@ -623,9 +624,9 @@ struct CollectionsView: View {
                                     if item.kind == .online { Button("Choose cover…") { choosingItemCover = item } }
                                 }
                                 Section("Organize") {
-                                    if DownloadManager.shared.hasCompletedDownload(for: item) {
+                                    if downloads.hasCompletedDownload(for: item) {
                                         Button("Forget downloaded location", role: .destructive) {
-                                            DownloadManager.shared.forgetCompletedDownload(for: item)
+                                            downloads.forgetCompletedDownload(for: item)
                                         }
                                     }
                                     Button("Remove from Collection", role: .destructive) {
@@ -793,12 +794,13 @@ private struct CollectionItemCard: View {
 
 
 struct PinCollectionButton: View {
+    @Environment(CollectionStore.self) private var store
     let collection: Collection
     var body: some View {
         Button(collection.pinned == true ? "Unpin from Home" : "Pin to Home",
                systemImage: collection.pinned == true ? "pin.slash" : "pin") {
             OrganizationPrompt.perform {
-                try CollectionStore.shared.setPinned(collection.pinned != true, in: collection.id)
+                try store.setPinned(collection.pinned != true, in: collection.id)
             }
         }
     }

@@ -10,7 +10,6 @@ struct ComicViewerApp: App {
 
     private var model: AppModel { dependencies.model }
     private var router: AppRouter { dependencies.router }
-    private var library: LibraryModel { dependencies.library }
 
     init() {
         SnapshotMode.runIfRequested()   // headless test path; exits if --snapshot given
@@ -30,9 +29,7 @@ struct ComicViewerApp: App {
                     Color.clear
                 } else {
                     RootView()
-                        .environment(model)
-                        .environment(router)
-                        .environment(library)
+                        .appEnvironment(dependencies)
                         .tint(.white)   // palette: black / white / gray + red (used only for progress)
                         .preferredColorScheme(.dark)   // always-black UI → keep default text light
                         .frame(minWidth: 640, minHeight: 400)
@@ -41,7 +38,7 @@ struct ComicViewerApp: App {
         }
         .windowStyle(.hiddenTitleBar)
         Settings {
-            SettingsView().preferredColorScheme(.dark)
+            SettingsView().appEnvironment(dependencies).preferredColorScheme(.dark)
         }
         .commands {
             CommandGroup(replacing: .appInfo) {

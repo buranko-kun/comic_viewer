@@ -5,8 +5,10 @@ import UniformTypeIdentifiers
 /// Preferences (⌘,) — manage the catalog sources that populate the Online section. Add a
 /// server URL, import a `.txt` of URLs, or remove sources. Changes re-query the servers.
 struct SettingsView: View {
-    private let sources = CatalogSourceStore.shared
-    private let plugins = SourcePluginStore.shared
+    @Environment(CatalogAggregator.self) private var aggregator
+    @Environment(DownloadManager.self) private var downloads
+    private var sources: CatalogSourceStore { aggregator.sourceStore }
+    private var plugins: SourcePluginStore { aggregator.pluginStore }
     @State private var newURL = ""
     @State private var newPluginURL = ""
     @State private var note: String?
@@ -95,10 +97,10 @@ struct SettingsView: View {
 
     private func refreshPane() {
         switch selectedPane {
-        case "sources": Task { await CatalogAggregator.shared.loadRoots(refresh: true) }
+        case "sources": Task { await aggregator.loadRoots(refresh: true) }
         case "storage": StorageUtility.shared.scan()
         case "torrents": Task { await TorrentManager.shared.refreshStatuses() }
-        case "downloads": OfflineComicStore.shared.reload()
+        case "downloads": downloads.offlineStore.reload()
         case "notion": NotionTracker.shared.syncNow()
         default: break
         }
@@ -113,7 +115,7 @@ struct SettingsView: View {
             togglePlugin: { plugin, enabled in
                 plugins.setEnabled(plugin.id, enabled: enabled)
                 note = plugins.lastError
-                Task { await CatalogAggregator.shared.refreshPlugin(plugin.id) }
+                Task { await aggregator.refreshPlugin(plugin.id) }
             },
             develop: { developmentPlugin = $0 }, session: { sessionPlugin = $0 },
             configure: { settingsPlugin = $0 },
@@ -122,13 +124,13 @@ struct SettingsView: View {
                     do {
                         let updated = try await plugins.update(plugin)
                         note = "Updated \(updated.name) to v\(updated.version)."
-                        await CatalogAggregator.shared.refreshPlugin(updated.id)
+                        await aggregator.refreshPlugin(updated.id)
                     } catch { note = "Couldn't update \(plugin.name): \(error.localizedDescription)" }
                 }
             },
             removePlugin: { plugin in
                 plugins.remove(plugin); note = plugins.lastError
-                CatalogAggregator.shared.invalidatePlugin(plugin.id)
+                aggregator.invalidatePlugin(plugin.id)
             })
     }
 
@@ -160,7 +162,7 @@ struct SettingsView: View {
                 let plugin = try await plugins.install(from: url)
                 newPluginURL = ""
                 note = "Installed \(plugin.name) v\(plugin.version)."
-                await CatalogAggregator.shared.refreshPlugin(plugin.id)
+                await aggregator.refreshPlugin(plugin.id)
             } catch {
                 note = "Couldn't install plugin: \(error.localizedDescription)"
             }
@@ -179,12 +181,12 @@ struct SettingsView: View {
             do {
                 let plugin = try await plugins.install(localURL: file)
                 note = "Installed \(plugin.name) v\(plugin.version)."
-                await CatalogAggregator.shared.refreshPlugin(plugin.id)
+                await aggregator.refreshPlugin(plugin.id)
             } catch {
                 note = "Couldn't install plugin: \(error.localizedDescription)"
             }
         }
     }
 
-    private func refresh() { Task { await CatalogAggregator.shared.loadRoots() } }
+    private func refresh() { Task { await aggregator.loadRoots() } }
 }

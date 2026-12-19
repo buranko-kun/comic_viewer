@@ -22,11 +22,12 @@ final class OnlineSearchState {
 /// Unified search across every loaded online catalog.
 /// The search remains indexed and local after the configured sources have loaded.
 struct OnlineSearchView: View {
+    @Environment(DownloadManager.self) private var downloads
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
     @State private var searchState = OnlineSearchState.shared
     @AppStorage("grid.coverWidth") private var coverWidth = 200.0
-    private let aggregator = CatalogAggregator.shared
+    @Environment(CatalogAggregator.self) private var aggregator
 
     private var allResults: [RemoteComic] {
         get { searchState.results }
@@ -82,8 +83,8 @@ struct OnlineSearchView: View {
         }
         .tint(.white)
         .task {
-            await DownloadManager.shared.refreshCompletedDownloads()
-            await OfflineComicStore.shared.refreshAvailability()
+            await downloads.refreshCompletedDownloads()
+            await downloads.offlineStore.refreshAvailability()
         }
         .task(id: library.contentRevision) {
             let revision = library.contentRevision

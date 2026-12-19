@@ -4,6 +4,22 @@ import Swifter
 
 @MainActor
 final class CompletedDownloadOpeningTests: XCTestCase {
+    func testRouterUsesInjectedDownloadRecords() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent(suite + ".cbz")
+        try Data([0x50, 0x4b, 3, 4]).write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let manager = DownloadManager(defaults: defaults)
+        let router = AppRouter(library: LibraryModel(rootFolders: []), downloads: manager)
+        let book = item(title: suite)
+        XCTAssertNil(router.downloadedURL(for: book))
+        manager.recordCompletedDownload(file, forItem: book.id)
+        XCTAssertEqual(router.downloadedURL(for: book)?.resolvingSymlinksInPath().path,
+                       file.resolvingSymlinksInPath().path)
+    }
+
     func testExtractedDownloadWrapperOpensItsContainedComic() throws {
         let suite = "CompletedDownloadOpeningTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -134,6 +150,39 @@ final class OfflineComicStoreTests: XCTestCase {
     private func resources(_ count: Int) -> [PluginResourceRequest] {
         (0..<count).map { PluginResourceRequest(url: URL(string: "https://offline.example/page/\($0).png")!,
             referrer: URL(string: "https://offline.example/issue"), useBrowserCookies: true, pluginID: "fixture") }
+    }
+
+    func testQueueUsesInjectedOfflineStoreAndRemovalEffects() async throws {
+        let directory = root()
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: directory)
+        }
+        let store = OfflineComicStore(directory: directory)
+        let issue = comic(), image = png
+        try await store.download(issue, resources: resources(1), fetch: { _ in image })
+        let entry = try XCTUnwrap(store.entry(for: issue))
+        let expected = store.localPages(for: entry)
+        var removed: [URL] = []
+        var notices: [String] = []
+        let services = DownloadManager.Services(
+            offline: store, destination: DownloadDestinationStore(),
+            libraryFolder: { _ in directory }, rescan: { XCTFail("Unexpected rescan") },
+            removed: { item, pages in
+                XCTAssertEqual(item.id, entry.id)
+                XCTAssertTrue(store.entries.isEmpty)
+                removed = pages
+            },
+            notify: { notices.append($0) },
+            resources: { _ in [] }, mirrors: { _ in [] })
+        let manager = DownloadManager(defaults: defaults, services: services)
+        XCTAssertEqual(manager.jobs.map(\.id), [issue.id])
+        manager.removeOffline(entry)
+        XCTAssertTrue(manager.jobs.isEmpty)
+        XCTAssertEqual(removed, expected)
+        XCTAssertEqual(notices.count, 1)
     }
 
     func testCompleteDownloadPersistsOrderedPagesAndReadsWithoutNetwork() async throws {

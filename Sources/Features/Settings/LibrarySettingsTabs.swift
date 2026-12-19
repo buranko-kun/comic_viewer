@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Preferences → Library: one-time maintenance to make comics stream fast.
 struct LibraryTab: View {
-    @State private var library = LibraryModel.shared
+    @Environment(LibraryModel.self) private var library
     @State private var comicVineKey = ComicVine.apiKey
     @State private var metadataRefresh = MetadataRefreshCoordinator.shared
     @AppStorage("collections.displayMode") private var collectionDisplayMode = CollectionDisplayMode.grid.rawValue
@@ -15,6 +15,7 @@ struct LibraryTab: View {
     private var archiveCount: Int { library.comics.filter(\.isArchive).count }
 
     var body: some View {
+        @Bindable var library = library
         var rows: [NativeSettingsRow] = [
             .section("folders", "Library folders"),
             .note("folders-help", "Folders containing your comics."),
@@ -64,7 +65,9 @@ struct LibraryTab: View {
 
 /// Preferences → Downloads: choose where online comics are written.
 struct DownloadsSettingsTab: View {
-    @State private var destination = DownloadDestinationStore.shared
+    @Environment(LibraryModel.self) private var library
+    @Environment(DownloadManager.self) private var downloads
+    private var destination: DownloadDestinationStore { downloads.destination }
 
     var body: some View {
         var rows: [NativeSettingsRow] = [
@@ -72,7 +75,7 @@ struct DownloadsSettingsTab: View {
             .note("destination-path", destination.displayName),
             .button("choose-destination", "Choose…") { destination.chooseFolder() },
             .note("destination-help", destination.isCustom ? "Custom folders disable automatic series filing." : "Automatic downloads use the first library folder."),
-            .button("reveal-destination", "Open in Finder") { destination.openInFinder() }.disabled(!destination.isCustom && LibraryModel.shared.folders.isEmpty)
+            .button("reveal-destination", "Open in Finder") { destination.openInFinder(library: library) }.disabled(!destination.isCustom && library.folders.isEmpty)
         ]
         if destination.isCustom { rows.append(.button("automatic-destination", "Use Library (automatic)") { destination.resetToAutomatic() }) }
         rows += [.section("queue", "Queue"), .note("queue-help", "Downloads continue in the background. Reopen the queue from the toolbar.")]

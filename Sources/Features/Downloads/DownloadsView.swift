@@ -85,14 +85,14 @@ struct DownloadBundleView: View {
 struct DownloadsView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(\.dismiss) private var dismiss
-    private let dl = DownloadManager.shared
-    @State private var destination = DownloadDestinationStore.shared
+    @Environment(DownloadManager.self) private var dl
+    private var destination: DownloadDestinationStore { dl.destination }
 
     var body: some View {
         VStack(spacing: 0) {
             header
             Divider().overlay(.white.opacity(0.12))
-            if dl.jobs.isEmpty && OfflineComicStore.shared.entries.isEmpty { empty } else { list }
+            if dl.jobs.isEmpty && dl.offlineStore.entries.isEmpty { empty } else { list }
         }
         .frame(width: 460, height: 520)
         .background(AppSurface())
@@ -107,7 +107,7 @@ struct DownloadsView: View {
     }
 
     private func refresh() {
-        OfflineComicStore.shared.reload()
+        dl.offlineStore.reload()
         library.rescan()
     }
 
@@ -145,10 +145,10 @@ struct DownloadsView: View {
                         destination.chooseFolder()
                     }
                     Button("Open Destination in Finder") {
-                        destination.openInFinder()
+                        destination.openInFinder(library: library)
                     }
                     Button("Open Offline Folder in Finder") {
-                        let folder = OfflineComicStore.shared.directory
+                        let folder = dl.offlineStore.directory
                         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
                         NSWorkspace.shared.open(folder)
                     }
@@ -184,7 +184,7 @@ struct DownloadsView: View {
         if active == 0 {
             if queued > 0 { return "\(queued) queued" }
             let completed = dl.jobs.filter { $0.status == .done && !$0.isOffline }.count
-            return "\(completed) downloaded · \(OfflineComicStore.shared.entries.count) offline · \(dl.jobs.filter { $0.status == .failed || $0.status == .needsBrowser }.count) need attention"
+            return "\(completed) downloaded · \(dl.offlineStore.entries.count) offline · \(dl.jobs.filter { $0.status == .failed || $0.status == .needsBrowser }.count) need attention"
         }
 
         if queued > 0 {
@@ -213,10 +213,10 @@ struct DownloadsView: View {
                     DownloadRow(job: job)
                     Divider().overlay(.white.opacity(0.08))
                 }
-                if !OfflineComicStore.shared.entries.isEmpty {
+                if !dl.offlineStore.entries.isEmpty {
                     Text("Available offline").font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.65))
                         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 18).padding(.top, 18).padding(.bottom, 8)
-                    ForEach(OfflineComicStore.shared.entries) { entry in
+                    ForEach(dl.offlineStore.entries) { entry in
                         DownloadRow(job: DownloadManager.Job(id: entry.comic.id, item: CollectionItem(remote: entry.comic), status: .done, added: entry.savedAt))
                         Divider().overlay(.white.opacity(0.08))
                     }
@@ -261,8 +261,9 @@ struct PanelDoneButtonStyle: ButtonStyle {
 /// One row in the Downloads panel: cover, title/source, a status line (with a progress bar while
 /// downloading), and the action that fits its state.
 private struct DownloadRow: View {
+    @Environment(AppRouter.self) private var router
     let job: DownloadManager.Job
-    private let dl = DownloadManager.shared
+    @Environment(DownloadManager.self) private var dl
     @State private var showSourceSession = false
     private var plugin: SourcePlugin? {
         job.item.remoteComic?.sourceID.flatMap { SourcePluginStore.shared.plugin(id: $0) }
@@ -348,7 +349,7 @@ private struct DownloadRow: View {
                 }
             }
         case .done:
-            if let comic = job.item.remoteComic, let entry = OfflineComicStore.shared.entry(for: comic) {
+            if let comic = job.item.remoteComic, let entry = dl.offlineStore.entry(for: comic) {
                 HStack {
                     iconButton("book", help: "Read offline") {
                         dismissPanelAndRead(entry)
@@ -373,7 +374,7 @@ private struct DownloadRow: View {
     @Environment(\.dismiss) private var dismiss
     private func dismissPanelAndRead(_ entry: OfflineComicStore.Entry) {
         dismiss()
-        AppRouter.shared.openComic(OfflineComicStore.shared.readingComic(for: entry), origin: .home)
+        router.openComic(dl.offlineStore.readingComic(for: entry), origin: .home)
     }
 }
 

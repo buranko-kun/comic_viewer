@@ -51,10 +51,10 @@ final class DownloadDestinationStore {
         UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
     }
 
-    func openInFinder() {
+    func openInFinder(library: LibraryModel) {
         if let folder = customFolder {
             NSWorkspace.shared.open(folder)
-        } else if let folder = LibraryModel.shared.folders.first {
+        } else if let folder = library.folders.first {
             NSWorkspace.shared.open(folder)
         }
     }
@@ -63,7 +63,7 @@ final class DownloadDestinationStore {
 /// One place for active file downloads and torrent transfers.
 struct TransfersQueueButton: View {
     var showLabel = false
-    @State private var downloads = DownloadManager.shared
+    @Environment(DownloadManager.self) private var downloads
     @State private var torrents = TorrentManager.shared
     @State private var showTransfers = false
 

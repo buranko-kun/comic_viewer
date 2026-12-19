@@ -8,9 +8,9 @@ import AppKit
 /// back control pops it, then returns to the library.
 struct BrowseView: View {
     @Environment(AppRouter.self) private var router
-    private let sources = CatalogSourceStore.shared
-    private let plugins = SourcePluginStore.shared
-    private let aggregator = CatalogAggregator.shared
+    private var sources: CatalogSourceStore { aggregator.sourceStore }
+    private var plugins: SourcePluginStore { aggregator.pluginStore }
+    @Environment(CatalogAggregator.self) private var aggregator
 
     /// Persistent Online state (search, drilled folders, sort/filter, scroll window + anchor). Lives
     /// in a singleton so leaving Online for the Library and coming back restores where you were —
@@ -48,7 +48,7 @@ struct BrowseView: View {
     static let pageSize = 400
     // Set when the user picks "New Collection…" from a card, to present the naming sheet.
     @State private var pendingNewCollectionItem: CollectionItem?
-    private let downloadManager = DownloadManager.shared
+    @Environment(DownloadManager.self) private var downloadManager
 
     private struct CatalogOption: Identifiable {
         let id: String
@@ -173,7 +173,7 @@ struct BrowseView: View {
         .sheet(item: $pendingNewCollectionItem) { NewCollectionSheet(item: $0) }
         .task {
             await downloadManager.refreshCompletedDownloads()
-            await OfflineComicStore.shared.refreshAvailability()
+            await downloadManager.offlineStore.refreshAvailability()
         }
         .onAppear {
             if browseState.selectedSourceKey == nil { browseState.selectedSourceKey = selectedCatalog?.id }
@@ -335,7 +335,7 @@ struct BrowseView: View {
                                         pendingNew: $pendingNewCollectionItem)
                     if comic.canRead && !comic.opensCatalog {
                         Divider()
-                        if let entry = OfflineComicStore.shared.displayEntry(for: comic) {
+                        if let entry = downloadManager.offlineStore.displayEntry(for: comic) {
                             Button("Remove offline copy", role: .destructive) { downloadManager.removeOffline(entry) }
                         } else {
                             Button("Download for offline reading") { downloadManager.download(CollectionItem(remote: comic)) }

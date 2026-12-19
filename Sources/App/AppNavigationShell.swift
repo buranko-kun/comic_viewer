@@ -43,6 +43,7 @@ struct AppNavigationShell<Content: View>: View {
 }
 
 struct AppSidebar: View {
+    @Environment(CollectionStore.self) private var store
     @Environment(AppRouter.self) private var router
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hoveredRoute: AppRouter.Route?
@@ -77,7 +78,7 @@ struct AppSidebar: View {
             }
             .padding(.horizontal, 8)
             if expanded {
-                let pinned = CollectionStore.shared.collections.filter { $0.pinned == true }
+                let pinned = store.collections.filter { $0.pinned == true }
                 if !pinned.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("PINNED").font(.system(size: 10, weight: .semibold))
@@ -165,7 +166,7 @@ struct AppSidebar: View {
             guard route == .collections else { return false }
             let items = values.compactMap(CollectionItem.fromDrag)
             guard !items.isEmpty, let name = OrganizationPrompt.name(title: "New Collection") else { return false }
-            let id = CollectionStore.shared.create(name: name, items: items)
+            let id = store.create(name: name, items: items)
             guard !id.isEmpty else { return false }
             router.showCollections()
             router.selectedCollection = id

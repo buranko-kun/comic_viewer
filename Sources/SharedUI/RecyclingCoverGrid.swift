@@ -12,6 +12,18 @@ struct RecyclingCoverGrid: NSViewRepresentable {
     var scrollToIndex: Int? = nil
     let card: (Int) -> AnyView
 
+    // Each AppKit cell creates a new SwiftUI tree. Forward the surrounding stores
+    // explicitly, including for reused cells. Standalone grids may have no stores.
+    @Environment(CollectionStore.self) private var collections: CollectionStore?
+    @Environment(DownloadManager.self) private var downloads: DownloadManager?
+    @Environment(LibraryModel.self) private var library: LibraryModel?
+    @Environment(AppRouter.self) private var router: AppRouter?
+
+    private func hostedCard(_ index: Int) -> AnyView {
+        AnyView(card(index).environment(collections).environment(downloads)
+            .environment(library).environment(router))
+    }
+
     func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = CoverScrollView()
@@ -65,7 +77,7 @@ struct RecyclingCoverGrid: NSViewRepresentable {
         } else if changedContent {
             for item in collection.visibleItems() {
                 guard let path = collection.indexPath(for: item), ids.indices.contains(path.item) else { continue }
-                (item as? Cell)?.configure(card(path.item), identity: ids[path.item], revision: revision)
+                (item as? Cell)?.configure(hostedCard(path.item), identity: ids[path.item], revision: revision)
             }
         }
         if focusMoved, let index = scrollToIndex, ids.indices.contains(index) {
@@ -89,14 +101,14 @@ struct RecyclingCoverGrid: NSViewRepresentable {
         func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
             let item = collectionView.makeItem(withIdentifier: Cell.identifier, for: indexPath) as! Cell
             if parent.ids.indices.contains(indexPath.item) {
-                item.configure(parent.card(indexPath.item), identity: parent.ids[indexPath.item], revision: parent.revision)
+                item.configure(parent.hostedCard(indexPath.item), identity: parent.ids[indexPath.item], revision: parent.revision)
             }
             return item
         }
         func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
             guard let cell = item as? Cell, parent.ids.indices.contains(indexPath.item),
                   cell.identity != parent.ids[indexPath.item] || cell.revision != parent.revision else { return }
-            cell.configure(parent.card(indexPath.item), identity: parent.ids[indexPath.item], revision: parent.revision)
+            cell.configure(parent.hostedCard(indexPath.item), identity: parent.ids[indexPath.item], revision: parent.revision)
         }
     }
     typealias Cell = RecyclingCoverCell

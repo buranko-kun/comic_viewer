@@ -908,7 +908,9 @@ final class NativeSettingsFormTests: XCTestCase {
             defaults.set(pane, forKey: "settings.selectedPane")
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 660), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false
-            let host = NSHostingView(rootView: SettingsView().defaultAppStorage(defaults))
+            let host = NSHostingView(rootView: SettingsView()
+                .appEnvironment(.shared)
+                .defaultAppStorage(defaults))
             window.contentView = host; window.orderFront(nil)
             RunLoop.main.run(until: Date().addingTimeInterval(0.15))
             host.layoutSubtreeIfNeeded()

@@ -3,6 +3,7 @@ import AppKit
 import CoreGraphics
 
 struct NewReadingListSheet: View {
+    @Environment(CollectionStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(AppRouter.self) private var router
     @State private var name = ""
@@ -16,7 +17,7 @@ struct NewReadingListSheet: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Spacer()
                 Button("Create") {
-                    let id = CollectionStore.shared.create(name: name, readingOrder: [])
+                    let id = store.create(name: name, readingOrder: [])
                     guard !id.isEmpty else { return }
                     router.selectedCollection = id
                     dismiss()
@@ -28,6 +29,7 @@ struct NewReadingListSheet: View {
 }
 
 struct ReadingListDetail: View {
+    @Environment(CollectionStore.self) private var store
     let collection: Collection
     @Environment(AppRouter.self) private var router
     @State private var editing: ReadingListEntry?
@@ -77,7 +79,7 @@ struct ReadingListDetail: View {
                                     Button("Move up") { move(index, by: -1) }.disabled(index == 0)
                                     Button("Move down") { move(index, by: 1) }.disabled(index == entries.count - 1)
                                     Button("Remove from list", role: .destructive) {
-                                        CollectionStore.shared.setReadingOrder(entries.filter { $0.id != entry.id }, in: collection.id)
+                                        store.setReadingOrder(entries.filter { $0.id != entry.id }, in: collection.id)
                                     }
                                 }
                             }
@@ -90,10 +92,10 @@ struct ReadingListDetail: View {
         }
         .sheet(item: $editing) { entry in
             ReadingListEntryEditor(entry: entry) { updated in
-                var order = CollectionStore.shared.collection(collection.id)?.readingOrder ?? []
+                var order = store.collection(collection.id)?.readingOrder ?? []
                 if let i = order.firstIndex(where: { $0.id == updated.id }) { order[i] = updated }
                 else { order.append(updated) }
-                CollectionStore.shared.setReadingOrder(order, in: collection.id)
+                store.setReadingOrder(order, in: collection.id)
             }
         }
         .alert("Couldn’t open story", isPresented: Binding(get: { error != nil }, set: { if !$0 { error = nil } })) {
@@ -121,13 +123,13 @@ struct ReadingListDetail: View {
         guard let i = order.firstIndex(where: { $0.id == entry.id }) else { return }
         order[i].completed.toggle()
         if !order[i].completed { order[i].lastIndex = nil; order[i].resumePageKey = nil }
-        CollectionStore.shared.setReadingOrder(order, in: collection.id)
+        store.setReadingOrder(order, in: collection.id)
     }
     private func move(_ index: Int, by delta: Int) {
         var order = entries
         guard order.indices.contains(index + delta) else { return }
         order.swapAt(index, index + delta)
-        CollectionStore.shared.setReadingOrder(order, in: collection.id)
+        store.setReadingOrder(order, in: collection.id)
     }
 }
 
