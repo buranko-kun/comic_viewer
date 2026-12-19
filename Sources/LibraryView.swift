@@ -34,9 +34,8 @@ struct LibraryView: View {
     @State private var chapterRenameText = ""
     @State private var historyRefresh = 0
     @State private var organizing = false
-    @State private var selectingComics = false
-    @State private var selectedComicIDs: Set<String> = []
-    @State private var keyboardFocusedComicID: String?
+    @State private var gridSelection = LibraryGridSelection()
+    private var fileActions: LibraryFileActions { LibraryFileActions(library: library) }
     @State private var showBatchCollectionSheet = false
     @AppStorage("library.presentation") private var presentation = "folders"
     @AppStorage("home.hiddenShelves") private var hiddenShelves = ""
@@ -67,7 +66,8 @@ struct LibraryView: View {
         LocalLibraryResultRequest(libraryRevision: library.contentRevision,
                                   query: localSearchText,
                                   filter: localFilter,
-                                  sort: localSort)
+                                  sort: localSort,
+                                  groupBySeries: presentation == "series" && localSearchText.isEmpty)
     }
 
     private var isPortrait: Bool { router.libraryPortrait }
@@ -213,30 +213,18 @@ struct LibraryView: View {
         guard let resultSet = localResultSet, resultSet.request == localResultRequest else { return false }
         let comics = resultSet.comics
         guard !comics.isEmpty else { return false }
-        let current = keyboardFocusedComicID.flatMap { resultSet.indexByID[$0] }
         if e.keyCode == 36 || e.keyCode == 76 {
-            guard let index = current else { return false }
-            let comic = comics[index]
-            if selectingComics {
-                if selectedComicIDs.contains(comic.id) { selectedComicIDs.remove(comic.id) }
-                else { selectedComicIDs.insert(comic.id) }
-            } else { router.openIssue(comic, origin: .local) }
+            guard let index = gridSelection.focusedIndex(in: resultSet) else { return false }
+            activate(comics[index])
             return true
         }
         let contentWidth = max(0, (NSApp.keyWindow?.contentView?.bounds.width ?? 1000) - 110)
         let columns = max(1, Int((contentWidth - GridStyle.hPadding * 2 + GridStyle.spacing) / (GridStyle.tileTarget + GridStyle.spacing)))
-        let start = current ?? 0
-        let next: Int
-        switch e.keyCode {
-        case 123: next = start - 1
-        case 124: next = current == nil ? 0 : start + 1
-        case 125: next = current == nil ? 0 : start + columns
-        case 126: next = current == nil ? 0 : start - columns
-        default: return false
-        }
-        guard comics.indices.contains(next) else { return true }
-        keyboardFocusedComicID = comics[next].id
-        return true
+        return gridSelection.move(keyCode: e.keyCode, columns: columns, in: resultSet)
+    }
+
+    private func activate(_ comic: Comic) {
+        if let issue = gridSelection.activate(comic) { router.openIssue(issue, origin: .local) }
     }
 
     @ViewBuilder private var content: some View {
@@ -270,18 +258,13 @@ struct LibraryView: View {
         } else {
         let comics = localResultSet?.comics ?? []
         RecyclingCoverGrid(ids: localResultSet?.ids ?? [],
-            revision: "\(library.coverRevision)|\(localResultRequest.token)|select:\(selectingComics)|focus:\(keyboardFocusedComicID ?? "")",
-            scrollToIndex: keyboardFocusedComicID.flatMap { id in comics.firstIndex { $0.id == id } }) { index in
+            revision: "\(library.coverRevision)|\(localResultSet?.request.token ?? "")|select:\(gridSelection.revision)|focus:\(gridSelection.focusedID ?? "")",
+            scrollToIndex: gridSelection.focusedIndex(in: localResultSet)) { index in
                 let comic = comics[index]
                 return AnyView(CoverCell(comic: comic, cache: coverCache, action: {
-                    if selectingComics {
-                        if selectedComicIDs.contains(comic.id) { selectedComicIDs.remove(comic.id) }
-                        else { selectedComicIDs.insert(comic.id) }
-                    } else {
-                        router.openIssue(comic, origin: .local)
-                    }
-                }, selecting: selectingComics, selected: selectedComicIDs.contains(comic.id),
-                    focused: keyboardFocusedComicID == comic.id)
+                    activate(comic)
+                }, selecting: gridSelection.isSelecting, selected: gridSelection.ids.contains(comic.id),
+                    focused: gridSelection.focusedID == comic.id)
                     .contextMenu { comicMenu(comic) }
                     .environment(library).environment(router).preferredColorScheme(.dark))
         }
@@ -316,33 +299,19 @@ struct LibraryView: View {
     }
 
     private var seriesGrid: some View {
-        let candidates = filteredLocalComics.filter { !$0.isRemote }
-        let grouped = Dictionary(grouping: candidates) { comic in
-            let series = comic.series.trimmingCharacters(in: .whitespacesAndNewlines)
-            return SeriesIdentity.key(series.isEmpty ? comic.title : series)
-        }
-        let groups = grouped.compactMapValues { issues -> (name: String, comics: [Comic])? in
-            let names: [String] = issues.map { comic in
-                let series = comic.series.trimmingCharacters(in: .whitespacesAndNewlines)
-                return series.isEmpty ? comic.title : series
-            }
-            guard let name = names.sorted(by: { lhs, rhs in
-                lhs.localizedStandardCompare(rhs) == .orderedAscending
-            }).first else { return nil }
-            return (name, issues)
-        }
-        let ordered = groups.keys.sorted {
-            (groups[$0]?.name ?? $0).localizedStandardCompare(groups[$1]?.name ?? $1) == .orderedAscending
-        }
-        return RecyclingCoverGrid(ids: ordered, revision: "series|\(library.coverRevision)|\(localResultRequest.token)") { index in
-            let key = ordered[index]
-            let name = groups[key]?.name ?? key
-            let issues = groups[key]?.comics ?? []
-            return AnyView(LibrarySeriesCard(name: name, issues: issues, cache: coverCache) {
-                localSearchText = name
+        let groups = localResultSet?.series ?? []
+        return RecyclingCoverGrid(ids: groups.map(\.id), revision: "series|\(library.coverRevision)|\(localResultSet?.request.token ?? "")") { index in
+            let group = groups[index]
+            return AnyView(LibrarySeriesCard(name: group.name, issues: group.issues, cache: coverCache) {
+                localSearchText = group.name
                 presentation = "all"
             }.environment(library).environment(router).preferredColorScheme(.dark))
         }.preservingVerticalScrollPosition("library:series")
+        .overlay {
+            if groups.isEmpty && localResultSet?.request != localResultRequest {
+                ProgressView("Updating library…")
+            }
+        }
     }
 
     private var filteredLocalComics: [Comic] {
@@ -404,7 +373,7 @@ struct LibraryView: View {
         }
         .contextMenu {
             if let folder = router.currentDir { ComicSeriesFormatMenu(folder: folder) }
-            Button("New Folder…") { newFolder(in: router.currentDir) }
+            Button("New Folder…") { fileActions.newFolder(in: router.currentDir) }
         }
         .overlay(alignment: .top) {
             if atRoot {
@@ -448,16 +417,16 @@ struct LibraryView: View {
                 GroupCard(group: group, cache: coverCache) { router.openGroup(group) }
                     .draggable(group.url.absoluteString)
                     .dropDestination(for: String.self) { values, _ in
-                        guard let value = values.first, let source = draggedURL(value), source != group.url else { return false }
-                        OrganizationPrompt.perform { try library.relocate(source, to: group.url.appendingPathComponent(source.lastPathComponent)) }
+                        guard let value = values.first, let source = fileActions.draggedURL(value), source != group.url else { return false }
+                        fileActions.move(source, into: group.url)
                         return true
                     }
                     .contextMenu {
                         Button("Choose cover…") { choosingCover = group }
                         ComicSeriesFormatMenu(folder: group.url)
-                        Button("New Subfolder…") { newFolder(in: group.url) }
-                        Button("Rename…") { rename(group.url) }
-                        Button("Move to Folder…") { moveToFolder(group.url) }
+                        Button("New Subfolder…") { fileActions.newFolder(in: group.url) }
+                        Button("Rename…") { fileActions.rename(group.url) }
+                        Button("Move to Folder…") { fileActions.moveToFolder(group.url) }
                         Button("Open in Finder") { NSWorkspace.shared.activateFileViewerSelecting([group.url]) }
                         Button("Reset Reading…") { pendingResetFolder = group }
                         Button("Delete Folder…", role: .destructive) { pendingDeleteFolder = group }
@@ -477,11 +446,11 @@ struct LibraryView: View {
                     }
                     .draggable(CollectionItem(library: comic).dragValue)
                     .dropDestination(for: String.self) { values, _ in
-                        guard let value = values.first, let source = draggedURL(value), source != comic.url else { return false }
+                        guard let value = values.first, let source = fileActions.draggedURL(value), source != comic.url else { return false }
                         if organizing {
                             cardOrder.move(source.path, before: comic.url.path, among: visibleIssues.map { $0.url.path }, at: scrollKey)
                         } else {
-                            groupTogether(source, comic.url)
+                            fileActions.groupTogether(source, comic.url)
                         }
                         return true
                     }
@@ -659,8 +628,8 @@ struct LibraryView: View {
         }
         if !comic.isRemote {
             Menu("Organize") {
-                Button("Rename…") { rename(comic.url) }
-                Button("Move to Folder…") { moveToFolder(comic.url) }
+                Button("Rename…") { fileActions.rename(comic.url) }
+                Button("Move to Folder…") { fileActions.moveToFolder(comic.url) }
                 Button("Create Torrent…") { pendingTorrentSource = comic.url }
             }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([comic.url]) }
@@ -672,61 +641,12 @@ struct LibraryView: View {
         Button("Delete…", role: .destructive) { pendingDelete = comic }
     }
 
-    private func draggedURL(_ value: String) -> URL? {
-        if let item = CollectionItem.fromDrag(value), item.kind == .library, let path = item.path { return URL(fileURLWithPath: path) }
-        guard let url = URL(string: value), url.isFileURL else { return nil }
-        return url
-    }
-
-    private func rename(_ url: URL) {
-        guard let name = OrganizationPrompt.name(title: "Rename", value: url.lastPathComponent) else { return }
-        OrganizationPrompt.perform {
-            try LibraryModel.validateName(name)
-            try library.relocate(url, to: url.deletingLastPathComponent().appendingPathComponent(name))
-        }
-    }
-
-    private func chooseFolder() -> URL? {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true; panel.canChooseFiles = false
-        panel.canCreateDirectories = true; panel.allowsMultipleSelection = false
-        panel.prompt = "Choose Folder"
-        return panel.runModal() == .OK ? panel.url : nil
-    }
-
-    private func moveToFolder(_ source: URL) {
-        guard let parent = chooseFolder() else { return }
-        OrganizationPrompt.perform { try library.relocate(source, to: parent.appendingPathComponent(source.lastPathComponent)) }
-    }
-
-    private func newFolder(in parent: URL?) {
-        guard let parent = parent ?? (library.folders.count == 1 ? library.folders.first : chooseFolder()),
-              let name = OrganizationPrompt.name(title: "New Folder") else { return }
-        OrganizationPrompt.perform { _ = try library.createSubfolder(named: name, in: parent) }
-    }
-
-    private func groupTogether(_ source: URL, _ target: URL) {
-        guard let name = OrganizationPrompt.name(title: "New Folder for These Comics") else { return }
-        OrganizationPrompt.perform {
-            let folder = try library.createSubfolder(named: name, in: target.deletingLastPathComponent())
-            do {
-                try library.relocate(source, to: folder.appendingPathComponent(source.lastPathComponent))
-                do { try library.relocate(target, to: folder.appendingPathComponent(target.lastPathComponent)) }
-                catch { try library.relocate(folder.appendingPathComponent(source.lastPathComponent), to: source); throw error }
-            } catch {
-                if (try? FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty) == true {
-                    try? FileManager.default.removeItem(at: folder)
-                }
-                throw error
-            }
-        }
-    }
 
     private var organizationControls: some View {
         HStack(spacing: 12) {
             if organizing { Button("Done") { organizing = false } }
             Menu {
-                Button("New Folder…") { newFolder(in: router.currentDir) }
+                Button("New Folder…") { fileActions.newFolder(in: router.currentDir) }
                 Button(organizing ? "Finish Arranging" : "Arrange Thumbnails") {
                     organizing.toggle()
                     if organizing && localOnly { localSort = .manual }
@@ -766,21 +686,21 @@ struct LibraryView: View {
         } search: { librarySearchField } actions: {
             HStack(spacing: 12) {
             CoverSizeMenu(width: $coverWidth)
-            if selectingComics {
+            if gridSelection.isSelecting {
                 Menu {
                     ForEach(collectionsStore.collections.filter { $0.readingOrder == nil }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { collection in
                         Button(collection.name) {
-                            for comic in selectedLocalItems { collectionsStore.add(CollectionItem(library: comic), to: collection.id) }
+                            collectionsStore.add(selectedLocalItems.map { CollectionItem(library: $0) }, to: collection.id)
                         }
                     }
                     if !collectionsStore.collections.isEmpty { Divider() }
                     Button("New Collection…") { showBatchCollectionSheet = true }
                 } label: { Image(systemName: "folder.badge.plus") }
                     .help("Add selected comics to a collection")
-                    .disabled(selectedComicIDs.isEmpty)
-                Button("Done") { exitComicSelection() }
+                    .disabled(gridSelection.ids.isEmpty)
+                Button("Done") { gridSelection.setSelecting(false) }
             } else if presentation == "all" {
-                Button("Select") { selectingComics = true; selectedComicIDs = [] }
+                Button("Select") { gridSelection.setSelecting(true) }
                     .help("Select multiple comics")
             }
             Menu {
@@ -839,15 +759,11 @@ struct LibraryView: View {
         if let results = localResultSet, results.request == localResultRequest {
             count = results.count == total ? "\(total) comics" : "\(results.count) of \(total)"
         } else { count = "Updating…" }
-        return selectingComics ? "\(selectedComicIDs.count) selected · \(count)" : count
+        return gridSelection.isSelecting ? "\(gridSelection.ids.count) selected · \(count)" : count
     }
 
-    private var selectedLocalItems: [Comic] { library.comics.filter { selectedComicIDs.contains($0.id) } }
+    private var selectedLocalItems: [Comic] { library.comics.filter { gridSelection.ids.contains($0.id) } }
 
-    private func exitComicSelection() {
-        selectingComics = false
-        selectedComicIDs.removeAll()
-    }
 
     /// Toolbar while drilled into a sub-folder: back one level + the folder's name + count.
     private var folderToolbar: some View {
@@ -963,907 +879,5 @@ struct LibraryView: View {
                 .rotationEffect(isPortrait ? .degrees(90) : .zero)
                 .frame(width: geo.size.width, height: geo.size.height)
         }
-    }
-}
-
-/// One sub-folder group (series / sub-series): representative cover + folder name + a badge
-/// with how many comics it contains. Tapping drills into it.
-/// A uniform 2:3 cover tile. The aspect ratio is fixed by a zero-intrinsic-size `Color`, so the
-/// box is *exactly* the same size for every card regardless of the source image's proportions;
-/// the image fills it (`scaledToFill`) and is cropped by the rounded clip. `bottomOverlay` (e.g.
-/// a progress line) is attached to the visible tile bounds, independent of image cropping.
-private struct CoverBox<Placeholder: View, BottomOverlay: View>: View {
-    let cg: CGImage?
-    var comicKey: String? = nil
-    @ViewBuilder var placeholder: () -> Placeholder
-    @ViewBuilder var bottomOverlay: () -> BottomOverlay
-
-    var body: some View {
-        // Built on the shared `CoverTile`, so local cards match every other grid. This variant takes
-        // an already-decoded `cg` (its cards handle archive-cover extraction) plus a bottom overlay.
-        CoverTile {
-            Group {
-                if let cg {
-                    CroppedCoverImage(image: cg, comicKey: comicKey)
-                } else {
-                    placeholder()
-                }
-            }
-        }
-        .overlay(alignment: .bottom) { bottomOverlay() }
-        .clipShape(RoundedRectangle(cornerRadius: GridStyle.corner))
-        .task(id: "\(comicKey ?? "")|\(ComicFormatStore.shared.generation)") {
-            if let comicKey { await ComicFormatStore.shared.load(comicKey) }
-        }
-    }
-}
-
-private struct GroupCard: View {
-    @Environment(\.displayScale) private var displayScale
-    private var coverPixels: Int { GridStyle.coverPixelSize(scale: displayScale) }
-    @Environment(LibraryModel.self) private var library
-    let group: LibraryGroup
-    let cache: ThumbnailCache
-    let action: () -> Void
-    @State private var cg: CGImage?
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: CentralStore.key(for: group.url), placeholder: {
-                    Image(systemName: "books.vertical").font(.system(size: 40))
-                        .foregroundStyle(.secondary)
-                }, bottomOverlay: { EmptyView() })
-
-                Text(group.name).font(.callout.weight(.semibold))
-                    .lineLimit(1).cardCaptionAlignment()
-                Label("\(group.count) \(group.count == 1 ? "issue" : "issues")", systemImage: "square.stack")
-                    .font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
-                if let progress = LibrarySeriesStatus.progress(in: library.comics, folder: group.url) {
-                    HStack(spacing: 6) {
-                        ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total))).tint(.red)
-                        Text("\(progress.completed)/\(progress.total) complete").font(.caption2).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        .buttonStyle(.plain)
-        .hoverLift()
-        .task(id: group.id + (group.coverURL?.absoluteString ?? "") + "|\(library.coverRevision)|\(coverPixels)") {
-            cg = nil
-            if let custom = CentralStore.loadState(forKey: CentralStore.key(for: group.url))?.customCover,
-               let image = await cache.thumbnail(for: CoverArtwork.url(for: custom), maxPixel: coverPixels) {
-                cg = image
-                return
-            }
-            var url = group.coverURL
-            if url == nil, let a = group.coverArchive { url = await ArchiveCover.make(for: a) }
-            if let url { cg = await loadCover(url, local: cache, maxPixel: coverPixels) }
-        }
-        .onDisappear { cg = nil }
-    }
-}
-
-/// One chapter of a comic: its page thumbnail + "Chapter N" / page label.
-/// A chapter cell, styled exactly like a comic `CoverCell`: 2:3 cover, left-aligned title,
-/// and a bottom badge (here marking the chapter you're currently reading).
-private struct ChapterCard: View {
-    @Environment(\.displayScale) private var displayScale
-    private var coverPixels: Int { GridStyle.coverPixelSize(scale: displayScale) }
-    let chapter: ChapterRef
-    var comicKey: String? = nil
-    let progress: ChapterReadingProgress
-    let cache: ThumbnailCache
-    let action: () -> Void
-    @State private var cg: CGImage?
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: comicKey, placeholder: { ProgressView() }, bottomOverlay: {
-                    ChapterReadingProgressBar(progress: progress)
-                })
-
-                ChapterCardTitle(title: chapter.label, pageCount: progress.total)
-                    .font(.callout.weight(.medium))
-                    .lineLimit(2, reservesSpace: true).cardCaptionAlignment()
-            }
-        }
-        .buttonStyle(.plain)
-        .hoverLift()
-        .task(id: chapter.url.absoluteString + "|\(coverPixels)") { cg = await cache.thumbnail(for: chapter.url, maxPixel: coverPixels) }
-        .onDisappear { cg = nil }
-    }
-}
-
-struct ChapterReadingProgressBar: View {
-    let progress: ChapterReadingProgress
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Rectangle().fill(Color.white.opacity(0.25))
-                Rectangle().fill(Color.red)
-                    .frame(width: geometry.size.width * progress.fraction)
-            }
-        }
-        .frame(height: 3)
-        .accessibilityHidden(true)
-    }
-}
-
-/// One comic cover in the grid: portrait 2:3 image + title + progress badge.
-/// Load a cover thumbnail from the right cache: local files via `ThumbnailCache`, remote (http)
-/// covers — e.g. a web comic's first page — via `RemoteImageCache`.
-private func loadCover(_ url: URL, local: ThumbnailCache, maxPixel: Int = 500) async -> CGImage? {
-    url.isFileURL
-        ? await local.thumbnail(for: url, maxPixel: maxPixel)
-        : await RemoteImageCache.shared.image(for: url, maxPixel: maxPixel)
-}
-
-private struct CoverCell: View {
-    @Environment(\.displayScale) private var displayScale
-    private var coverPixels: Int { GridStyle.coverPixelSize(scale: displayScale) }
-    @Environment(LibraryModel.self) private var library
-    let comic: Comic
-    let cache: ThumbnailCache
-    let action: () -> Void
-    var selecting = false
-    var selected = false
-    var focused = false
-    @State private var cg: CGImage?
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: comic.readingKey, placeholder: {
-                    if comic.isArchive {
-                        Image(systemName: "doc.zipper").font(.system(size: 40))
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ProgressView()
-                    }
-                }, bottomOverlay: { progressBadge })
-                .overlay {
-                    if focused {
-                        RoundedRectangle(cornerRadius: GridStyle.corner)
-                            .stroke(Color.accentColor, lineWidth: 3)
-                            .shadow(color: Color.accentColor.opacity(0.65), radius: 5)
-                            .allowsHitTesting(false)
-                    }
-                }
-                .overlay(alignment: .topTrailing) {
-                    if ReadingStatus.of(comic.progress) == .completed {
-                        CardCornerBadge(symbol: "checkmark", foreground: .white, background: .green)
-                            .padding(GridStyle.badgeInset)
-                            .accessibilityLabel("Completed")
-                            .help("Completed")
-                    }
-                }
-                .overlay(alignment: .topLeading) {
-                    if selecting {
-                        Image(systemName: selected ? "checkmark.circle.fill" : "circle")
-                            .font(.system(size: GridStyle.badgeSize))
-                            .symbolRenderingMode(.palette)
-                            .foregroundStyle(.white, selected ? Color.accentColor : .black.opacity(0.35))
-                            .frame(width: GridStyle.badgeSize, height: GridStyle.badgeSize)
-                            .background(Circle().fill(selected ? .white : .black.opacity(0.25)))
-                            .padding(GridStyle.badgeInset).shadow(radius: 2)
-                            .accessibilityLabel(selected ? "Selected" : "Not selected")
-                    }
-                }
-
-                Text(comic.title).font(.callout.weight(.medium))
-                    .lineLimit(2, reservesSpace: true).cardCaptionAlignment()
-            }
-        }
-        .buttonStyle(.plain)
-        .hoverLift()
-        .modifier(LibraryComicHoverDetails(comic: comic, focused: focused))
-        .task(id: comic.id + (comic.coverURL?.absoluteString ?? "") + "|\(library.coverRevision)|\(coverPixels)") {
-            var url = comic.coverURL
-            if url == nil, comic.isArchive { url = await ArchiveCover.make(for: comic.url) }
-            if let url { cg = await loadCover(url, local: cache, maxPixel: coverPixels) }
-        }
-        .onDisappear { cg = nil }
-    }
-
-    /// A thin red progress line hugging the cover's bottom edge (over a faint track). No text
-    /// block — just the line. Archives (unknown total) show only the faint track to mark "opened".
-    @ViewBuilder private var progressBadge: some View {
-        if let p = comic.progress {
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(.white.opacity(0.25))
-                    Rectangle().fill(Color.red)
-                        .frame(width: g.size.width * CGFloat(p.fraction))
-                }
-            }
-            .frame(height: 3)
-        }
-    }
-}
-
-/// A metadata detail popover for a library comic. Loads `ComicInfo.xml` on demand (folder or —
-/// cheaply, via the streaming extraction — archive), then shows the credits/publisher/genre rows
-/// and the story summary. Nothing is loaded until you open it, so scans stay fast.
-private struct ComicDetailsView: View {
-    let comic: Comic
-    @Environment(\.dismiss) private var dismiss
-    @State private var info: ComicInfo?
-    @State private var cover: CGImage?
-    @State private var loading = true
-    @State private var refreshing = false
-    @State private var showFetch = false
-    @State private var error: String?
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text("Comic Details").font(.system(size: 16, weight: .semibold))
-                Spacer()
-                Button("Done") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .controlSize(.large)
-            }
-            .padding(.horizontal, 24).padding(.vertical, 16)
-            Divider()
-
-            ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    HStack(alignment: .top, spacing: 24) {
-                        Group {
-                            if let cover {
-                                Image(decorative: cover, scale: 1)
-                                    .resizable().scaledToFit()
-                            } else {
-                                RoundedRectangle(cornerRadius: 10)
-                                    .fill(.white.opacity(0.05))
-                                    .overlay { Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(.secondary) }
-                            }
-                        }
-                        .frame(width: 136, height: 204)
-                        .clipShape(RoundedRectangle(cornerRadius: 10))
-                        .accessibilityHidden(true)
-
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text(info?.displayTitle ?? comic.title)
-                                .font(.system(size: 27, weight: .bold))
-                                .fixedSize(horizontal: false, vertical: true)
-                            if let writer = info?.writer, !writer.isEmpty {
-                                Text(writer).font(.system(size: 16)).foregroundStyle(.secondary)
-                            }
-                            if let series = info?.series, !series.isEmpty, series != info?.displayTitle {
-                                Text(series).font(.system(size: 15)).foregroundStyle(.secondary)
-                            }
-                            let pages = info?.pageCount ?? (comic.pageCount > 0 ? comic.pageCount : comic.progress?.count ?? 0)
-                            if pages > 0 {
-                                Label("\(pages) pages", systemImage: "book.pages")
-                                    .font(.system(size: 14)).foregroundStyle(.secondary)
-                            }
-                            if loading {
-                                HStack(spacing: 10) {
-                                    ProgressView().controlSize(.small)
-                                    Text("Reading metadata…").font(.system(size: 14)).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-
-                    metadataSection("Publication", keys: ["Series", "Issue", "Date", "Publisher", "Genre", "Language", "Rating"])
-                    metadataSection("Creators", keys: ["Writer", "Pencils", "Inks", "Colors", "Letters", "Editor", "Cover"])
-                    metadataSection("Characters & teams", keys: ["Characters", "Teams"], wide: true)
-
-                    if let summary = info?.summary, !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        VStack(alignment: .leading, spacing: 12) {
-                            sectionTitle("Synopsis")
-                            Text(summary).font(.system(size: 16)).lineSpacing(5)
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-
-                    if !loading, info?.metadataRows.isEmpty != false, info?.summary?.isEmpty != false {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("No metadata yet").font(.system(size: 17, weight: .semibold))
-                            Text("Find this comic online to add its synopsis, publication details, and credits.")
-                                .font(.system(size: 15)).foregroundStyle(.secondary)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(20).background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-                    }
-                    if let error, !error.isEmpty {
-                        Label(error, systemImage: "exclamationmark.circle")
-                            .font(.system(size: 14)).foregroundStyle(.red)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .padding(24).textSelection(.enabled)
-            }
-            .scrollIndicators(.visible, axes: .vertical)
-            Divider()
-            HStack(spacing: 16) {
-                if let web = info?.web, let url = URL(string: web),
-                   ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
-                    Link("Metadata source", destination: url).font(.system(size: 14))
-                }
-                Spacer()
-                if !loading {
-                    if info?.comicVineVolumeID != nil {
-                        Button {
-                            Task { await refreshLinkedMetadata() }
-                        } label: {
-                            Label(refreshing ? "Refreshing…" : "Refresh metadata",
-                                  systemImage: "arrow.clockwise")
-                        }
-                        .disabled(!ComicVine.hasKey || refreshing)
-                    } else {
-                        Button {
-                            showFetch = true
-                        } label: {
-                            Label(info == nil ? "Fetch metadata online" : "Update metadata online",
-                                  systemImage: "arrow.down.doc")
-                        }
-                    }
-                }
-            }
-            .controlSize(.large)
-            .padding(.horizontal, 24).padding(.vertical, 16)
-        }
-        .frame(width: 760, height: 700)
-        .task(id: comic.id) { await reload() }
-        .task(id: comic.id + (comic.coverURL?.absoluteString ?? "")) {
-            var url = comic.coverURL
-            if url == nil, comic.isArchive { url = await ArchiveCover.make(for: comic.url) }
-            if let url { cover = await loadCover(url, local: .shared, maxPixel: 408) }
-        }
-        .sheet(isPresented: $showFetch) {
-            MetadataFetchSheet(comic: comic) { Task { await reload() } }
-        }
-    }
-
-    private func sectionTitle(_ title: String) -> some View {
-        Text(title).font(.system(size: 18, weight: .semibold))
-            .accessibilityAddTraits(.isHeader)
-    }
-
-    @ViewBuilder private func metadataSection(_ title: String, keys: [String], wide: Bool = false) -> some View {
-        let rows = (info?.metadataRows ?? []).filter { keys.contains($0.key) }
-        if !rows.isEmpty {
-            VStack(alignment: .leading, spacing: 16) {
-                sectionTitle(title)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .topLeading), count: wide ? 1 : 2),
-                          alignment: .leading, spacing: 20) {
-                    ForEach(rows, id: \.key) { row in
-                        VStack(alignment: .leading, spacing: 6) {
-                            Text(row.key).font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-                            Text(row.value).font(.system(size: 16))
-                                .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                        }
-                    }
-                }
-            }
-            .padding(20)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 12))
-        }
-    }
-
-    private func reload() async {
-        loading = true
-        error = nil
-        let isArchive = comic.isArchive, url = comic.url
-        info = await Task.detached {
-            ComicInfo.load(forComic: url, isArchive: isArchive)
-        }.value
-        loading = false
-    }
-
-    private func refreshLinkedMetadata() async {
-        guard !refreshing else { return }
-        refreshing = true
-        error = nil
-        defer { refreshing = false }
-
-        do {
-            _ = try await MetadataRefresh.refresh(comic)
-            await reload()
-        } catch {
-            self.error = (error as? LocalizedError)?.errorDescription ?? "Refresh failed."
-        }
-    }
-}
-
-/// Search ComicVine for a comic and save the chosen match as its `ComicInfo.xml`.
-private struct MetadataFetchSheet: View {
-    let comic: Comic
-    let onSaved: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    @State private var query = ""
-    @State private var results: [ComicVine.Volume] = []
-    @State private var searching = false
-    @State private var saving: Int?
-    @State private var error: String?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text("Fetch metadata").font(.headline)
-            if !ComicVine.hasKey {
-                Text("Add a ComicVine API key in Settings → Library first.")
-                    .font(.callout).foregroundStyle(.orange)
-            }
-            HStack {
-                TextField("Search title…", text: $query).textFieldStyle(.roundedBorder)
-                    .onSubmit { Task { await search() } }
-                Button("Search") { Task { await search() } }.disabled(query.isEmpty || searching)
-            }
-            if let error { Text(error).font(.caption).foregroundStyle(.red) }
-
-            if searching {
-                HStack { Spacer(); ProgressView(); Spacer() }.frame(height: 60)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 6) {
-                        ForEach(results) { v in
-                            Button { Task { await pick(v) } } label: { row(v) }
-                                .buttonStyle(.plain)
-                        }
-                    }
-                }
-                .frame(minHeight: 260)
-            }
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-            }
-        }
-        .padding(20).frame(width: 460, height: 460)
-        .onAppear { query = TitleCleaner.clean(comic.title); Task { await search() } }
-    }
-
-    private func row(_ v: ComicVine.Volume) -> some View {
-        HStack(spacing: 10) {
-            AsyncImage(url: v.coverURL) { img in img.resizable().scaledToFill().frame(width: 40, height: 60, alignment: .trailing).contentShape(Rectangle()).clipped() } placeholder: {
-                RoundedRectangle(cornerRadius: 4).fill(.quaternary)
-            }
-            .frame(width: 40, height: 60).clipShape(RoundedRectangle(cornerRadius: 4))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(v.name).font(.callout.weight(.medium)).lineLimit(2)
-                Text(v.subtitle).font(.caption).foregroundStyle(.secondary)
-            }
-            Spacer()
-            if saving == v.id { ProgressView().controlSize(.small) }
-            else { Image(systemName: "square.and.arrow.down").foregroundStyle(.secondary) }
-        }
-        .padding(8).background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
-    }
-
-    private func search() async {
-        guard !query.isEmpty else { return }
-        error = nil; searching = true
-        defer { searching = false }
-        do { results = try await ComicVine.searchVolumes(query) }
-        catch { self.error = (error as? LocalizedError)?.errorDescription ?? "Search failed." }
-    }
-
-    private func pick(_ v: ComicVine.Volume) async {
-        saving = v.id; error = nil
-        defer { saving = nil }
-        do {
-            let info = try await ComicVine.comicInfo(forVolume: v.id)
-            let url = comic.url, isArchive = comic.isArchive
-            try await Task.detached(priority: .utility) { try info.save(forComic: url, isArchive: isArchive) }.value
-            onSaved(); dismiss()
-        } catch { self.error = error.localizedDescription }
-    }
-}
-
-/// A compact fixed-width cover for the home "Continue Reading" shelf: cover + progress line +
-/// a small percentage, and the comic's title beneath. Tapping resumes at the last page.
-struct ContinueCard: View {
-    @Environment(\.displayScale) private var displayScale
-    private var coverPixels: Int { GridStyle.coverPixelSize(scale: displayScale) }
-    @Environment(LibraryModel.self) private var library
-    let comic: Comic
-    let cache: ThumbnailCache
-    let action: () -> Void
-    @State private var cg: CGImage?
-    private static var width: CGFloat { GridStyle.shelfWidth }
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: comic.readingKey, placeholder: {
-                    Image(systemName: comic.isArchive ? "doc.zipper" : "book.closed")
-                        .font(.system(size: 30)).foregroundStyle(.secondary)
-                }, bottomOverlay: {
-                    if let p = comic.progress {
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Rectangle().fill(.white.opacity(0.25))
-                                Rectangle().fill(Color.red).frame(width: g.size.width * CGFloat(p.fraction))
-                            }
-                        }
-                        .frame(height: 3)
-                    }
-                })
-                .frame(width: Self.width)
-
-                Text(comic.title).font(.callout.weight(.medium)).foregroundStyle(.white)
-                    .lineLimit(2, reservesSpace: true).cardCaptionAlignment()
-                    .frame(width: Self.width)
-            }
-        }
-        .buttonStyle(.plain)
-        .hoverLift()
-        .modifier(LibraryComicHoverDetails(comic: comic))
-        .task(id: comic.id + (comic.coverURL?.absoluteString ?? "") + "|\(library.coverRevision)|\(coverPixels)") {
-            var url = comic.coverURL
-            if url == nil, comic.isArchive { url = await ArchiveCover.make(for: comic.url) }
-            if let url { cg = await loadCover(url, local: cache, maxPixel: coverPixels) }
-        }
-        .onDisappear { cg = nil }
-    }
-}
-
-/// A delayed, local-only metadata preview shared by library grids and home shelves.
-/// Only a settled hover reads metadata; moving through a grid does not extract every archive.
-private struct LibraryComicHoverDetails: ViewModifier {
-    let comic: Comic
-    var focused = false
-    @State private var hovering = false
-    @State private var presented = false
-    @State private var loading = false
-    @State private var info: ComicInfo?
-
-    func body(content: Content) -> some View {
-        content
-            .onHover { inside in
-                hovering = inside
-                if !inside { presented = false }
-            }
-            .simultaneousGesture(TapGesture().onEnded {
-                hovering = false
-                presented = false
-            })
-            .popover(isPresented: $presented, arrowEdge: .trailing) {
-                LibraryComicHoverCard(comic: comic, info: info, loading: loading)
-                    .preferredColorScheme(.dark)
-            }
-            .task(id: comic.url.absoluteString + "|\(hovering)|\(focused)") {
-                guard hovering || focused else { return }
-                do {
-                    try await Task.sleep(for: .milliseconds(700))
-                    try Task.checkCancellation()
-                    info = nil
-                    loading = true
-                    let url = comic.url, isArchive = comic.isArchive
-                    let loaded = await Task.detached(priority: .utility) {
-                        ComicInfo.load(forComic: url, isArchive: isArchive)
-                    }.value
-                    try Task.checkCancellation()
-                    info = loaded
-                    loading = false
-                    // Present the settled metadata size. Replacing the loading
-                    // content inside an opening native popover can trigger an
-                    // AppKit animated resize while its anchor is disappearing.
-                    presented = true
-                } catch { /* Leaving or recycling the card cancels the preview. */ }
-            }
-            .onDisappear {
-                hovering = false
-                presented = false
-            }
-    }
-}
-
-private struct LibraryComicHoverCard: View {
-    let comic: Comic
-    let info: ComicInfo?
-    let loading: Bool
-
-    private var pageCount: Int {
-        [info?.pageCount ?? 0, comic.pageCount, comic.progress?.count ?? 0].first(where: { $0 > 0 }) ?? 0
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text(info?.displayTitle ?? comic.title)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-            if pageCount > 0 {
-                Label("\(pageCount) pages", systemImage: "doc.text")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            let rows = [
-                ("Author", info?.writer), ("Penciller", info?.penciller),
-                ("Year", info?.year), ("Publisher", info?.publisher)
-            ].compactMap { label, value -> (String, String)? in
-                guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-                return (label, value)
-            }
-            if !rows.isEmpty {
-                Divider()
-                ForEach(rows, id: \.0) { row in
-                    HStack(alignment: .top, spacing: 8) {
-                        Text(row.0).font(.caption.weight(.semibold))
-                            .frame(width: 90, alignment: .leading)
-                        Text(row.1).font(.caption).foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-            }
-            if loading {
-                HStack(spacing: 8) {
-                    ProgressView().controlSize(.small)
-                    Text("Loading details…").font(.caption).foregroundStyle(.secondary)
-                }
-            }
-        }
-        .padding(16).frame(width: 320, alignment: .leading)
-    }
-}
-
-/// A fixed-width card for a collection item on a home shelf — matches the library cover size.
-struct CollectionShelfCard: View {
-    let item: CollectionItem
-    let action: () -> Void
-    private static var width: CGFloat { GridStyle.shelfWidth }
-
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                CoverTile(width: Self.width,
-                          borderColor: item.mustRead ? .orange.opacity(0.9) : GridStyle.hairline,
-                          borderWidth: item.mustRead ? 2 : 1) {
-                    CollectionCover(item: item)
-                }
-                .overlay(alignment: .topLeading) {
-                    if item.mustRead {
-                        CardCornerBadge(symbol: "star.fill", foreground: .black, background: .yellow)
-                    }
-                }
-                .overlay { DownloadOverlay(item: item) }
-                Text(TitleCleaner.clean(item.title)).font(.callout.weight(.medium)).foregroundStyle(.white)
-                    .lineLimit(2, reservesSpace: true).cardCaptionAlignment()
-                    .frame(width: Self.width)
-            }
-        }
-        .buttonStyle(.plain)
-        .hoverLift()
-    }
-}
-
-/// Hand-cursor support for library cards; CoverTile supplies the hover highlight.
-private struct HoverLift: ViewModifier {
-    @State private var hovering = false
-    func body(content: Content) -> some View {
-        content
-            .animation(.easeOut(duration: 0.12), value: hovering)
-            .onContinuousHover { phase in
-                switch phase {
-                case .active:
-                    if !hovering { hovering = true }
-                    NSCursor.pointingHand.set()
-                case .ended:
-                    hovering = false
-                    NSCursor.arrow.set()
-                }
-            }
-    }
-}
-
-private extension View {
-    func hoverLift() -> some View { modifier(HoverLift()) }
-}
-
-/// Confirms removing a comic from the library, with an opt-in to also delete the file from disk.
-private struct DeleteFolderSheet: View {
-    let group: LibraryGroup
-    let onCancel: () -> Void
-    let onDelete: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Delete folder “\(group.name)”?").font(.headline)
-            Text("This folder and everything inside it will be moved to the Trash, including all issues and subfolders.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text(group.url.path).font(.caption).foregroundStyle(.secondary)
-                .textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)
-                Button("Move to Trash", role: .destructive, action: onDelete)
-            }
-        }
-        .padding(20).frame(width: 440)
-    }
-}
-
-private struct DeleteComicSheet: View {
-    let comic: Comic
-    let onCancel: () -> Void
-    let onDelete: (_ fromDisk: Bool) -> Void
-    @State private var alsoDeleteFile = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Delete “\(comic.title)”?").font(.headline)
-            Text(alsoDeleteFile
-                 ? "The comic will be removed from your library and its file moved to the Trash."
-                 : "The comic will be removed from your library. The file stays on disk — it just "
-                   + "won't be shown until you add it back.")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Toggle("Also delete the file from disk (moves it to the Trash)", isOn: $alsoDeleteFile)
-                .toggleStyle(.checkbox)
-            HStack {
-                Spacer()
-                Button("Cancel", role: .cancel, action: onCancel).keyboardShortcut(.cancelAction)
-                Button(alsoDeleteFile ? "Delete File" : "Remove", role: .destructive) {
-                    onDelete(alsoDeleteFile)
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 420)
-    }
-}
-
-/// Reset progress, with an explicit opt-in to erase chapter markers as well.
-struct ResetReadingSheet: View {
-    let title: String
-    var includesFolder = false
-    let onReset: (Bool) -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var resetChapters = false
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("Reset reading for \(title)?")
-                .font(.headline)
-            Text("Reading progress and its Continue Reading / Recently Read entries will be cleared. Chapter markers are kept unless you select the option below.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-            if includesFolder {
-                Text("Applies to every comic in this folder and its subfolders.")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            Text("Local covers will be refreshed from the current first page.")
-                .font(.callout).foregroundStyle(.secondary)
-            Toggle("Also reset chapter markers", isOn: $resetChapters)
-                .toggleStyle(.checkbox)
-            HStack {
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Reset Reading", role: .destructive) {
-                    onReset(resetChapters)
-                    dismiss()
-                }
-                .keyboardShortcut(.defaultAction)
-            }
-        }
-        .padding(20)
-        .frame(width: 440)
-    }
-}
-
-
-private struct SeriesCredits: View {
-    let comic: Comic
-    @State private var credits = ""
-    var body: some View {
-        Group {
-            if !credits.isEmpty { Text(credits).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
-        }
-        .task(id: comic.id) {
-            credits = ""
-            let url = comic.url
-            let archive = comic.isArchive
-            let value = await Task.detached(priority: .utility) {
-                guard let info = ComicInfo.load(forComic: url, isArchive: archive) else { return "" }
-                return [info.writer, info.penciller, info.publisher].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-            }.value
-            guard !Task.isCancelled else { return }
-            credits = value
-        }
-    }
-}
-
-
-enum HomeSection: String, CaseIterable, Identifiable {
-    case continueReading, upNext, recentlyAdded, pinned, rediscover, recentlyRead
-    var id: String { rawValue }
-    var kind: SmartCollectionKind? { SmartCollectionKind(rawValue: rawValue) }
-    var title: String { kind?.title ?? "Pinned Collections" }
-
-    static func ordered(_ saved: String) -> [HomeSection] {
-        var seen = Set<HomeSection>()
-        return (saved.split(separator: ",").compactMap { HomeSection(rawValue: String($0)) } + allCases)
-            .filter { seen.insert($0).inserted }
-    }
-
-    static func moving(_ section: HomeSection, by offset: Int, in saved: String) -> String {
-        var order = ordered(saved)
-        guard let from = order.firstIndex(of: section), order.indices.contains(from + offset) else { return saved }
-        order.swapAt(from, from + offset)
-        return order.map(\.rawValue).joined(separator: ",")
-    }
-}
-
-private struct HomeCustomizationView: View {
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage("home.hiddenShelves") private var hidden = ""
-    @AppStorage("home.shelfOrder") private var savedOrder = ""
-    var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            Text("Customize Home").font(.title2.bold())
-            Text("Choose which shelves appear and arrange their order.")
-                .foregroundStyle(.secondary)
-            let order = HomeSection.ordered(savedOrder)
-            ForEach(Array(order.enumerated()), id: \.element.id) { index, section in
-                HStack {
-                    Toggle(section.title, isOn: Binding(get: {
-                        !hidden.split(separator: ",").contains(Substring(section.rawValue))
-                    }, set: { visible in
-                        var values = Set(hidden.split(separator: ",").map(String.init))
-                        if visible { values.remove(section.rawValue) } else { values.insert(section.rawValue) }
-                        hidden = values.sorted().joined(separator: ",")
-                    }))
-                    Spacer()
-                    Button { savedOrder = HomeSection.moving(section, by: -1, in: savedOrder) } label: {
-                        Image(systemName: "arrow.up")
-                    }.disabled(index == 0).help("Move \(section.title) up")
-                    Button { savedOrder = HomeSection.moving(section, by: 1, in: savedOrder) } label: {
-                        Image(systemName: "arrow.down")
-                    }.disabled(index == order.count - 1).help("Move \(section.title) down")
-                }
-            }
-            HStack {
-                Button("Restore Defaults") { hidden = ""; savedOrder = "" }
-                Spacer()
-                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
-            }.padding(.top, 8)
-        }.padding(24).frame(width: 430).preferredColorScheme(.dark)
-    }
-}
-
-
-private enum LibrarySeriesStatus {
-    static func progress(in comics: [Comic], folder: URL) -> (completed: Int, total: Int)? {
-        let path = folder.standardizedFileURL.path
-        let members = comics.filter { $0.url.standardizedFileURL.deletingLastPathComponent().path == path }
-        guard members.count > 1 else { return nil }
-        let completed = members.filter { ReadingStatus.of($0.progress) == .completed }.count
-        return (completed, members.count)
-    }
-}
-
-private struct LibrarySeriesCard: View {
-    let name: String
-    let issues: [Comic]
-    let cache: ThumbnailCache
-    let action: () -> Void
-    private var completed: Int { issues.filter { ReadingStatus.of($0.progress) == .completed }.count }
-    var body: some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                CoverTile {
-                    if let url = issues.first?.coverURL {
-                        LocalComicCover(url: url, archive: nil, comicKey: issues.first?.readingKey)
-                    } else if let comic = issues.first, comic.isArchive {
-                        LocalComicCover(url: nil, archive: comic.url, comicKey: comic.readingKey)
-                    } else { Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.secondary) }
-                }
-                Text(name).font(.callout.weight(.semibold)).lineLimit(1).cardCaptionAlignment()
-                Text("\(issues.count) issues · \(completed) read").font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
-                ProgressView(value: Double(completed), total: Double(max(1, issues.count))).tint(.red)
-            }
-        }.buttonStyle(.plain).help("Show issues in \(name)")
     }
 }
