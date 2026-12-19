@@ -57,8 +57,36 @@ final class LibraryModel {
         if !isScanning && !folders.isEmpty && (!hasScanned || !conversionWatchers.allSatisfy { $0.isWatching || $0.isStarting }) { scan() }
     }
 
+    private func position(forReadingKey key: String) -> Int? {
+        if let directoryIndex { return directoryIndex.positions[key] }
+        return comics.firstIndex { $0.readingKey == key }
+    }
+
+    func comic(forReadingKey key: String) -> Comic? {
+        let source = comics // Observe changes even for an indexed miss.
+        return position(forReadingKey: key).map { source[$0] }
+    }
+
+    func adjacentIssue(to current: Comic, offset: Int) -> Comic? {
+        let parent = current.url.deletingLastPathComponent().standardizedFileURL
+        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: folders) else { return nil }
+        let siblings: [Comic]
+        if current.url.isFileURL, let directoryIndex {
+            _ = contentRevision
+            siblings = directoryIndex.entries(at: parent).comics
+        } else {
+            siblings = ComicTitleSort.ordered(comics.filter {
+                $0.url.deletingLastPathComponent().standardizedFileURL == parent
+            })
+        }
+        let key = current.readingKey
+        guard let index = siblings.firstIndex(where: { $0.readingKey == key }) else { return nil }
+        let target = index + offset
+        return siblings.indices.contains(target) ? siblings[target] : nil
+    }
+
     func applyReadingState(comicKey: String, chapterCount: Int? = nil) {
-        if let index = comics.firstIndex(where: { $0.readingKey == comicKey }) {
+        if let index = position(forReadingKey: comicKey) {
             let updated = comics[index].withReadingState(CentralStore.loadState(forKey: comicKey), chapterCount: chapterCount)
             if comics[index] != updated {
                 let prepared = directoryIndex?.updating(updated)
@@ -931,6 +959,7 @@ struct LibraryDirectoryIndex: Sendable {
     }
     var directories: [String: Listing]
     var root: Listing
+    let positions: [String: Int]
     let buildMilliseconds: Double
 
     func entries(at directory: URL?) -> Listing {
@@ -969,11 +998,15 @@ struct LibraryDirectoryIndex: Sendable {
         final class Bucket {
             var comics: [Comic] = []
             var groups: [String: Group] = [:]
-            func add(_ comic: Comic, child: URL, direct: Bool) {
-                if direct { comics.append(comic); return }
+            enum Destination {
+                case direct, grouped(Group), outside
+            }
+            func group(for child: URL) -> Group {
                 let key = child.standardizedFileURL.path
-                if groups[key] == nil { groups[key] = Group(child) }
-                groups[key]?.add(comic)
+                if let existing = groups[key] { return existing }
+                let group = Group(child)
+                groups[key] = group
+                return group
             }
             func addEmpty(_ url: URL) {
                 let key = url.standardizedFileURL.path
@@ -990,26 +1023,49 @@ struct LibraryDirectoryIndex: Sendable {
         var buckets: [String: Bucket] = [:]
         let root = Bucket()
         let bases = roots.map(\.standardizedFileURL)
+        // Resolve each folder's ancestors once, retaining title order for cover selection.
+        var ancestors: [String: [Group]] = [:]
+        var destinations: [String: Bucket.Destination] = [:]
         for comic in ComicTitleSort.ordered(comics) {
             let url = comic.url.standardizedFileURL
-            var child = url
-            var parent = child.deletingLastPathComponent()
-            var direct = true
-            while parent.path != child.path {
-                if buckets[parent.path] == nil { buckets[parent.path] = Bucket() }
-                buckets[parent.path]?.add(comic, child: child, direct: direct)
-                if parent.path == "/" { break }
-                child = parent
-                parent = parent.deletingLastPathComponent()
-                direct = false
+            let folder = url.deletingLastPathComponent()
+            let path = folder.path
+            if path != url.path {
+                if buckets[path] == nil { buckets[path] = Bucket() }
+                buckets[path]?.comics.append(comic)
+                if ancestors[path] == nil {
+                    var groups: [Group] = []
+                    var child = folder
+                    while child.path != "/" {
+                        let parent = child.deletingLastPathComponent()
+                        guard parent.path != child.path else { break }
+                        if buckets[parent.path] == nil { buckets[parent.path] = Bucket() }
+                        if let bucket = buckets[parent.path] { groups.append(bucket.group(for: child)) }
+                        child = parent
+                    }
+                    ancestors[path] = groups
+                }
+                for group in ancestors[path] ?? [] { group.add(comic) }
             }
-            for base in bases where url.path.hasPrefix(base.path == "/" ? "/" : base.path + "/") {
-                let prefixCount = base.path == "/" ? 1 : base.path.count + 1
-                let relative = String(url.path.dropFirst(prefixCount))
-                let first = relative.split(separator: "/", maxSplits: 1)
-                if first.count == 1 { root.add(comic, child: url, direct: true) }
-                else { root.add(comic, child: base.appendingPathComponent(String(first[0])), direct: false) }
-                break // overlapping configured roots preserve the original first-match behavior
+            // Siblings have the same first matching library root, including overlapping roots.
+            if destinations[path] == nil {
+                destinations[path] = .outside
+                for base in bases {
+                    let prefix = base.path == "/" ? "/" : base.path + "/"
+                    guard url.path.hasPrefix(prefix) else { continue }
+                    let parts = url.path.dropFirst(prefix.count).split(separator: "/", maxSplits: 1)
+                    if parts.count == 2 {
+                        destinations[path] = .grouped(root.group(for: base.appendingPathComponent(String(parts[0]))))
+                    } else {
+                        destinations[path] = .direct
+                    }
+                    break
+                }
+            }
+            switch destinations[path] {
+            case .direct: root.comics.append(comic)
+            case .grouped(let group): group.add(comic)
+            case .outside, nil: break
             }
         }
         for (path, subdirectories) in children {
@@ -1017,7 +1073,10 @@ struct LibraryDirectoryIndex: Sendable {
             for directory in subdirectories { buckets[path]?.addEmpty(directory) }
         }
         for base in bases { for directory in children[base.path] ?? [] { root.addEmpty(directory) } }
-        return Self(directories: buckets.mapValues(\.listing), root: root.listing,
+        // Preserve first-match semantics for duplicate identities in scan order.
+        let positions = Dictionary(comics.enumerated().lazy.map { ($0.element.readingKey, $0.offset) },
+                                   uniquingKeysWith: { first, _ in first })
+        return Self(directories: buckets.mapValues(\.listing), root: root.listing, positions: positions,
                     buildMilliseconds: ReaderPerformance.milliseconds(since: started))
     }
 }

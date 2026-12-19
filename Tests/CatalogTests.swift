@@ -1024,6 +1024,40 @@ final class PreparedCatalogSearchTests: XCTestCase {
         XCTAssertEqual(replaced, ["Batgirl"])
     }
 
+    func testFastCatalogScoresMatchReferenceTiersAndUnicodeFallback() throws {
+        let titles = ["", "bat", "bat man", "batman bat", "a bat", "batman", "acrobat",
+                      "acrobat batman", "a batman bat", "aa aa aaa", "a a a a", "issue 17", "a b ac a b"]
+        for title in titles {
+            for query in ["", "bat", "man", "a", "aa", "a a", "a b", "17", "issue 1", "missing"] {
+                XCTAssertEqual(CatalogSearchIndex.asciiScore(title: title, query: query),
+                               SearchRank.score(normalizedTitle: title, normalizedQuery: query),
+                               "title=\(title), query=\(query)")
+            }
+        }
+        let index = try CatalogSearchIndex(comics: [comic("jp", "東京 — 第1巻"),
+            comic("accent", "Café Noir"), comic("mixed", "El Niño — Batman")])
+        for mode in [CatalogSearchIndex.Mode.browse, .unified] {
+            XCTAssertEqual(try index.results(query: "東京", mode: mode).map(\.id), ["jp"])
+            XCTAssertEqual(try index.results(query: "CAFE\u{301}", mode: mode).map(\.id), ["accent"])
+            XCTAssertEqual(try index.results(query: "bat", mode: mode).map(\.id), ["mixed"])
+        }
+    }
+
+    func testCatalogRankingKernelBenchmark() {
+        let titles = (0..<20_000).map { "the amazing avengers armageddon issue \($0) 2026" }
+        let queries = ["avengers armageddon", "issue 171", "amazing", "2026", "absent"]
+        let start = ReaderPerformance.now()
+        let expected = queries.map { query in
+            titles.map { $0.contains(query) ? SearchRank.score(normalizedTitle: $0, normalizedQuery: query) : 10 }
+        }
+        let baseline = ReaderPerformance.milliseconds(since: start)
+        let next = ReaderPerformance.now()
+        let actual = queries.map { query in titles.map { CatalogSearchIndex.asciiScore(title: $0, query: query) } }
+        let optimized = ReaderPerformance.milliseconds(since: next)
+        XCTAssertTrue(actual == expected)
+        print("CATALOG_RANK scores=100000 previous_ms=\(baseline) optimized_ms=\(optimized)")
+    }
+
     func testPreparedSearchKeepsRankingFiltersAndModeSpecificMatches() throws {
         let comics = [comic("metadata", "Metadata note", metadata: ["hero": "Thor"], mustRead: true),
             comic("substring", "Authority"), comic("series", "Thunder God", series: "Thor"),

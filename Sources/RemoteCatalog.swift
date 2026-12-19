@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 struct CatalogSource: Identifiable, Hashable, Codable {
     var name: String
@@ -103,6 +104,7 @@ struct CatalogSearchIndex: Sendable {
     enum Mode: Sendable { case browse, unified }
     private struct Row: Sendable {
         let title: String
+        let asciiTitle: Bool
         let series: String?
         let titleLength: Int
         let ordinal: Int
@@ -116,7 +118,8 @@ struct CatalogSearchIndex: Sendable {
         prepared.reserveCapacity(comics.count)
         for (ordinal, comic) in comics.enumerated() {
             if ordinal.isMultiple(of: 64) { try Task.checkCancellation() }
-            prepared.append(Row(title: SearchRank.normalize(comic.title),
+            let title = SearchRank.normalize(comic.title)
+            prepared.append(Row(title: title, asciiTitle: title.utf8.allSatisfy { $0 < 128 },
                 series: comic.series.map(SearchRank.normalize), titleLength: comic.title.count, ordinal: ordinal))
         }
         var comparisons = 0
@@ -129,29 +132,64 @@ struct CatalogSearchIndex: Sendable {
         }
     }
 
+    /// Normalization leaves only letters, digits and spaces, so ASCII rows have
+    /// no embedded NULs. A later whole word outranks an earlier partial prefix.
+    static func asciiScore(title: String, query: String) -> Int {
+        guard !query.isEmpty else { return 0 }
+        let length = query.utf8.count
+        return title.withCString { start in
+            query.withCString { needle in
+                var cursor = start
+                var best = 10
+                while let found = strstr(cursor, needle) {
+                    let match = UnsafePointer<CChar>(found)
+                    let first = match == start
+                    let end = match[length]
+                    let whole = end == 0 || end == 32
+                    if first && whole { return end == 0 ? 100 : 90 }
+                    if first { best = 70 }
+                    else if match[-1] == 32 {
+                        if whole { return 80 }
+                        best = max(best, 60)
+                    } else { best = max(best, 30) }
+                    cursor = match.advanced(by: 1)
+                }
+                return best
+            }
+        }
+    }
+
     func results(query: String, mode: Mode, mustReadOnly: Bool = false) throws -> [RemoteComic] {
         try Task.checkCancellation()
         let normalized = SearchRank.normalize(query)
         guard !normalized.isEmpty else { return [] }
+        let asciiQuery = normalized.utf8.allSatisfy { $0 < 128 }
         var buckets: [Int: [RemoteComic]] = [:]
         for (index, row) in rows.enumerated() {
             if index.isMultiple(of: 64) { try Task.checkCancellation() }
             let comic = comics[row.ordinal]
             if mustReadOnly && !comic.mustRead { continue }
-            let titleMatches = row.title.contains(normalized)
-            let seriesMatches = row.series?.contains(normalized) == true
+            let titleScore: Int
+            if asciiQuery && row.asciiTitle {
+                titleScore = Self.asciiScore(title: row.title, query: normalized)
+            } else {
+                titleScore = row.title.contains(normalized)
+                    ? SearchRank.score(normalizedTitle: row.title, normalizedQuery: normalized) : 10
+            }
+            let titleMatches = titleScore > 10
+            let seriesMatches = !titleMatches && row.series?.contains(normalized) == true
             var score: Int
             switch mode {
             case .unified:
                 guard titleMatches || seriesMatches else { continue }
-                score = titleMatches ? SearchRank.score(normalizedTitle: row.title, normalizedQuery: normalized) : 20
+                score = titleMatches ? titleScore : 20
             case .browse:
                 let extraMatches = !titleMatches && !seriesMatches && (
                     comic.description?.range(of: query, options: .caseInsensitive) != nil
                         || comic.metadata.values.contains { $0.range(of: query, options: .caseInsensitive) != nil })
                 guard titleMatches || seriesMatches || extraMatches else { continue }
-                score = SearchRank.score(normalizedTitle: row.title, normalizedQuery: normalized)
-                if score <= 10 {
+                score = titleScore
+                if !titleMatches && seriesMatches {
                     score = row.series.map { SearchRank.score(normalizedTitle: $0, normalizedQuery: normalized) >= 60 ? 20 : 10 } ?? 10
                 }
             }

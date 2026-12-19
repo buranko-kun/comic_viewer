@@ -11,6 +11,9 @@ actor ImageCache {
     private var costs: [URL: Int] = [:]
     private var totalBytes = 0
     private var inFlight: [URL: Task<DisplayImage?, Never>] = [:]
+    private var demandedURL: URL?
+    private var neighbors: [URL] = []
+    private(set) var decodeCount = 0
     private let maxBytes: Int
     private let maxConcurrentPrefetch = 3
 
@@ -22,7 +25,34 @@ actor ImageCache {
     ///
     /// A detached task performs the actual ImageIO decode so independent pages can decode in
     /// parallel without serializing on this actor. Requests for the same URL share that task.
-    func image(for url: URL, maxPixel: Int, priority: TaskPriority = .userInitiated) async -> DisplayImage? {
+    func image(for url: URL, maxPixel: Int) async -> DisplayImage? {
+        demandedURL = url
+        neighbors = []
+        return await load(url, maxPixel: maxPixel, speculative: false)
+    }
+
+    /// The reader supplies next, previous, then next + 2 in preference order.
+    /// Estimate capacity before extracting archive entries. Check actual costs on insertion.
+    func preparePrefetch(_ urls: [URL]) -> [URL] {
+        guard !Task.isCancelled else { return [] }
+        var seen = Set<URL>()
+        let candidates = urls.filter { $0 != demandedURL && seen.insert($0).inserted }
+        let capacity: Int
+        if let demandedURL, let cost = costs[demandedURL], cost > 0 {
+            capacity = max(0, maxBytes / cost - 1)
+        } else {
+            capacity = candidates.count
+        }
+        neighbors = Array(candidates.prefix(capacity))
+        return neighbors.filter { store[$0] == nil && inFlight[$0] == nil }
+    }
+
+    func preload(_ url: URL, maxPixel: Int) async -> Bool {
+        guard !Task.isCancelled, neighbors.contains(url) else { return false }
+        return await load(url, maxPixel: maxPixel, speculative: true) != nil
+    }
+
+    private func load(_ url: URL, maxPixel: Int, speculative: Bool) async -> DisplayImage? {
         if let hit = store[url] {
             touch(url)
             ReaderPerformance.event("image_cache hit bytes=\(totalBytes) items=\(store.count)")
@@ -35,7 +65,8 @@ actor ImageCache {
         }
 
         ReaderPerformance.event("image_cache miss")
-        let task = Task.detached(priority: priority) {
+        decodeCount += 1
+        let task = Task.detached(priority: speculative ? .utility : .userInitiated) {
             ImageLoader.decodeDisplay(url, maxPixel: maxPixel)
         }
         inFlight[url] = task
@@ -48,6 +79,17 @@ actor ImageCache {
             return nil
         }
 
+        // A foreground request may have joined this decode while the actor was suspended.
+        if url != demandedURL {
+            guard let position = neighbors.firstIndex(of: url) else { return img }
+            let protected = Set(neighbors.prefix(position)).union([demandedURL].compactMap { $0 })
+            let reserved = protected.reduce(0) { $0 + (costs[$1] ?? 0) }
+            let cost = Self.estimatedCost(of: img)
+            guard cost <= maxBytes - reserved else { return img }
+            while totalBytes > maxBytes - cost, let victim = order.first(where: { !protected.contains($0) }) {
+                remove(victim)
+            }
+        }
         insert(url, img)
         ReaderPerformance.event("image_cache inserted bytes=\(totalBytes) items=\(store.count)")
         return img
@@ -59,9 +101,7 @@ actor ImageCache {
     /// consume proportionally more of the budget and evict older pages sooner.
     func prefetch(_ urls: [URL], maxPixel: Int) async {
         guard !Task.isCancelled else { return }
-        let targets = urls.filter {
-            store[$0] == nil && inFlight[$0] == nil
-        }
+        let targets = preparePrefetch(urls)
 
         guard !targets.isEmpty else {
             ReaderPerformance.event("image_cache prefetch_requested=0 decoded=0")
@@ -77,7 +117,7 @@ actor ImageCache {
                 let url = targets[index]
                 group.addTask {
                     guard !Task.isCancelled else { return false }
-                    return await self.image(for: url, maxPixel: maxPixel, priority: .utility) != nil
+                    return await self.preload(url, maxPixel: maxPixel)
                 }
                 nextIndex += 1
             }
@@ -90,7 +130,7 @@ actor ImageCache {
                 let url = targets[nextIndex]
                 group.addTask {
                     guard !Task.isCancelled else { return false }
-                    return await self.image(for: url, maxPixel: maxPixel, priority: .utility) != nil
+                    return await self.preload(url, maxPixel: maxPixel)
                 }
                 nextIndex += 1
             }

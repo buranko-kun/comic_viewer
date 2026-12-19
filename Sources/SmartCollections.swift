@@ -655,24 +655,41 @@ enum HomeSnapshotBuilder {
             let title: String
             let readAt: Date?
         }
+        // Scope the directory listing to this build so later saves are visible on refresh.
+        let directory = CentralStore.stateDir
+        let names: Set<String>?
+        if input.comics.count + input.history.count >= 128,
+           let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path) {
+            names = Set(files.filter { $0.hasSuffix(".json") })
+        } else {
+            names = nil // Direct reads for small libraries or an unavailable listing.
+        }
+        var stateURLs: [String: URL] = [:]
         var states: [String: ComicState?] = [:]
         var dates: [String: Date?] = [:]
         func state(for key: String) -> ComicState? {
             if let hit = states[key] { return hit }
-            let state = CentralStore.loadState(forKey: key)
+            if names?.isEmpty == true { return nil }
+            let filename = CentralStore.sha256(key) + ".json"
+            if let names, !names.contains(filename) { return nil }
+            let url = directory.appendingPathComponent(filename)
+            stateURLs[key] = url
+            let state = (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(ComicState.self, from: $0) }
             states[key] = .some(state)
             return state
         }
         func record(_ comic: Comic) -> Record {
             let key = comic.readingKey
-            let state = state(for: comic.readingKey)
+            let state = state(for: key)
             let date: Date?
             if let hit = dates[key] { date = hit }
             else {
                 if state?.readingQualified == false { date = nil }
                 else if let saved = state?.lastReadAt { date = saved }
                 else {
-                    date = ((try? FileManager.default.attributesOfItem(atPath: CentralStore.stateURL(for: key).path))?[.modificationDate]) as? Date
+                    date = stateURLs[key].flatMap { url in
+                        (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+                    }
                 }
                 dates[key] = .some(date)
             }
@@ -697,7 +714,7 @@ enum HomeSnapshotBuilder {
         var scanned: [Record] = []
         for comic in input.comics { try Task.checkCancellation(); scanned.append(record(comic)) }
         var all = scanned
-        var seen = Set(all.map { $0.comic.id })
+        var seen = Set(all.map(\.key))
         for issue in input.history {
             try Task.checkCancellation()
             guard let url = URL(string: issue.key), seen.insert(issue.readingKey).inserted,
@@ -715,7 +732,8 @@ enum HomeSnapshotBuilder {
             return order == .orderedSame ? a.comic.url.path < b.comic.url.path : order == .orderedAscending
         }
         func visible(_ records: [Record], in kind: SmartCollectionKind) -> [Comic] {
-            records.filter {
+            if input.dismissals.isEmpty { return records.map(\.comic) }
+            return records.filter {
                 guard let hidden = input.dismissals["\(kind.rawValue)|\($0.key)"] else { return true }
                 return ($0.readAt?.timeIntervalSince1970 ?? 0) > hidden
             }.map(\.comic)
@@ -726,12 +744,13 @@ enum HomeSnapshotBuilder {
             return left == right ? byTitle($0, $1) : left > right
         }
         let added = local
-        let addedEntries = RecentlyAddedEntry.grouped(visible(added, in: .recentlyAdded), roots: input.roots)
+        let addedEntries = RecentlyAddedEntry.grouped(visible(added, in: .recentlyAdded), roots: input.roots,
+                                                     alreadyTitleSorted: true)
         let localComics = local.map(\.comic)
-        let readDates = Dictionary(local.compactMap { record in record.readAt.map { (record.comic.id, $0) } },
+        let readDates = Dictionary(local.compactMap { record in record.readAt.map { (record.key, $0) } },
                                    uniquingKeysWith: { first, _ in first })
         let next = HomeRecommendations.upNext(localComics, roots: input.roots, readDates: readDates)
-        let recordsByID = Dictionary(local.map { ($0.comic.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let recordsByID = Dictionary(local.map { ($0.key, $0) }, uniquingKeysWith: { first, _ in first })
         let shelves = SmartCollectionKind.allCases.compactMap { kind -> (kind: SmartCollectionKind, comics: [Comic])? in
             let records: [Record]
             switch kind {
@@ -792,7 +811,7 @@ struct RecentlyAddedEntry: Identifiable, Sendable {
         }.map(\.0)
     }
 
-    static func grouped(_ comics: [Comic], roots: [URL],
+    static func grouped(_ comics: [Comic], roots: [URL], alreadyTitleSorted: Bool = false,
                         date: (Comic) -> Date = { (try? $0.url.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast }) -> [Self] {
         var buckets: [String: [(Comic, Date)]] = [:]
         for comic in comics {
@@ -801,7 +820,9 @@ struct RecentlyAddedEntry: Identifiable, Sendable {
             buckets[key, default: []].append((comic, date(comic)))
         }
         return buckets.values.map { members in
-            let ordered = ComicTitleSort.ordered(members.map(\.0))
+            // Filtering a title-sorted shelf preserves each folder's member order.
+            let issues = members.map(\.0)
+            let ordered = alreadyTitleSorted ? issues : ComicTitleSort.ordered(issues)
             let first = ordered[0]
             return Self(comic: first, folder: members.count > 1 ? first.url.deletingLastPathComponent() : nil,
                         count: members.count, members: ordered, addedAt: members.map(\.1).max() ?? .distantPast)
@@ -854,6 +875,7 @@ enum HomeRecommendations {
     }
 
     static func upNext(_ comics: [Comic], roots: [URL], readDates: [String: Date]) -> [Comic] {
+        guard comics.contains(where: completed) else { return [] }
         let eligible = comics.filter {
             !$0.isRemote && $0.url.isFileURL
                 && LibraryIssueNavigation.isSeriesFolder($0.url.deletingLastPathComponent(), roots: roots)

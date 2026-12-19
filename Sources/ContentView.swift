@@ -1133,7 +1133,7 @@ struct ContentView: View {
 
     private var currentLibraryComic: Comic? {
         guard let key = model.currentComicKey else { return nil }
-        return library.comics.first { $0.readingKey == key }
+        return library.comic(forReadingKey: key)
     }
 
     private var seriesTimelineComics: [Comic] {
@@ -1151,15 +1151,7 @@ struct ContentView: View {
               model.items.indices.contains(model.index),
               model.index == model.items.count - 1,
               let current = currentLibraryComic else { return nil }
-        let parent = current.url.deletingLastPathComponent().standardizedFileURL
-        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: library.folders) else { return nil }
-        let comics = library.comics
-            .filter { $0.url.deletingLastPathComponent().standardizedFileURL == parent }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        let currentKey = current.readingKey
-        guard let index = comics.firstIndex(where: { $0.readingKey == currentKey }),
-              comics.indices.contains(index + 1) else { return nil }
-        return comics[index + 1]
+        return library.adjacentIssue(to: current, offset: 1)
     }
 
     private var upNextRemoteIssue: RemoteComic? {
@@ -1182,16 +1174,7 @@ struct ContentView: View {
 
     private func adjacentIssue(offset: Int) -> Comic? {
         guard let current = currentLibraryComic else { return nil }
-        let parent = current.url.deletingLastPathComponent().standardizedFileURL
-        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: library.folders) else { return nil }
-        let siblings = library.comics
-            .filter { $0.url.deletingLastPathComponent().standardizedFileURL == parent }
-            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
-        guard let currentIndex = siblings.firstIndex(where: {
-            $0.readingKey == current.readingKey
-        }) else { return nil }
-        let targetIndex = currentIndex + offset
-        return siblings.indices.contains(targetIndex) ? siblings[targetIndex] : nil
+        return library.adjacentIssue(to: current, offset: offset)
     }
 
     private func adjacentRemoteIssue(offset: Int) -> RemoteComic? {

@@ -135,6 +135,10 @@ final class PreparedHomeSnapshotTests: XCTestCase {
         XCTAssertNotNil(library.homeSnapshot?.shelves.first(where: { $0.kind == .completed }))
     }
 
+    func testStateFilenameCompatibility() {
+        XCTAssertEqual(CentralStore.sha256("abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    }
+
     func testSnapshotKeepsLegacyProgressAndExcludesPreviewFromRecentlyRead() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).standardizedFileURL
         let old = root.appendingPathComponent("Old.cbz")
@@ -149,6 +153,20 @@ final class PreparedHomeSnapshotTests: XCTestCase {
         let result = try HomeSnapshotBuilder.build(input)
         XCTAssertEqual(result.shelves.first(where: { $0.kind == .recentlyRead })?.comics.map(\.id), [old.path])
         XCTAssertEqual(result.shelves.first(where: { $0.kind == .continueReading })?.comics.count, 2)
+
+        let unread = (0..<150).map { i in
+            Comic(url: root.appendingPathComponent("Unread \(i).cbz"), series: "Series", isArchive: true,
+                  coverURL: nil, pageCount: 10, progress: nil, chapterCount: 0, metaTitle: nil, tooltip: nil)
+        }
+        let large = HomeSnapshotInput(comics: comics + unread, history: [], offline: [], offlineDirectory: root, dismissals: [:])
+        let indexed = try HomeSnapshotBuilder.build(large)
+        for kind in [SmartCollectionKind.recentlyRead, .continueReading] {
+            XCTAssertEqual(indexed.shelves.first { $0.kind == kind }?.comics.map(\.id),
+                           result.shelves.first { $0.kind == kind }?.comics.map(\.id))
+        }
+        try FileManager.default.removeItem(at: stateURLs[0])
+        let refreshed = try HomeSnapshotBuilder.build(large)
+        XCTAssertTrue(refreshed.shelves.first { $0.kind == .recentlyRead }?.comics.isEmpty ?? true)
     }
 
     func testBackgroundSnapshotScalesToLargeLibraryAndCancelsStaleWork() async throws {
@@ -230,17 +248,60 @@ final class PreparedDirectoryIndexTests: XCTestCase {
         XCTAssertEqual(index.updating(updated).entries(at: root.appendingPathComponent("Series")).comics.first?.progress?.page, 4)
         XCTAssertNil(index.entries(at: root.appendingPathComponent("Series")).comics.first?.progress)
     }
+    func testReaderNavigationPreservesOrderAndProgressAcrossIndexing() async {
+        let root = URL(fileURLWithPath: "/reader-fixture")
+        let first = comic("/reader-fixture/Series/Issue 2.cbz")
+        let last = comic("/reader-fixture/Series/Issue 10.cbz")
+        let single = comic("/reader-fixture/Standalone.cbz")
+        let model = LibraryModel(rootFolders: [root], initialComics: [last, single, first])
+        for prepared in [false, true] {
+            if prepared { await model.prepareDirectoryIndex() }
+            XCTAssertEqual(model.adjacentIssue(to: first, offset: 1), last)
+            XCTAssertEqual(model.adjacentIssue(to: last, offset: -1), first)
+            XCTAssertNil(model.adjacentIssue(to: first, offset: -1))
+            XCTAssertNil(model.adjacentIssue(to: last, offset: 1))
+            XCTAssertNil(model.adjacentIssue(to: single, offset: 1))
+            XCTAssertNil(model.comic(forReadingKey: "missing"))
+        }
+        model.applyReadingState(comicKey: last.readingKey, chapterCount: 7)
+        XCTAssertEqual(model.comic(forReadingKey: last.readingKey)?.chapterCount, 7)
+        XCTAssertEqual(model.adjacentIssue(to: first, offset: 1)?.chapterCount, 7)
+        XCTAssertEqual(model.directoryIndexBuilds, 1)
+    }
+
     func testLargeLibraryDirectoryQueriesUsePreparedData() async {
         let root = URL(fileURLWithPath: "/index-benchmark")
         let comics = (0..<120).flatMap { series in (0..<80).map { comic("/index-benchmark/Series \(series)/Issue \($0).cbz") } }
         let model = LibraryModel(rootFolders: [root], initialComics: comics)
         let paths = (0..<120).map { root.appendingPathComponent("Series \($0)") }
+        // Sample across the whole library. Include current-issue resolution in both paths.
+        let keys = stride(from: 0, to: 120, by: 5).map { comics[$0 * 80 + 39].readingKey }
+        let navigationStart = ReaderPerformance.now()
+        let expected = keys.map { key -> String? in
+            guard let current = comics.first(where: { $0.readingKey == key }) else { return nil }
+            let parent = current.url.deletingLastPathComponent().standardizedFileURL
+            guard LibraryIssueNavigation.isSeriesFolder(parent, roots: [root]) else { return nil }
+            let issues = comics.filter { $0.url.deletingLastPathComponent().standardizedFileURL == parent }
+                .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            guard let i = issues.firstIndex(where: { $0.readingKey == key }),
+                  issues.indices.contains(i + 1) else { return nil }
+            return issues[i + 1].readingKey
+        }
+        let legacyNavigation = ReaderPerformance.milliseconds(since: navigationStart)
         let baselineStart = ReaderPerformance.now()
         for path in paths { XCTAssertEqual(model.entries(at: path).comics.count, 80) }
         let baseline = ReaderPerformance.milliseconds(since: baselineStart)
         let buildStart = ReaderPerformance.now()
         await model.prepareDirectoryIndex()
         let build = ReaderPerformance.milliseconds(since: buildStart)
+        let nextStart = ReaderPerformance.now()
+        let actual = keys.map { key in
+            model.comic(forReadingKey: key).flatMap { model.adjacentIssue(to: $0, offset: 1)?.readingKey }
+        }
+        let navigation = ReaderPerformance.milliseconds(since: nextStart)
+        XCTAssertEqual(actual, expected)
+        XCTAssertEqual(actual.compactMap { $0 }.count, keys.count)
+        print("READER_NEXT comics=9600 requests=\(keys.count) legacy_ms=\(legacyNavigation) indexed_ms=\(navigation)")
         let indexedStart = ReaderPerformance.now()
         for _ in 0..<10 { for path in paths { XCTAssertEqual(model.entries(at: path).comics.count, 80) } }
         let indexed = ReaderPerformance.milliseconds(since: indexedStart)
