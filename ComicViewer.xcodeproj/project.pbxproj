@@ -16,6 +16,13 @@
 		0C6B12673A186143719DDFE3 /* OnlineSearchView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F27463F662C89A999734E98 /* OnlineSearchView.swift */; };
 		0D1F5FF5ADFDC21D472091BF /* SourcePluginRuntimeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 242DA1EFE0BD3A8DF263E73A /* SourcePluginRuntimeTests.swift */; };
 		0D46D753D3F03074058F221F /* BrowseKit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 99AE58145C6382466376AC9B /* BrowseKit.swift */; };
+		C8269210B009329BEB80518B /* NotionTrackerSettingsTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3BD82D55182598737A9B15B5 /* NotionTrackerSettingsTab.swift */; };
+		2CA3A22A179C4E1455FB370A /* NativeSettingsForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5B886C56D952A9E5ACA53046 /* NativeSettingsForm.swift */; };
+		8C927C8F67B250E000E59CEF /* NativeSourcesSettingsPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0B9868E601B9C4B7904FE9A0 /* NativeSourcesSettingsPane.swift */; };
+		33D8699D4D8E57E668CE5044 /* SourcePluginSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56EB9F80380B6D74FFFB0622 /* SourcePluginSettingsView.swift */; };
+		5E45CC74E2DBE56F93D5A227 /* LibrarySettingsTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = D9B49A0ACBD5839859D368C0 /* LibrarySettingsTabs.swift */; };
+		C1352307C2918DE398A17414 /* ReadingStateBackupTab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B3F7D3AD581D99CBA0100AE /* ReadingStateBackupTab.swift */; };
+		805D5957D50ECFFF96ABBC5B /* ReaderSettingsTabs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 639D054A49C586AD2DB6D81C /* ReaderSettingsTabs.swift */; };
 		B8130E8C6E9DCFAEE5D3F860 /* RecyclingCoverGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */; };
 		0C7758EEB9699986D4F0F62C /* NavigationSearchField.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */; };
 		1E981DC85E5156F36EBE8BC2 /* WindowedCoverGrid.swift in Sources */ = {isa = PBXBuildFile; fileRef = 483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */; };
@@ -351,6 +358,13 @@
 		89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryReadingState.swift; sourceTree = "<group>"; };
 		70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryScanner.swift; sourceTree = "<group>"; };
 		99AE58145C6382466376AC9B /* BrowseKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseKit.swift; sourceTree = "<group>"; };
+		3BD82D55182598737A9B15B5 /* NotionTrackerSettingsTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotionTrackerSettingsTab.swift; sourceTree = "<group>"; };
+		5B886C56D952A9E5ACA53046 /* NativeSettingsForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSettingsForm.swift; sourceTree = "<group>"; };
+		0B9868E601B9C4B7904FE9A0 /* NativeSourcesSettingsPane.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeSourcesSettingsPane.swift; sourceTree = "<group>"; };
+		56EB9F80380B6D74FFFB0622 /* SourcePluginSettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourcePluginSettingsView.swift; sourceTree = "<group>"; };
+		D9B49A0ACBD5839859D368C0 /* LibrarySettingsTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibrarySettingsTabs.swift; sourceTree = "<group>"; };
+		9B3F7D3AD581D99CBA0100AE /* ReadingStateBackupTab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingStateBackupTab.swift; sourceTree = "<group>"; };
+		639D054A49C586AD2DB6D81C /* ReaderSettingsTabs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderSettingsTabs.swift; sourceTree = "<group>"; };
 		6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecyclingCoverGrid.swift; sourceTree = "<group>"; };
 		AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationSearchField.swift; sourceTree = "<group>"; };
 		483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WindowedCoverGrid.swift; sourceTree = "<group>"; };
@@ -485,6 +499,13 @@
 				711EA25C461BFA8D80556BC8 /* ArchiveTest.swift */,
 				1B3BD1EEFC2B0AA807DE8EA9 /* Assets.xcassets */,
 				99AE58145C6382466376AC9B /* BrowseKit.swift */,
+				3BD82D55182598737A9B15B5 /* NotionTrackerSettingsTab.swift */,
+				5B886C56D952A9E5ACA53046 /* NativeSettingsForm.swift */,
+				0B9868E601B9C4B7904FE9A0 /* NativeSourcesSettingsPane.swift */,
+				56EB9F80380B6D74FFFB0622 /* SourcePluginSettingsView.swift */,
+				D9B49A0ACBD5839859D368C0 /* LibrarySettingsTabs.swift */,
+				9B3F7D3AD581D99CBA0100AE /* ReadingStateBackupTab.swift */,
+				639D054A49C586AD2DB6D81C /* ReaderSettingsTabs.swift */,
 				6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */,
 				AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */,
 				483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */,
@@ -917,6 +938,13 @@
 				E3553D826D2593D1C908D904 /* ArchiveStreamer.swift in Sources */,
 				BDA5BF7C9432B71ABB689871 /* ArchiveTest.swift in Sources */,
 				0D46D753D3F03074058F221F /* BrowseKit.swift in Sources */,
+				C8269210B009329BEB80518B /* NotionTrackerSettingsTab.swift in Sources */,
+				2CA3A22A179C4E1455FB370A /* NativeSettingsForm.swift in Sources */,
+				8C927C8F67B250E000E59CEF /* NativeSourcesSettingsPane.swift in Sources */,
+				33D8699D4D8E57E668CE5044 /* SourcePluginSettingsView.swift in Sources */,
+				5E45CC74E2DBE56F93D5A227 /* LibrarySettingsTabs.swift in Sources */,
+				C1352307C2918DE398A17414 /* ReadingStateBackupTab.swift in Sources */,
+				805D5957D50ECFFF96ABBC5B /* ReaderSettingsTabs.swift in Sources */,
 				B8130E8C6E9DCFAEE5D3F860 /* RecyclingCoverGrid.swift in Sources */,
 				0C7758EEB9699986D4F0F62C /* NavigationSearchField.swift in Sources */,
 				1E981DC85E5156F36EBE8BC2 /* WindowedCoverGrid.swift in Sources */,
