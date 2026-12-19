@@ -15,7 +15,7 @@ final class AppRouter {
     private let readingList: ReadingListCoordinator
     private let reader: ReaderCoordinator
     private let navigationLibrary: LibraryModel
-    private let navigationDefaults: UserDefaults?
+    private let navigationStore: NavigationStore?
     private var restoringNavigation = false
     private var history = NavigationHistory()
     private var localContext: NavigationSnapshot?
@@ -27,10 +27,10 @@ final class AppRouter {
         navigationLibrary = library
         reader = ReaderCoordinator(model: readerModel, library: library, downloads: downloads ?? .shared)
         readingList = ReadingListCoordinator(collections: collectionStore ?? .shared, model: readerModel, library: library)
-        navigationDefaults = defaults
+        navigationStore = defaults.map { NavigationStore(defaults: $0) }
         restoringNavigation = true
-        collectionQueries = defaults?.dictionary(forKey: "navigation.collectionQueries") as? [String: String] ?? [:]
-        if let archive = NavigationArchive.load(from: defaults) {
+        collectionQueries = navigationStore?.queries ?? [:]
+        if let archive = navigationStore?.load() {
             localContext = archive.local
             history = NavigationHistory(back: archive.back, forward: archive.forward)
             restore(archive.current)
@@ -46,7 +46,7 @@ final class AppRouter {
     var localQuery = "" { didSet { persistNavigation() } }
     private var collectionQueries: [String: String] = [:] {
         didSet {
-            navigationDefaults?.set(collectionQueries, forKey: "navigation.collectionQueries")
+            navigationStore?.queries = collectionQueries
             persistNavigation()
         }
     }
@@ -81,9 +81,9 @@ final class AppRouter {
     }
 
     private func persistNavigation() {
-        guard !restoringNavigation, route != .reader, let navigationDefaults else { return }
-        NavigationArchive(current: snapshot, local: localContext, back: history.back,
-                          forward: history.forward).save(to: navigationDefaults)
+        guard !restoringNavigation, route != .reader, let navigationStore else { return }
+        navigationStore.save(NavigationArchive(current: snapshot, local: localContext,
+                                               back: history.back, forward: history.forward))
     }
 
     private func restore(_ saved: NavigationSnapshot) {

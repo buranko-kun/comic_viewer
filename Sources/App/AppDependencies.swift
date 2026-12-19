@@ -63,7 +63,7 @@ final class AppDependencies {
             trim: { try await ArchiveChapterEditor.trim(archive: $0, removing: $1) },
             copyCover: { ArchiveCover.copyPreservedThumbnail(from: $0, to: $1) },
             save: { state, key in
-                try JSONEncoder().encode(state).write(to: CentralStore.stateURL(for: key), options: .atomic)
+                try ComicStateFiles().save(state, forKey: key)
             },
             rescan: { library.rescan() },
             open: { model.open(urls: [$0], startIndex: $1) }

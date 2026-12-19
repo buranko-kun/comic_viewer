@@ -33,3 +33,15 @@ extension NavigationArchive {
         defaults.set(data, forKey: "navigation.lastView")
     }
 }
+
+struct NavigationStore {
+    let defaults: UserDefaults
+
+    var queries: [String: String] {
+        get { defaults.dictionary(forKey: "navigation.collectionQueries") as? [String: String] ?? [:] }
+        nonmutating set { defaults.set(newValue, forKey: "navigation.collectionQueries") }
+    }
+
+    func load() -> NavigationArchive? { NavigationArchive.load(from: defaults) }
+    func save(_ archive: NavigationArchive) { archive.save(to: defaults) }
+}

@@ -3,34 +3,16 @@ import Foundation
 /// Per-comic progress and chapter persistence. The live library and reader share
 /// the same state URLs. Tests can use a separate directory without changing defaults.
 struct LibraryReadingState: Sendable {
-    private let directory: URL?
+    private let files: ComicStateFiles
 
     init(directory: URL? = nil) {
-        self.directory = directory
+        files = ComicStateFiles(directory: directory ?? CentralStore.stateDir)
     }
 
-    func url(for key: String) -> URL {
-        guard let directory else { return CentralStore.stateURL(for: key) }
-        return directory.appendingPathComponent(CentralStore.sha256(key) + ".json")
-    }
-
-    func load(forKey key: String) -> ComicState? {
-        guard directory != nil else { return CentralStore.loadState(forKey: key) }
-        guard let data = try? Data(contentsOf: url(for: key)) else { return nil }
-        return try? JSONDecoder().decode(ComicState.self, from: data)
-    }
-
-    func lastReadDate(forKey key: String) -> Date? {
-        guard let directory else { return CentralStore.lastReadDate(forKey: key) }
-        return CentralStore.lastReadDate(forKey: key, stateDirectory: directory)
-    }
-
-    func save(_ state: ComicState, forKey key: String) throws {
-        if let directory {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        }
-        try JSONEncoder().encode(state).write(to: url(for: key), options: .atomic)
-    }
+    func url(for key: String) -> URL { files.url(for: key) }
+    func load(forKey key: String) -> ComicState? { files.load(forKey: key) }
+    func lastReadDate(forKey key: String) -> Date? { files.lastReadDate(forKey: key) }
+    func save(_ state: ComicState, forKey key: String) throws { try files.save(state, forKey: key) }
 
     func reset(_ key: String, removingChapters: Bool) throws {
         guard var state = load(forKey: key) else { return }

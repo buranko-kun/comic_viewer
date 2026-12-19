@@ -14,6 +14,12 @@ final class ReaderStateStore {
         let removedEmptyState: Bool
     }
 
+    private let files: ComicStateFiles
+
+    init(files: ComicStateFiles = ComicStateFiles()) {
+        self.files = files
+    }
+
     private var comicKey: String?
     private var stateURL: URL?
     private var legacyStateURLs: [URL] = []
@@ -37,7 +43,7 @@ final class ReaderStateStore {
     func configure(comicKey: String?, legacyStateURLs: [URL]) {
         flush()
         self.comicKey = comicKey
-        stateURL = comicKey.map { CentralStore.stateURL(for: $0) }
+        stateURL = comicKey.map { files.url(for: $0) }
         self.legacyStateURLs = legacyStateURLs
         activeSeconds = 0
         visitedPages = []
@@ -69,7 +75,7 @@ final class ReaderStateStore {
         }
 
         guard let data,
-              let state = try? JSONDecoder().decode(ComicState.self, from: data)
+              let state = try? ComicStateFiles.decode(data)
         else {
             return LoadResult(state: nil, migratedFromLegacy: false)
         }
@@ -115,8 +121,7 @@ final class ReaderStateStore {
         }
 
         do {
-            let data = try JSONEncoder().encode(state)
-            try data.write(to: stateURL, options: .atomic)
+            try ComicStateFiles.write(state, to: stateURL)
             pendingState = nil
             ReadingStateRevision.shared.changed()
             if qualifiesAsReading, let comicKey, !NotionTracker.isTestHost { NotionTracker.shared.capture(key: comicKey, state: state) }
@@ -131,7 +136,7 @@ final class ReaderStateStore {
         cancelScheduledSave()
         pendingState = nil
         comicKey = key
-        stateURL = CentralStore.stateURL(for: key)
+        stateURL = files.url(for: key)
         legacyStateURLs = []
     }
 

@@ -198,7 +198,7 @@ final class ComicFormatStore {
             else {
                 let url = stateURL(candidate)
                 job = Task.detached(priority: .utility) {
-                    (try? Data(contentsOf: url)).flatMap { try? JSONDecoder().decode(ComicState.self, from: $0) }?.horizontalFormat
+                    (try? ComicStateFiles.read(at: url))?.horizontalFormat
                 }
                 pending[candidate] = job
             }
@@ -272,7 +272,7 @@ final class ComicFormatStore {
     private func readState(_ key: String) throws -> ComicState? {
         let url = stateURL(key)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        return try JSONDecoder().decode(ComicState.self, from: Data(contentsOf: url))
+        return try ComicStateFiles.read(at: url)
     }
     private func setPreference(_ value: Bool?, for key: String) throws {
         willChange(key)
@@ -282,8 +282,7 @@ final class ComicFormatStore {
         state.horizontalFormat = value
         state.path = key
         if state.lastPage == nil, state.readingQualified == nil { state.readingQualified = false }
-        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try JSONEncoder().encode(state).write(to: url, options: .atomic)
+        try ComicStateFiles.write(state, to: url)
         if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: url.path) }
         remember(value, for: key)
         didChange(key)

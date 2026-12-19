@@ -220,8 +220,8 @@ enum ServerProgress {
         if directory == CentralStore.stateDir, AppModel.shared.currentComicKey == key {
             AppModel.shared.flushCurrentState()
         }
-        let file = directory.appendingPathComponent(CentralStore.sha256(key) + ".json")
-        var state = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(ComicState.self, from: $0) } ?? ComicState()
+        let files = ComicStateFiles(directory: directory)
+        var state = files.load(forKey: key) ?? ComicState()
         if let clientID, let sequence {
             guard UUID(uuidString: clientID) != nil, sequence > 0 else { throw CocoaError(.coderInvalidValue) }
             if (state.progressVersions?[clientID] ?? 0) >= sequence { return false }
@@ -238,8 +238,7 @@ enum ServerProgress {
         state.path = key
         state.readingQualified = qualified || reading
         if reading { state.lastReadAt = Date() }
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        try JSONEncoder().encode(state).write(to: file, options: .atomic)
+        try files.save(state, forKey: key)
         ReadingStateRevision.shared.changed()
         if directory == CentralStore.stateDir {
             LibraryModel.shared.applyReadingState(comicKey: key)

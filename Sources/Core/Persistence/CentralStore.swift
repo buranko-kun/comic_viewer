@@ -39,7 +39,7 @@ enum CentralStore {
             URL(string: issue.key)?.standardizedFileURL.path ?? ""
         }
         for (legacyKey, candidates) in groups where !legacyKey.isEmpty {
-            let oldURL = directory.appendingPathComponent(sha256(legacyKey) + ".json")
+            let oldURL = ComicStateFiles(directory: directory).url(for: legacyKey)
             guard let data = try? Data(contentsOf: oldURL),
                   var state = try? JSONDecoder().decode(ComicState.self, from: data),
                   let lastPage = state.lastPage else { continue }
@@ -48,7 +48,7 @@ enum CentralStore {
             }
             guard owners.count == 1, let issue = owners.first, let url = URL(string: issue.key) else { continue }
             let newKey = key(for: url)
-            let destination = directory.appendingPathComponent(sha256(newKey) + ".json")
+            let destination = ComicStateFiles(directory: directory).url(for: newKey)
             let marker = directory.appendingPathComponent(sha256(newKey) + ".online-migrated")
             guard !FileManager.default.fileExists(atPath: marker.path),
                   !FileManager.default.fileExists(atPath: destination.path) else { continue }
@@ -68,13 +68,13 @@ enum CentralStore {
     /// Where a comic's state file lives, given its key.
     static func stateURL(for comicKey: String) -> URL {
         ensureDirs()
-        return stateDir.appendingPathComponent(sha256(comicKey) + ".json")
+        return ComicStateFiles().url(for: comicKey)
     }
 
     static func migrateOnlineState(from oldKey: String, to newKey: String, directory: URL) {
         guard oldKey != newKey else { return }
-        let source = directory.appendingPathComponent(sha256(oldKey) + ".json")
-        let destination = directory.appendingPathComponent(sha256(newKey) + ".json")
+        let source = ComicStateFiles(directory: directory).url(for: oldKey)
+        let destination = ComicStateFiles(directory: directory).url(for: newKey)
         let marker = directory.appendingPathComponent(sha256(newKey) + ".online-migrated")
         guard !FileManager.default.fileExists(atPath: marker.path) else { return }
         if FileManager.default.fileExists(atPath: destination.path) {
@@ -109,8 +109,7 @@ enum CentralStore {
 
     /// Read a comic's saved state (chapters/resume/rotation), or nil if none.
     static func loadState(forKey comicKey: String) -> ComicState? {
-        guard let data = try? Data(contentsOf: stateURL(for: comicKey)) else { return nil }
-        return try? JSONDecoder().decode(ComicState.self, from: data)
+        try? ComicStateFiles.read(at: stateURL(for: comicKey))
     }
 
     /// When a comic was last read — the state file's modification time (nil if never opened).
@@ -122,13 +121,7 @@ enum CentralStore {
 
     /// Resolve from an explicit state directory for isolated callers and tests.
     static func lastReadDate(forKey comicKey: String, stateDirectory: URL) -> Date? {
-        let url = stateDirectory.appendingPathComponent(sha256(comicKey) + ".json")
-        if let data = try? Data(contentsOf: url),
-           let state = try? JSONDecoder().decode(ComicState.self, from: data) {
-            if state.readingQualified == false { return nil }
-            if let date = state.lastReadAt { return date }
-        }
-        return (try? FileManager.default.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
+        ComicStateFiles(directory: stateDirectory).lastReadDate(forKey: comicKey)
     }
 
     // MARK: - Library config

@@ -206,6 +206,7 @@
 		F4E6D016FB1F78C20CA0A6A1 /* ReadingStateBackup.swift in Sources */ = {isa = PBXBuildFile; fileRef = 704598A85D7AA6C16AD04B17 /* ReadingStateBackup.swift */; };
 		F55490749D19AEF298C2EE43 /* ComicViewerMobileApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ABD0337175EE14B24081DC1 /* ComicViewerMobileApp.swift */; };
 		FA0984DBFED10D45878EF2F7 /* CentralStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F1492FB6A54E047EFAFCD05 /* CentralStore.swift */; };
+		F175AA078E072AC9C4AF873E /* ComicStateFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = AE6C2C41ACC9CB22311750D1 /* ComicStateFiles.swift */; };
 		FA7639D761ED37951745D38E /* ContentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 128548028513C0A702EF0041 /* ContentView.swift */; };
 		976ACC31A4E8668643A4920B /* ReaderContextMenu.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ED47B28BAFC3FAE07AA6CC5 /* ReaderContextMenu.swift */; };
 		B133FC8BEE5AAD9F3EC99230 /* ReaderTimeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = C50CBD2594F7FACF25BEFC9B /* ReaderTimeline.swift */; };
@@ -318,6 +319,7 @@
 		5C7A4A9F1BFC118EC00C8920 /* SeriesScrubber.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SeriesScrubber.swift; sourceTree = "<group>"; };
 		5D09E3BDCAC8C6099F367962 /* ServerImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerImage.swift; sourceTree = "<group>"; };
 		5F1492FB6A54E047EFAFCD05 /* CentralStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CentralStore.swift; sourceTree = "<group>"; };
+		AE6C2C41ACC9CB22311750D1 /* ComicStateFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ComicStateFiles.swift; sourceTree = "<group>"; };
 		5FA5ACB5E434F4039B136FC3 /* SharingContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingContractTests.swift; sourceTree = "<group>"; };
 		61108B7D6D5C2E832661203F /* PluginResourceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginResourceTests.swift; sourceTree = "<group>"; };
 		637B86E95D70DCD32F86BB31 /* ConnectView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectView.swift; sourceTree = "<group>"; };
@@ -539,6 +541,7 @@
 			isa = PBXGroup;
 			children = (
 				5F1492FB6A54E047EFAFCD05 /* CentralStore.swift */,
+				AE6C2C41ACC9CB22311750D1 /* ComicStateFiles.swift */,
 				704598A85D7AA6C16AD04B17 /* ReadingStateBackup.swift */,
 				67E177781978E7C3BFECB517 /* TemporaryWorkStore.swift */,
 				175846609DC627047E7AA94D /* StorageUtility.swift */,
@@ -1149,6 +1152,7 @@
 				76D27DC1158EB776BFFF2759 /* CatalogSourceStore.swift in Sources */,
 				8BE4AD8BCA7731B7D346CE12 /* CatalogTest.swift in Sources */,
 				FA0984DBFED10D45878EF2F7 /* CentralStore.swift in Sources */,
+				F175AA078E072AC9C4AF873E /* ComicStateFiles.swift in Sources */,
 				C7139357A92B46A8363B0985 /* ChapterGridOverlay.swift in Sources */,
 				2623E9A8E877DDD8A9C7EB16 /* ChapterTest.swift in Sources */,
 				0D6CF1CF61A9B0F3369D161B /* CollectionCoverViews.swift in Sources */,

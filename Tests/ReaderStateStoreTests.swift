@@ -4,6 +4,29 @@ import XCTest
 
 @MainActor
 final class ReaderStateStoreTests: XCTestCase {
+    func testReaderAndLibraryShareInjectedFilesAcrossRelocation() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let files = ComicStateFiles(directory: directory)
+        let library = LibraryReadingState(directory: directory)
+        let reader = ReaderStateStore(files: files)
+        let key = "/fixture/book"
+        var state = ComicState(path: key)
+        state.horizontalFormat = true
+        state.progressVersions = ["device": 4]
+        try library.save(state, forKey: key)
+        reader.configure(comicKey: key, legacyStateURLs: [])
+        XCTAssertEqual(reader.load().state?.horizontalFormat, true)
+        reader.save(ComicState(lastPage: "1.jpg", lastIndex: 0, pageCount: 2, path: key))
+        let saved = try XCTUnwrap(library.load(forKey: key))
+        XCTAssertEqual(saved.progressVersions?["device"], 4)
+        XCTAssertEqual(saved.lastIndex, 0)
+        reader.relocateDestination(to: "/fixture/new")
+        reader.save(ComicState(lastPage: "2.jpg", lastIndex: 1, pageCount: 2, path: "/fixture/new"))
+        XCTAssertEqual(library.load(forKey: "/fixture/new")?.lastIndex, 1)
+        XCTAssertEqual(library.load(forKey: key)?.lastIndex, 0)
+    }
+
     func testSeriesFormatAppliesToNestedAndFutureIssuesWithoutAffectingSiblingSeries() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
