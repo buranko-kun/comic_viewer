@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 /// Descriptions retain the existing bindings/actions; all scrolling controls are AppKit views.
 struct NativeSettingsRow {
@@ -76,7 +75,7 @@ struct NativeSettingsForm: NSViewRepresentable {
         private let heading = NSTextField(labelWithString: "")
         private var cache: [String: Entry] = [:]
         private var order: [String] = []
-        private weak var scroll: FormScrollView?
+        private weak var scroll: SettingsScrollView?
         init(parent: NativeSettingsForm) { self.parent = parent }
         final class Entry {
             let kind: String
@@ -92,24 +91,14 @@ struct NativeSettingsForm: NSViewRepresentable {
             init(kind: String, view: NSView) { self.kind = kind; self.view = view }
         }
         func makeView() -> NSScrollView {
-            let scroll = FormScrollView()
+            let scroll = SettingsScrollView()
             self.scroll = scroll
-            scroll.drawsBackground = false; scroll.hasVerticalScroller = true
-            scroll.clipsToBounds = true; scroll.contentView.clipsToBounds = true
-            scroll.autohidesScrollers = true; scroll.scrollerStyle = .overlay
-            let document = FlippedView(); document.autoresizingMask = [.width]
-            scroll.documentView = document
-            let width = document.widthAnchor.constraint(equalToConstant: scroll.frame.width)
-            width.isActive = true; scroll.documentWidth = width
+            scroll.clipsToBounds = true
+            scroll.contentView.clipsToBounds = true
             stack.orientation = .vertical; stack.alignment = .leading; stack.spacing = 14
             stack.setHuggingPriority(.defaultLow, for: .horizontal)
             stack.translatesAutoresizingMaskIntoConstraints = false
-            document.addSubview(stack); scroll.stack = stack
-            NSLayoutConstraint.activate([
-                stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 22),
-                stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -22),
-                stack.topAnchor.constraint(equalTo: document.topAnchor, constant: 22)
-            ])
+            scroll.install(stack, inset: 22)
             heading.font = .systemFont(ofSize: 22, weight: .semibold)
             update()
             return scroll
@@ -316,29 +305,55 @@ struct NativeSettingsForm: NSViewRepresentable {
             binding.wrappedValue = text.string
         }
     }
-    private final class NativeActionButton: NSButton {
-        var handler: (() -> Void)?
-        func wire() { target = self; action = #selector(run) }
-        @objc private func run() { handler?() }
-    }
+}
+
+final class NativeActionButton: NSButton {
+    var handler: (() -> Void)?
+    func wire() { target = self; action = #selector(run) }
+    @objc private func run() { handler?() }
+}
+
+final class SettingsScrollView: NSScrollView {
     private final class FlippedView: NSView { override var isFlipped: Bool { true } }
-    private final class FormScrollView: NSScrollView {
-        weak var stack: NSStackView?
-        var documentWidth: NSLayoutConstraint?
-        var pendingOffset: NSPoint?
-        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); documentWidth?.constant = newSize.width; needsLayout = true }
-        override func layout() {
-            super.layout()
-            guard let documentView, let stack else { return }
-            documentWidth?.constant = frame.width
-            if documentView.frame.width != frame.width { documentView.setFrameSize(NSSize(width: frame.width, height: documentView.frame.height)) }
-            stack.layoutSubtreeIfNeeded()
-            let height = max(contentView.bounds.height, stack.fittingSize.height + 44)
-            if abs(documentView.frame.height - height) > 0.5 { documentView.setFrameSize(NSSize(width: frame.width, height: height)) }
-            if let offset = pendingOffset {
-                pendingOffset = nil
-                contentView.scroll(to: offset); reflectScrolledClipView(contentView)
-            }
+
+    private weak var stack: NSStackView?
+    private var documentWidth: NSLayoutConstraint?
+    private var inset: CGFloat = 0
+    var pendingOffset: NSPoint?
+
+    func install(_ stack: NSStackView, inset: CGFloat) {
+        self.inset = inset
+        self.stack = stack
+        drawsBackground = false
+        hasVerticalScroller = true
+        autohidesScrollers = true
+        scrollerStyle = .overlay
+        let document = FlippedView()
+        document.autoresizingMask = [.width]
+        documentView = document
+        let width = document.widthAnchor.constraint(equalToConstant: frame.width)
+        width.isActive = true
+        documentWidth = width
+        document.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: inset),
+            stack.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -inset),
+            stack.topAnchor.constraint(equalTo: document.topAnchor, constant: inset)
+        ])
+    }
+
+    override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); documentWidth?.constant = newSize.width; needsLayout = true }
+    override func layout() {
+        super.layout()
+        guard let documentView, let stack else { return }
+        documentWidth?.constant = frame.width
+        if documentView.frame.width != frame.width { documentView.setFrameSize(NSSize(width: frame.width, height: documentView.frame.height)) }
+        stack.layoutSubtreeIfNeeded()
+        let height = max(contentView.bounds.height, stack.fittingSize.height + 2 * inset)
+        if abs(documentView.frame.height - height) > 0.5 { documentView.setFrameSize(NSSize(width: frame.width, height: height)) }
+        if let offset = pendingOffset {
+            pendingOffset = nil
+            contentView.scroll(to: offset); reflectScrolledClipView(contentView)
         }
     }
 }

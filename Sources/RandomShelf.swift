@@ -1,7 +1,5 @@
-import SwiftUI
-import CoreGraphics
+import Foundation
 import Observation
-import AppKit
 
 // MARK: - Random "shuffle" shelf
 

@@ -4,6 +4,15 @@ import AppKit
 struct LibraryFileActions {
     let library: LibraryModel
 
+    func addFolders() {
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.prompt = "Add to Library"
+        if panel.runModal() == .OK { panel.urls.forEach { library.addFolder($0) } }
+    }
+
     func draggedURL(_ value: String) -> URL? {
         if let item = CollectionItem.fromDrag(value), item.kind == .library, let path = item.path { return URL(fileURLWithPath: path) }
         guard let url = URL(string: value), url.isFileURL else { return nil }

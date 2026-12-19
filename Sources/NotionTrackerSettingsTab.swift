@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 struct NotionTrackerSettingsTab: View {
     @State private var tracker = NotionTracker.shared

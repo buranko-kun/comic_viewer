@@ -702,7 +702,6 @@ struct CollectionsView: View {
 struct CollectionFolderCard: View {
     let collection: Collection
     let action: () -> Void
-    @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
@@ -740,13 +739,7 @@ struct CollectionFolderCard: View {
             }
         }
         .buttonStyle(.plain)
-        .animation(.easeOut(duration: 0.12), value: hovering)
-        .onContinuousHover { phase in
-            switch phase {
-            case .active: hovering = true; NSCursor.pointingHand.set()
-            case .ended: hovering = false; NSCursor.arrow.set()
-            }
-        }
+        .pointingHandCursor()
     }
 
     /// The cover is the collection's first item (its "poster").

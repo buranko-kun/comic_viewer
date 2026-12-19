@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UniformTypeIdentifiers
 
 /// A single native scrolling form keeps clip-position changes out of SwiftUI's control/focus graph.
 struct NativeSourcesSettingsPane: NSViewRepresentable {
@@ -42,23 +41,13 @@ struct NativeSourcesSettingsPane: NSViewRepresentable {
         private let noteLabel = NSTextField(wrappingLabelWithString: "")
         private var addButton: NSButton!
         private var installButton: NSButton!
-        private weak var scrollView: SourcesScrollView?
+        private weak var scrollView: SettingsScrollView?
 
         init(parent: NativeSourcesSettingsPane) { self.parent = parent }
 
         func makeView() -> NSScrollView {
-            let scroll = SourcesScrollView()
+            let scroll = SettingsScrollView()
             scrollView = scroll
-            scroll.drawsBackground = false
-            scroll.hasVerticalScroller = true
-            scroll.autohidesScrollers = true
-            scroll.scrollerStyle = .overlay
-            let document = FlippedView()
-            document.autoresizingMask = [.width]
-            scroll.documentView = document
-            let width = document.widthAnchor.constraint(equalToConstant: scroll.frame.width)
-            width.isActive = true
-            scroll.documentWidth = width
             configureField(sourceField, placeholder: "https://server.example/catalog.json", label: "Catalog source URL")
             configureField(pluginField, placeholder: "https://github.com/user/repo/blob/main/source.js", label: "Source plugin URL")
             configureStack(sourceRows); configureStack(pluginRows)
@@ -82,13 +71,7 @@ struct NativeSourcesSettingsPane: NSViewRepresentable {
             noteLabel.font = .systemFont(ofSize: 12)
             noteLabel.textColor = .secondaryLabelColor
             let content = stack([label("Sources", size: 22, weight: .semibold), panel(feeds), panel(extensions)], spacing: 18)
-            document.addSubview(content)
-            scroll.stack = content
-            NSLayoutConstraint.activate([
-                content.leadingAnchor.constraint(equalTo: document.leadingAnchor, constant: 20),
-                content.trailingAnchor.constraint(equalTo: document.trailingAnchor, constant: -20),
-                content.topAnchor.constraint(equalTo: document.topAnchor, constant: 20)
-            ])
+            scroll.install(content, inset: 20)
             update()
             return scroll
         }
@@ -202,7 +185,8 @@ struct NativeSourcesSettingsPane: NSViewRepresentable {
             return view
         }
         private func button(_ title: String, symbol: String? = nil, handler: @escaping () -> Void) -> NSButton {
-            let button = ActionButton(frame: .zero)
+            let button = NativeActionButton(frame: .zero)
+            button.wire()
             button.title = title
             button.setContentHuggingPriority(.defaultHigh, for: .horizontal)
             button.handler = handler; button.bezelStyle = .rounded
@@ -220,34 +204,6 @@ struct NativeSourcesSettingsPane: NSViewRepresentable {
         private func clear(_ stack: NSStackView) {
             for view in stack.arrangedSubviews { stack.removeArrangedSubview(view); view.removeFromSuperview() }
         }
-    }
-    private final class SourcesScrollView: NSScrollView {
-        weak var stack: NSStackView?
-        var documentWidth: NSLayoutConstraint?
-        var pendingOffset: NSPoint?
-        override func setFrameSize(_ newSize: NSSize) {
-            super.setFrameSize(newSize)
-            documentWidth?.constant = newSize.width
-            needsLayout = true
-        }
-        override func layout() {
-            super.layout()
-            guard let documentView, let stack else { return }
-            let width = frame.width
-            documentWidth?.constant = width
-            if abs(documentView.frame.width - width) > 0.5 { documentView.setFrameSize(NSSize(width: width, height: documentView.frame.height)) }
-            stack.layoutSubtreeIfNeeded()
-            let height = max(contentView.bounds.height, stack.fittingSize.height + 40)
-            if abs(documentView.frame.height - height) > 0.5 { documentView.setFrameSize(NSSize(width: width, height: height)) }
-        }
-    }
-
-    private final class FlippedView: NSView { override var isFlipped: Bool { true } }
-    private final class ActionButton: NSButton {
-        var handler: (() -> Void)?
-        override init(frame frameRect: NSRect) { super.init(frame: frameRect); target = self; action = #selector(run) }
-        required init?(coder: NSCoder) { super.init(coder: coder); target = self; action = #selector(run) }
-        @objc private func run() { handler?() }
     }
     private final class ActionSwitch: NSSwitch {
         var handler: ((Bool) -> Void)?

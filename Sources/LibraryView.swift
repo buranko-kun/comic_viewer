@@ -829,7 +829,7 @@ struct LibraryView: View {
             Image(systemName: "books.vertical").font(.system(size: 54)).foregroundStyle(.secondary)
             Text("No library folders yet").font(.title2.bold())
             Text("Add a folder of comics to get started.").foregroundStyle(.secondary)
-            Button { addFolder() } label: { Label("Add Library Folder…", systemImage: "plus") }
+            Button { fileActions.addFolders() } label: { Label("Add Library Folder…", systemImage: "plus") }
                 .controlSize(.large).pointingHandCursor()
             if defaultComicsFolder != nil {
                 Button("Add ~/Comics") {
@@ -857,15 +857,6 @@ struct LibraryView: View {
         let d = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Comics")
         return (try? d.checkResourceIsReachable()) == true ? d : nil
-    }
-
-    private func addFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add to Library"
-        if panel.runModal() == .OK { panel.urls.forEach { library.addFolder($0) } }
     }
 
     // MARK: Orientation

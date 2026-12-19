@@ -172,17 +172,7 @@ struct TorrentQueueButton: View {
         } label: {
             HStack(spacing: 12) {
             Image(systemName: "arrow.triangle.2.circlepath")
-                .overlay(alignment: .topTrailing) {
-                    if manager.activeCount > 0 {
-                        Text("\(manager.activeCount)")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(.red, in: Capsule())
-                            .offset(x: 8, y: -8)
-                    }
-                }
+                .activeTransferBadge(manager.activeCount)
                 if showLabel { Text("Torrents"); Spacer(minLength: 0) }
             }
             .contentShape(Rectangle())

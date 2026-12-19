@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 struct SourcePluginSettingsView: View {
     let plugin: SourcePlugin

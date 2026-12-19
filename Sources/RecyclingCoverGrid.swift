@@ -1,6 +1,4 @@
 import SwiftUI
-import CoreGraphics
-import Observation
 import AppKit
 
 /// Native item recycling for cover-heavy grids and shelves. Only visible cells host SwiftUI;

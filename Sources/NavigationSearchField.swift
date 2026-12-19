@@ -1,6 +1,4 @@
 import SwiftUI
-import CoreGraphics
-import Observation
 import AppKit
 
 struct NavigationSearchField: View {

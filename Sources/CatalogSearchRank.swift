@@ -1,7 +1,4 @@
-import SwiftUI
-import CoreGraphics
-import Observation
-import AppKit
+import Foundation
 
 // MARK: - Search matching & ranking
 

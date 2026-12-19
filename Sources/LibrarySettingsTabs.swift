@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 /// Preferences → Library: one-time maintenance to make comics stream fast.
 struct LibraryTab: View {
@@ -28,7 +26,7 @@ struct LibraryTab: View {
             rows.append(.action("folder:" + folder.path, folder.lastPathComponent, detail: folder.path, button: "Remove", destructive: true) { library.removeFolder(folder) })
         }
         rows += [
-            .button("add-folder", "Add Folder…", addFolder),
+            .button("add-folder", "Add Folder…", LibraryFileActions(library: library).addFolders),
             .section("card-text", "Card text"),
             .choice("text-alignment", "Text alignment", $cardTextAlignment, CardTextAlignment.allCases.map { ($0.rawValue, $0.label) }, segmented: true),
             .toggle("chapter-page-count", "Show page counts in chapter titles", $showChapterPageCount),
@@ -61,15 +59,6 @@ struct LibraryTab: View {
             rows.append(.progress("metadata-progress", metadataRefresh.summary + (metadataRefresh.currentTitle.map { " · \($0)" } ?? ""), Double(metadataRefresh.completed) / Double(max(metadataRefresh.total, 1))))
         } else if !metadataRefresh.summary.isEmpty { rows.append(.note("metadata-summary", metadataRefresh.summary)) }
         return NativeSettingsForm(title: "Library", rows: rows)
-    }
-
-    private func addFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = true
-        panel.prompt = "Add to Library"
-        if panel.runModal() == .OK { panel.urls.forEach { library.addFolder($0) } }
     }
 }
 

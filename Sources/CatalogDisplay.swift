@@ -1,5 +1,4 @@
-import SwiftUI
-import AppKit
+import Foundation
 
 struct DisplayResult {
     let comics: [RemoteComic]

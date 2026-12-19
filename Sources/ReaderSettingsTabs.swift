@@ -1,6 +1,4 @@
 import SwiftUI
-import AppKit
-import UniformTypeIdentifiers
 
 struct AppearanceSettingsTab: View {
     @AppStorage("interface.showClock") private var showClock = false
