@@ -197,20 +197,64 @@ actor ImageCache {
     }
 }
 
+/// Retain the foreground page even if it alone exceeds the decoded bitmap budget.
+struct RemotePageStore {
+    let maxBytes: Int
+    private var store: [String: DisplayImage] = [:]
+    private var order: [String] = []
+    private var demanded: String?
+    private(set) var bytes = 0
+
+    init(maxBytes: Int) { self.maxBytes = max(1, maxBytes) }
+
+    mutating func demand(_ key: String) { demanded = key }
+    func contains(_ key: String) -> Bool { store[key] != nil }
+
+    var prefetchLimit: Int {
+        guard let demanded, let current = store[demanded] else { return 7 }
+        return min(7, max(0, maxBytes / max(1, ImageCache.estimatedCost(of: current)) - 1))
+    }
+
+    mutating func image(for key: String) -> DisplayImage? {
+        guard let image = store[key] else { return nil }
+        order.removeAll { $0 == key }
+        order.append(key)
+        return image
+    }
+
+    mutating func insert(_ key: String, _ image: DisplayImage) {
+        guard store[key] == nil else { return }
+        let cost = ImageCache.estimatedCost(of: image)
+        if key != demanded {
+            let reserved = demanded.flatMap { store[$0] }.map { ImageCache.estimatedCost(of: $0) } ?? 0
+            guard cost <= maxBytes - reserved else { return }
+        }
+        while order.count >= 8 || bytes > maxBytes - cost {
+            guard let index = order.firstIndex(where: { $0 != demanded }) else { break }
+            let victim = order.remove(at: index)
+            if let removed = store.removeValue(forKey: victim) {
+                bytes -= ImageCache.estimatedCost(of: removed)
+            }
+        }
+        store[key] = image
+        order.append(key)
+        bytes += cost
+    }
+}
+
 /// Reader page cache for **web comics** — fetches page images over the network and decodes them in
 /// memory only (nothing is written to disk, matching the "streamed, not stored" intent). Small LRU;
 /// duplicate in-flight requests for the same page are coalesced.
 actor RemotePageCache {
     static let shared = RemotePageCache()
 
-    private var store: [String: DisplayImage] = [:]
-    private var order: [String] = []
+    private var pages = RemotePageStore(maxBytes: 256 * 1024 * 1024)
     private var inFlight: [String: Task<DisplayImage?, Never>] = [:]
     private lazy var prefetchScheduler = RemotePrefetchScheduler { [weak self] url, maxPixel in
         guard let self else { return }
-        _ = await self.image(for: url, maxPixel: maxPixel)
+        let request = PluginResourceRegistry.shared.request(for: url)
+        _ = await self.load(request, maxPixel: maxPixel, speculative: true)
     }
-    private let capacity = 8
 
     /// How many times to (re)try fetching a page before giving up. Streamed pages routinely fail
     /// transiently under a burst of requests or a flaky connection, but succeed on a retry — so we
@@ -222,9 +266,13 @@ actor RemotePageCache {
     }
 
     func image(for request: PluginResourceRequest, maxPixel: Int) async -> DisplayImage? {
+        await load(request, maxPixel: maxPixel, speculative: false)
+    }
+
+    private func load(_ request: PluginResourceRequest, maxPixel: Int, speculative: Bool) async -> DisplayImage? {
         let key = request.cacheKey(maxPixel: maxPixel)
-        if let hit = store[key] {
-            touch(key)
+        if !speculative { pages.demand(key) }
+        if let hit = pages.image(for: key) {
             ReaderPerformance.event("remote_page_cache hit")
             return hit
         }
@@ -234,7 +282,7 @@ actor RemotePageCache {
         }
         ReaderPerformance.event("remote_page_cache miss")
         let startedAt = ReaderPerformance.now()
-        let task = Task<DisplayImage?, Never> {
+        let task = Task<DisplayImage?, Never>.detached(priority: speculative ? .utility : .userInitiated) {
             for attempt in 0..<Self.maxAttempts {
                 if Task.isCancelled { return nil }
                 do {
@@ -258,14 +306,14 @@ actor RemotePageCache {
             milliseconds: ReaderPerformance.milliseconds(since: startedAt)
         )
         inFlight[key] = nil
-        if let img { insert(key, img) }
+        if let img { pages.insert(key, img) }
         return img
     }
 
     func prefetch(_ urls: [URL], maxPixel: Int) async {
-        let targets = urls.filter {
+        let targets = urls.prefix(pages.prefetchLimit).filter {
             let key = PluginResourceRegistry.shared.request(for: $0).cacheKey(maxPixel: maxPixel)
-            return store[key] == nil && inFlight[key] == nil
+            return !pages.contains(key) && inFlight[key] == nil
         }
         await prefetchScheduler.setTarget(targets, maxPixel: maxPixel)
         ReaderPerformance.event(
@@ -276,15 +324,5 @@ actor RemotePageCache {
     func cancelPrefetch() async {
         await prefetchScheduler.cancel()
         ReaderPerformance.event("remote_page_cache prefetch_cancelled")
-    }
-
-
-    private func insert(_ key: String, _ img: DisplayImage) {
-        store[key] = img; touch(key)
-        while order.count > capacity { store[order.removeFirst()] = nil }
-    }
-
-    private func touch(_ key: String) {
-        order.removeAll { $0 == key }; order.append(key)
     }
 }

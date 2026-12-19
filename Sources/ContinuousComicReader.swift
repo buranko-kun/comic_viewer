@@ -2,10 +2,12 @@ import SwiftUI
 import AppKit
 
 struct ContinuousReaderPageMetrics {
-    let starts: [CGFloat]
-    let heights: [CGFloat]
+    private(set) var starts: [CGFloat]
+    private(set) var heights: [CGFloat]
+    private let width: CGFloat
 
     init(aspects: [CGFloat], width: CGFloat) {
+        self.width = width
         heights = aspects.map { width / max(0.01, $0) }
         var offset: CGFloat = 0
         starts = heights.map { height in
@@ -15,6 +17,22 @@ struct ContinuousReaderPageMetrics {
     }
 
     var totalHeight: CGFloat { starts.last.map { $0 + (heights.last ?? 0) } ?? 0 }
+
+    /// Keep the prefix before the first changed aspect. Scroll-only updates do no array work.
+    mutating func refresh(aspects: [CGFloat], width: CGFloat, firstChange: Int?) {
+        guard self.width == width, starts.count == aspects.count else {
+            self = Self(aspects: aspects, width: width)
+            return
+        }
+        guard let firstChange, starts.indices.contains(firstChange) else { return }
+        var offset = starts[firstChange]
+        for index in firstChange..<starts.count {
+            starts[index] = offset
+            let height = width / max(0.01, aspects[index])
+            heights[index] = height
+            offset += height
+        }
+    }
 
     func page(at y: CGFloat) -> Int {
         guard !starts.isEmpty else { return 0 }
@@ -95,6 +113,8 @@ struct NativeContinuousComicReader: NSViewRepresentable {
         var tasks: [Int: Task<Void, Never>] = [:]
         private var hosts: [Int: ContinuousReaderPageHost] = [:]
         private var aspects: [CGFloat] = []
+        private var firstChangedAspect: Int?
+        private var hostedRange: ClosedRange<Int>?
         private var metrics = ContinuousReaderPageMetrics(aspects: [], width: 0)
         private var contentWidth: CGFloat = 0
         private var viewportWidth: CGFloat = 0
@@ -130,7 +150,8 @@ struct NativeContinuousComicReader: NSViewRepresentable {
                 ? max(0, (offset - metrics.starts[anchor]) / metrics.heights[anchor]) : 0
             viewportWidth = scroll.contentSize.width
             contentWidth = min(1000, viewportWidth)
-            metrics = ContinuousReaderPageMetrics(aspects: aspects, width: contentWidth)
+            metrics.refresh(aspects: aspects, width: contentWidth, firstChange: firstChangedAspect)
+            firstChangedAspect = nil
             document.setFrameSize(NSSize(width: viewportWidth, height: max(metrics.totalHeight, scroll.contentSize.height)))
             let requestedJump = pendingJump
             if let requestedJump, metrics.starts.indices.contains(requestedJump) {
@@ -141,7 +162,7 @@ struct NativeContinuousComicReader: NSViewRepresentable {
                                                    pendingPage: requestedJump, maximum: limit)
             scroll.contentView.scroll(to: CGPoint(x: 0, y: destination))
             scroll.reflectScrolledClipView(scroll.contentView)
-            updateHosts()
+            updateHosts(reposition: true)
         }
         func scrolled() {
             guard !updating, let scroll, !metrics.starts.isEmpty else { return }
@@ -151,12 +172,13 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             if model.index != current { model.goTo(index: current) }
             updateHosts()
         }
-        private func updateHosts() {
+        private func updateHosts(reposition: Bool = false) {
             guard let scroll, let document = scroll.documentView, !metrics.starts.isEmpty else { return }
             let bounds = scroll.contentView.bounds
             guard let visiblePages = metrics.visiblePages(from: bounds.minY, through: bounds.maxY) else { return }
-            let wanted = Set(visiblePages)
-            for index in Array(hosts.keys) where !wanted.contains(index) {
+            guard reposition || hostedRange != visiblePages else { return }
+            hostedRange = visiblePages
+            for index in Array(hosts.keys) where !visiblePages.contains(index) {
                 hosts.removeValue(forKey: index)?.removeFromSuperview()
                 tasks.removeValue(forKey: index)?.cancel()
             }
@@ -186,8 +208,12 @@ struct NativeContinuousComicReader: NSViewRepresentable {
                 tasks[index] = nil
                 if let image {
                     host.show(image.cgImage)
-                    aspects[index] = CGFloat(image.cgImage.width) / CGFloat(image.cgImage.height)
-                    layoutPages()
+                    let aspect = CGFloat(image.cgImage.width) / CGFloat(image.cgImage.height)
+                    if aspects[index] != aspect {
+                        aspects[index] = aspect
+                        firstChangedAspect = min(firstChangedAspect ?? index, index)
+                        layoutPages()
+                    }
                 } else { host.showFailure() }
             }
         }

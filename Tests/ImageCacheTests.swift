@@ -6,6 +6,47 @@ import SwiftUI
 @testable import ComicViewer
 
 final class ImageCacheTests: XCTestCase {
+    func testRemoteBudgetProtectsDemandAndLimitsPrefetch() throws {
+        let file = try makeImage(named: "remote", width: 128, height: 192)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let image = try XCTUnwrap(ImageLoader.decodeDisplay(file, maxPixel: 192))
+        let cost = ImageCache.estimatedCost(of: image)
+        var pages = RemotePageStore(maxBytes: 2 * cost)
+        pages.demand("current")
+        pages.insert("current", image)
+        XCTAssertEqual(pages.prefetchLimit, 1)
+        pages.insert("previous", image)
+        pages.insert("next", image)
+        XCTAssertTrue(pages.contains("current"))
+        XCTAssertTrue(pages.contains("next"))
+        XCTAssertFalse(pages.contains("previous"))
+        XCTAssertEqual(pages.bytes, 2 * cost)
+
+        var small = RemotePageStore(maxBytes: cost - 1)
+        small.demand("current")
+        small.insert("current", image)
+        small.insert("late", image)
+        XCTAssertEqual(small.prefetchLimit, 0)
+        XCTAssertFalse(small.contains("late"))
+        small.demand("next")
+        small.insert("next", image)
+        XCTAssertFalse(small.contains("current"))
+        XCTAssertEqual(small.bytes, cost)
+    }
+
+    func testRemoteEntryLimitUsesRecencyForSmallImages() throws {
+        let file = try makeImage(named: "tiny", width: 32, height: 32)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let image = try XCTUnwrap(ImageLoader.decodeDisplay(file, maxPixel: 32))
+        var pages = RemotePageStore(maxBytes: 1_000_000)
+        for key in 0..<8 { pages.insert(String(key), image) }
+        XCTAssertNotNil(pages.image(for: "0"))
+        pages.insert("8", image)
+        XCTAssertFalse(pages.contains("1"))
+        XCTAssertTrue(pages.contains("0"))
+        XCTAssertEqual(pages.bytes, ImageCache.estimatedCost(of: image) * 8)
+    }
+
     func testCacheEvictsOldestImagesToStayWithinByteBudget() async throws {
         let firstURL = try makeImage(named: "first", width: 64, height: 64)
         let secondURL = try makeImage(named: "second", width: 64, height: 64)

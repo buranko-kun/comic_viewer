@@ -2,6 +2,27 @@ import XCTest
 @testable import ComicViewer
 
 final class ContinuousReaderLayoutTests: XCTestCase {
+    func testIncrementalLayoutMatchesFullRebuildAfterResizeAndPageChanges() {
+        var aspects: [CGFloat] = [1, 0.5, 2, 1]
+        var layout = ContinuousReaderPageMetrics(aspects: aspects, width: 600)
+        func check(_ width: CGFloat, _ firstChange: Int?) {
+            layout.refresh(aspects: aspects, width: width, firstChange: firstChange)
+            let full = ContinuousReaderPageMetrics(aspects: aspects, width: width)
+            XCTAssertEqual(layout.starts, full.starts)
+            XCTAssertEqual(layout.heights, full.heights)
+            XCTAssertEqual(layout.totalHeight, full.totalHeight)
+        }
+        aspects[1] = 0.75
+        aspects[3] = 0.3
+        check(600, 1)
+        check(600, nil)
+        check(720, nil)
+        aspects.append(0.1)
+        check(720, nil)
+        aspects.removeAll()
+        check(720, nil)
+    }
+
     func testAspectMetricsProduceStablePageOriginsAndTotalHeight() {
         let layout = ContinuousReaderPageMetrics(aspects: [1, 0.5, 2], width: 100)
 
