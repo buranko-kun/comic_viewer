@@ -138,7 +138,7 @@ final class ReaderProfileTests: XCTestCase {
         XCTAssertNil(coordinator.scroll)
         XCTAssertGreaterThan(peakCache, 0)
         XCTAssertLessThanOrEqual(peakCache, ReaderSession.cacheBudget)
-        model.cleanupTempDirs()
+        model.closeReader()
         let remaining = await model.decodedCacheBytes
         XCTAssertEqual(remaining, 0)
         XCTAssertNil(model.current)

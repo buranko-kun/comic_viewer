@@ -100,10 +100,14 @@ final class AppModel {
         sourceOpener.openRemote(comic, startIndex: startIndex)
     }
 
-    /// Cancel all in-flight work and remove archive-session directories owned by the app.
-    func cleanupTempDirs() {
+    func closeReader() {
         sourceOpener.cancel()
         reader.cancel()
+    }
+
+    /// Cancel all in-flight work and remove archive-session directories owned by the app.
+    func cleanupTempDirs() {
+        closeReader()
         Task { await ArchiveSessionManager.shared.cleanup() }
     }
 }

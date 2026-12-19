@@ -105,6 +105,10 @@ final class ReaderStateStore {
                 state.customCover = stored?.customCover
                 state.progressVersions = stored?.progressVersions
                 state.horizontalFormat = stored?.horizontalFormat
+                if input.lastPage != nil, stored?.readingQualified == true, !qualifiesAsReading {
+                    state.readingQualified = true
+                    state.lastReadAt = stored?.lastReadAt ?? state.lastReadAt
+                }
                 // A metadata-only desktop save must not undo newer phone progress.
                 if let stored, input.lastPage != nil,
                    stored.progressVersions != lastLocalState?.progressVersions,

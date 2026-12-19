@@ -261,7 +261,8 @@ struct ContentView: View {
 
     private func handleReaderDisappear() {
         keyMonitor.stop()
-        model.flushCurrentState()
+        if router.route == .reader { model.flushCurrentState() }
+        else { model.closeReader() }
         cancelTransientTasks()
         thumbnailTask?.cancel()
         thumbnailTask = nil

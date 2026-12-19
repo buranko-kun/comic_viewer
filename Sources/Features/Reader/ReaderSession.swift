@@ -478,6 +478,8 @@ final class ReaderSession {
 
     /// Cancel work belonging to the current session.
     func cancel() {
+        openSeq += 1
+        isOpening = false
         current = nil
         loadTask?.cancel()
         loadTask = nil

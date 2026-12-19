@@ -41,6 +41,7 @@ final class ReaderStateStoreTests: XCTestCase {
         desktop.lastIndex = 1
         XCTAssertTrue(reader.save(desktop).succeeded)
         XCTAssertEqual(files.load(forKey: key)?.lastIndex, 1)
+        XCTAssertEqual(files.load(forKey: key)?.readingQualified, true)
         let damaged = Data("damaged".utf8)
         try damaged.write(to: files.url(for: key))
         XCTAssertFalse(reader.save(desktop).succeeded)
