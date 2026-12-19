@@ -12,10 +12,9 @@ final class AppRouter {
         library: .shared,
         downloads: .shared
     )
-    private let readingCollections: CollectionStore
-    private let readerModel: AppModel
+    private let readingList: ReadingListCoordinator
+    private let reader: ReaderCoordinator
     private let navigationLibrary: LibraryModel
-    private let downloads: DownloadManager
     private let navigationDefaults: UserDefaults?
     private var restoringNavigation = false
     private var history = NavigationHistory()
@@ -23,10 +22,11 @@ final class AppRouter {
 
     init(collectionStore: CollectionStore? = nil, model: AppModel? = nil, defaults: UserDefaults? = nil, library: LibraryModel? = nil,
          downloads: DownloadManager? = nil) {
-        readingCollections = collectionStore ?? .shared
-        readerModel = model ?? .shared
-        navigationLibrary = library ?? .shared
-        self.downloads = downloads ?? .shared
+        let readerModel = model ?? AppModel.shared
+        let library = library ?? LibraryModel.shared
+        navigationLibrary = library
+        reader = ReaderCoordinator(model: readerModel, library: library, downloads: downloads ?? .shared)
+        readingList = ReadingListCoordinator(collections: collectionStore ?? .shared, model: readerModel, library: library)
         navigationDefaults = defaults
         restoringNavigation = true
         collectionQueries = defaults?.dictionary(forKey: "navigation.collectionQueries") as? [String: String] ?? [:]
@@ -110,7 +110,7 @@ final class AppRouter {
 
     func showLocalRoot() {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         route = .local
         path = []
         selectedComic = nil
@@ -125,7 +125,7 @@ final class AppRouter {
 
     func openCollection(_ id: String) {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         let wasRestoring = restoringNavigation
         restoringNavigation = true
         selectedSmartCollection = nil
@@ -137,7 +137,7 @@ final class AppRouter {
 
     func showShelf(_ kind: SmartCollectionKind) {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         selectedCollection = nil
         selectedSmartCollection = kind.rawValue
         route = .collections
@@ -168,7 +168,6 @@ final class AppRouter {
         case browse                     // restore the unified Online browser
     }
     var readerOrigin: ReaderOrigin = .home
-    private var readerComic: Comic?
     private var readerReturnContext: NavigationSnapshot?
     var downloadBundle: DownloadBundleRequest?
     private var readerBundle: DownloadBundleRequest?
@@ -196,7 +195,7 @@ final class AppRouter {
     }
 
     func downloadedURL(for item: CollectionItem) -> URL? {
-        downloads.downloadedURL(for: item, libraryComics: navigationLibrary.comics)
+        reader.downloadedURL(for: item)
     }
 
     func openDownloadedChoice(_ comic: Comic, in bundle: DownloadBundleRequest, reopenChooser: Bool = true) {
@@ -208,72 +207,25 @@ final class AppRouter {
             readerBundle = returningBundle
         }
     }
-    struct ReadingListSession {
-        let collectionID: String
-        let entryID: String
-        let comicPath: String
-        let bounds: Range<Int>
-    }
-    private(set) var readingListSession: ReadingListSession?
-    private var readingListOpenToken = 0
 
-    var nextReadingListEntry: ReadingListEntry? {
-        guard let session = readingListSession,
-              let entries = readingCollections.collection(session.collectionID)?.readingOrder,
-              let index = entries.firstIndex(where: { $0.id == session.entryID }),
-              entries.indices.contains(index + 1) else { return nil }
-        return entries[index + 1]
-    }
+    var readingListSession: ReadingListCoordinator.ReadingListSession? { readingList.readingListSession }
+    var nextReadingListEntry: ReadingListEntry? { readingList.adjacent(offset: 1) }
 
-    func saveReadingListProgress() {
-        guard let session = readingListSession,
-              readerModel.currentComicKey == CentralStore.key(for: URL(fileURLWithPath: session.comicPath)),
-              !readerModel.isOpening,
-              var entries = readingCollections.collection(session.collectionID)?.readingOrder,
-              let index = entries.firstIndex(where: { $0.id == session.entryID }) else { return }
-        let model = readerModel
-        guard session.bounds.contains(model.index), model.items.indices.contains(model.index) else { return }
-        entries[index].lastIndex = model.index
-        entries[index].resumePageKey = model.items[model.index].lastPathComponent
-        entries[index].completed = entries[index].completed || model.index == session.bounds.upperBound - 1
-        readingCollections.setReadingOrder(entries, in: session.collectionID)
-    }
+    func saveReadingListProgress() { readingList.saveReadingListProgress() }
 
     func openReadingListEntry(collectionID: String, entryID: String, fromEnd: Bool = false) async throws {
-        readingListOpenToken += 1
-        let token = readingListOpenToken
-        guard let entry = readingCollections.collection(collectionID)?.readingOrder?.first(where: { $0.id == entryID }),
-              let path = entry.comicPath else { throw ReadingListSupport.Failure.unlinked }
-        guard FileManager.default.fileExists(atPath: path) else { throw ReadingListSupport.Failure.missingFile }
-        let comic = ReadingListSupport.comic(at: path, library: navigationLibrary)
-        let pages = await navigationLibrary.readingListPages(of: comic)
-        let chapters = await navigationLibrary.resolveChapters(of: comic)
-        try Task.checkCancellation()
-        guard token == readingListOpenToken else { return }
-        let bounds = try ReadingListSupport.bounds(for: entry, pages: pages, chapterIndices: chapters.map(\.index))
-        let start = fromEnd ? bounds.upperBound - 1 : ReadingListSupport.resumeIndex(for: entry, pages: pages, bounds: bounds)
-        saveReadingListProgress()
-        readerComic = comic
+        guard let prepared = try await readingList.prepare(collectionID: collectionID, entryID: entryID, fromEnd: fromEnd),
+              readingList.activate(prepared) else { return }
         readerOrigin = .collections
         selectedCollection = collectionID
         selectedComic = nil
-        readingListSession = ReadingListSession(collectionID: collectionID, entryID: entryID, comicPath: path, bounds: bounds)
-        readerModel.open(urls: [comic.url], startIndex: start)
+        reader.openLocal(prepared.comic, startIndex: prepared.start)
         route = .reader
     }
 
     func openAdjacentReadingListEntry(offset: Int) async throws {
-        guard let session = readingListSession,
-              let entries = readingCollections.collection(session.collectionID)?.readingOrder,
-              let index = entries.firstIndex(where: { $0.id == session.entryID }),
-              entries.indices.contains(index + offset) else { return }
-        try await openReadingListEntry(collectionID: session.collectionID, entryID: entries[index + offset].id, fromEnd: offset < 0)
-    }
-
-    private func leaveReadingList() {
-        saveReadingListProgress()
-        readingListSession = nil
-        readingListOpenToken += 1
+        guard let session = readingListSession, let entry = readingList.adjacent(offset: offset) else { return }
+        try await openReadingListEntry(collectionID: session.collectionID, entryID: entry.id, fromEnd: offset < 0)
     }
 
     /// The folder whose contents the library is currently showing (nil = home).
@@ -309,10 +261,9 @@ final class AppRouter {
     /// Move between adjacent local issues without returning to the chapter grid. A negative
     /// page index starts from the end of the issue (`-1` means its last page).
     func openAdjacentIssue(_ comic: Comic, startIndex: Int) {
-        leaveReadingList()
-        readerComic = comic
+        readingList.leave()
         selectedComic = nil
-        readerModel.open(urls: [comic.url], startIndex: startIndex)
+        reader.openLocal(comic, startIndex: startIndex)
         route = .reader
     }
 
@@ -334,12 +285,10 @@ final class AppRouter {
         captureReaderContext(origin: origin)
         readerBundle = nil
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         selectedComic = nil
-        readerComic = comic
         readerOrigin = origin
-        if comic.isRemote { readerModel.openRemote(comic, startIndex: startIndex) }   // web comic / series issue
-        else { readerModel.open(urls: [comic.url], startIndex: startIndex) }
+        reader.open(comic, startIndex: startIndex)
         route = .reader
     }
 
@@ -363,20 +312,11 @@ final class AppRouter {
         selectedComic = selectedComic?.relocated(from: source, to: destination)
         selectedComicOrigin = origin(selectedComicOrigin)
         readerOrigin = origin(readerOrigin)
-        readerComic = readerComic?.relocated(from: source, to: destination)
         localContext = localContext.map(remap)
         readerReturnContext = readerReturnContext.map(remap)
         history.remap(remap)
-        if let session = readingListSession {
-            readingListSession = ReadingListSession(collectionID: session.collectionID, entryID: session.entryID,
-                comicPath: LibraryModel.relocatedPath(session.comicPath, from: source.path, to: destination.path) ?? session.comicPath, bounds: session.bounds)
-        }
-        if let oldKey = readerModel.currentComicKey,
-           let newKey = LibraryModel.relocatedPath(oldKey, from: source.path, to: destination.path) {
-            let index = readerModel.index
-            readerModel.relocatePersistence(to: newKey)
-            if route == .reader { readerModel.open(urls: [URL(fileURLWithPath: newKey)], startIndex: index) }
-        }
+        readingList.relocate(from: source, to: destination)
+        reader.relocate(from: source, to: destination, reopen: route == .reader)
         VerticalScrollPositionMemory.relocate(from: source.path, to: destination.path)
         persistNavigation()
     }
@@ -407,10 +347,9 @@ final class AppRouter {
     func openChapter(in comic: Comic, at index: Int) {
         captureReaderContext(origin: selectedComicOrigin)
         readerBundle = nil
-        leaveReadingList()
-        readerComic = comic
+        readingList.leave()
         readerOrigin = selectedComicOrigin
-        readerModel.open(urls: [comic.url], startIndex: index)
+        reader.openLocal(comic, startIndex: index)
         route = .reader
     }
 
@@ -419,43 +358,28 @@ final class AppRouter {
         if route != .reader { readerReturnContext = snapshot }
         readerBundle = nil
         rememberNavigation()
-        leaveReadingList()
-        readerComic = urls.first.flatMap { url in
-            navigationLibrary.comics.first { $0.url.standardizedFileURL == url.standardizedFileURL }
-        }
+        readingList.leave()
         readerOrigin = .home
-        readerModel.open(urls: urls)
+        reader.openExternal(urls)
         route = .reader
     }
 
-    func refreshReader() {
-        if let comic = readerComic {
-            let position = readerModel.index
-            if comic.isRemote { readerModel.openRemote(comic, startIndex: position) }
-            else { readerModel.open(urls: [comic.url], startIndex: position) }
-        } else { readerModel.refreshPage() }
-    }
+    func refreshReader() { reader.refreshReader() }
 
     func resetReaderReading(removingChapters: Bool) {
-        readerModel.resetReading(removingChapters: removingChapters)
-        if let comic = readerComic {
-            navigationLibrary.resetState(comic, removingChapters: removingChapters)
-        } else {
-            navigationLibrary.rescan()
-        }
+        reader.resetReaderReading(removingChapters: removingChapters)
     }
 
     /// Return to the library, refreshing progress badges from the just-read comic.
     func showLibrary() {
-        readerModel.flushCurrentState()
-        navigationLibrary.refreshForNavigation(comicKey: readerModel.currentComicKey, chapterCount: readerModel.chapterEntries.count)
+        reader.flushProgress()
         route = .library
     }
 
     /// Explicit Home navigation always returns to the dashboard.
     func showHome() {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         route = .library
         path = []
         selectedComic = nil
@@ -467,7 +391,7 @@ final class AppRouter {
     func showLocal() {
         guard route != .local else { return }
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         route = .local
         if let localContext { restore(localContext) }
         else { path = []; selectedComic = nil }
@@ -476,24 +400,24 @@ final class AppRouter {
     /// Open the unified online search surface.
     func showOnlineSearch(query: String = "") {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         OnlineSearchState.shared.query = query
         route = .onlineSearch
     }
 
     func showOnlineRoot() {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         route = .browse
     }
 
     /// Open the online section.
-    func showOnline() { leaveReadingList(); route = .browse }
+    func showOnline() { readingList.leave(); route = .browse }
 
     /// Return to the previously browsed collection.
     func showCollections() {
         rememberNavigation()
-        leaveReadingList()
+        readingList.leave()
         selectedSmartCollection = nil
         route = .collections
     }
@@ -513,10 +437,9 @@ final class AppRouter {
                         readerBundle = nil
                     }
                 }
-                readerModel.flushCurrentState()
-                navigationLibrary.refreshForNavigation(comicKey: readerModel.currentComicKey, chapterCount: readerModel.chapterEntries.count)
+                reader.flushProgress()
                 if let session = readingListSession {
-                    leaveReadingList()
+                    readingList.leave()
                     selectedComic = nil
                     selectedCollection = session.collectionID
                     route = .collections
@@ -529,7 +452,6 @@ final class AppRouter {
                     readerOrigin = .home
                     return true
                 }
-                readerModel.flushCurrentState()
                 // Only restore a chapter grid when the reader was entered from that grid.
                 if let comic = selectedComic {
                     if case .collections = readerOrigin { route = .collections }

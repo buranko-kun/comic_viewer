@@ -47,6 +47,8 @@
 		1CDE4857731E0FDAFB52B83B /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB89C5C66AADE3856FFE5C7B /* RootView.swift */; };
 		6305A5069337A6FDE13AED16 /* NavigationHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */; };
 		4CF928E9F8DEC2A6966B3CD1 /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 173297491365C9F331E2C55E /* AppRouter.swift */; };
+		77872FDB5B59A3DEE693241D /* ReaderCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E1BEFE34251A9E678603A3 /* ReaderCoordinator.swift */; };
+		F58A2A9921E9B5589606A592 /* ReadingListCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C1725BBB4F8C86D3AF4D6D5 /* ReadingListCoordinator.swift */; };
 		73DEED33305AE80CC0AECDA0 /* NavigationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82503F9606D80A092CAFCB89 /* NavigationSession.swift */; };
 		5FCCC99DC8567BA464DBA5AE /* AppNavigationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */; };
 		B9A58D213556E0066D466038 /* AppOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2917589923E5BEF235CD0C9A /* AppOverlays.swift */; };
@@ -430,6 +432,8 @@
 		EB89C5C66AADE3856FFE5C7B /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
 		67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationHistory.swift; sourceTree = "<group>"; };
 		173297491365C9F331E2C55E /* AppRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouter.swift; sourceTree = "<group>"; };
+		C5E1BEFE34251A9E678603A3 /* ReaderCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderCoordinator.swift; sourceTree = "<group>"; };
+		5C1725BBB4F8C86D3AF4D6D5 /* ReadingListCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReadingListCoordinator.swift; sourceTree = "<group>"; };
 		82503F9606D80A092CAFCB89 /* NavigationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationSession.swift; sourceTree = "<group>"; };
 		644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigationShell.swift; sourceTree = "<group>"; };
 		2917589923E5BEF235CD0C9A /* AppOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppOverlays.swift; sourceTree = "<group>"; };
@@ -501,6 +505,8 @@
 			isa = PBXGroup;
 			children = (
 				173297491365C9F331E2C55E /* AppRouter.swift */,
+				C5E1BEFE34251A9E678603A3 /* ReaderCoordinator.swift */,
+				5C1725BBB4F8C86D3AF4D6D5 /* ReadingListCoordinator.swift */,
 				67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */,
 				82503F9606D80A092CAFCB89 /* NavigationSession.swift */,
 			);
@@ -1231,6 +1237,8 @@
 				1CDE4857731E0FDAFB52B83B /* RootView.swift in Sources */,
 				6305A5069337A6FDE13AED16 /* NavigationHistory.swift in Sources */,
 				4CF928E9F8DEC2A6966B3CD1 /* AppRouter.swift in Sources */,
+				77872FDB5B59A3DEE693241D /* ReaderCoordinator.swift in Sources */,
+				F58A2A9921E9B5589606A592 /* ReadingListCoordinator.swift in Sources */,
 				73DEED33305AE80CC0AECDA0 /* NavigationSession.swift in Sources */,
 				5FCCC99DC8567BA464DBA5AE /* AppNavigationShell.swift in Sources */,
 				B9A58D213556E0066D466038 /* AppOverlays.swift in Sources */,
