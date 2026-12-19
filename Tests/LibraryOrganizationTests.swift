@@ -1,6 +1,63 @@
 import XCTest
 @testable import ComicViewer
 
+final class LibraryBoundaryTests: XCTestCase {
+    func testResetRetainsOrientationAndOnlyRemovesRequestedMarkers() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = LibraryReadingState(directory: root)
+        let key = "test/Issue.cbz"
+        let original = ComicState(chapters: ["2.jpg"], chapterNames: ["2.jpg": "Start"],
+                                  lastPage: "3.jpg", lastIndex: 2, pageCount: 5,
+                                  horizontalFormat: false, lastReadAt: Date(), readingQualified: true)
+        try store.save(original, forKey: key)
+        try store.reset(key, removingChapters: false)
+        let progressOnly = try XCTUnwrap(store.load(forKey: key))
+        XCTAssertNil(progressOnly.lastPage)
+        XCTAssertNil(progressOnly.lastIndex)
+        XCTAssertNil(progressOnly.pageCount)
+        XCTAssertNil(progressOnly.lastReadAt)
+        XCTAssertEqual(progressOnly.readingQualified, false)
+        XCTAssertEqual(progressOnly.chapterNames, original.chapterNames)
+        XCTAssertEqual(progressOnly.chapters, original.chapters)
+        try store.reset(key, removingChapters: true)
+        let reset = try XCTUnwrap(store.load(forKey: key))
+        XCTAssertEqual(reset.horizontalFormat, false)
+        XCTAssertTrue(reset.chapters.isEmpty)
+        XCTAssertTrue(reset.chapterNames.isEmpty)
+        try store.save(ComicState(lastPage: "1.jpg"), forKey: key)
+        try store.reset(key, removingChapters: true)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: store.url(for: key).path))
+    }
+
+    @MainActor
+    func testIsolatedScanAndProgressUpdateUseSameStoreAndIndex() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).standardizedFileURL
+        defer { try? FileManager.default.removeItem(at: root) }
+        let series = root.appendingPathComponent("Series", isDirectory: true)
+        try FileManager.default.createDirectory(at: series, withIntermediateDirectories: true)
+        let issue = series.appendingPathComponent("Issue.cbz")
+        try Data().write(to: issue)
+        let store = LibraryReadingState(directory: root.appendingPathComponent(".states"))
+        let key = CentralStore.key(for: issue)
+        try store.save(ComicState(lastPage: "3.jpg", lastIndex: 2, pageCount: 10), forKey: key)
+        let snapshot = LibraryScanner(readingState: store).scanLibrary([root, series])
+        XCTAssertEqual(snapshot.comics.count, 1)
+        XCTAssertEqual(snapshot.comics.first?.progress?.page, 3)
+        // macOS may enumerate the temporary directory through /private/var or /var.
+        let children = try XCTUnwrap(snapshot.children[root.path])
+        XCTAssertEqual(children.map { $0.resolvingSymlinksInPath().path },
+                       [series.resolvingSymlinksInPath().path])
+        let model = LibraryModel(rootFolders: [], initialComics: snapshot.comics, readingState: store)
+        await model.prepareDirectoryIndex()
+        try store.save(ComicState(lastPage: "5.jpg", lastIndex: 4, pageCount: 10), forKey: key)
+        model.applyReadingState(comicKey: key)
+        XCTAssertEqual(model.comic(forReadingKey: key)?.progress?.page, 5)
+        XCTAssertEqual(model.entries(at: series).comics.first?.progress?.page, 5)
+        XCTAssertEqual(model.directoryIndexBuilds, 1)
+    }
+}
+
 @MainActor
 final class LibraryOrganizationTests: XCTestCase {
     private func onlineCoverItem(id: String = "series", page: String = "https://fixture.invalid/series") -> CollectionItem {

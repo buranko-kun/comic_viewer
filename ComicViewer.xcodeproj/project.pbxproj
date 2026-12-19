@@ -137,6 +137,9 @@
 		D041A904A3C824EAA5AF633C /* RemotePrefetchSchedulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 784D389F038516736AFC660D /* RemotePrefetchSchedulerTests.swift */; };
 		D20AAFE3848D4196563E154B /* SeriesScrubber.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5C7A4A9F1BFC118EC00C8920 /* SeriesScrubber.swift */; };
 		D348273E139D2D0E6A33C95F /* LibraryModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 991ED6519F1C3CBA2DCA1123 /* LibraryModel.swift */; };
+		098249D9E28332960D1B1D92 /* LibraryDirectoryIndex.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DFBAF83A8A9BA86F5FD0EE3 /* LibraryDirectoryIndex.swift */; };
+		377B40380B04181466520B4C /* LibraryReadingState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */; };
+		03587CFC5528C0DC44723B6A /* LibraryScanner.swift in Sources */ = {isa = PBXBuildFile; fileRef = 70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */; };
 		D3B1CCF27B0B4192B416DF53 /* LibraryOrganization.swift in Sources */ = {isa = PBXBuildFile; fileRef = 45DFB69B3222B397DD184B57 /* LibraryOrganization.swift */; };
 		D4A643568C0991D618F55CD1 /* SourcePluginContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 76507FC5B044F58229F93084 /* SourcePluginContract.swift */; };
 		D8A7C8A6C1931D430C8921A7 /* SourcePluginRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1853C300F880A7A63221380A /* SourcePluginRuntime.swift */; };
@@ -315,6 +318,9 @@
 		95C791B8BF172DD547DE0491 /* HomePerformanceTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HomePerformanceTests.swift; sourceTree = "<group>"; };
 		9690A3B23590AA2FB7D7A215 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		991ED6519F1C3CBA2DCA1123 /* LibraryModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryModel.swift; sourceTree = "<group>"; };
+		7DFBAF83A8A9BA86F5FD0EE3 /* LibraryDirectoryIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryDirectoryIndex.swift; sourceTree = "<group>"; };
+		89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryReadingState.swift; sourceTree = "<group>"; };
+		70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryScanner.swift; sourceTree = "<group>"; };
 		99AE58145C6382466376AC9B /* BrowseKit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseKit.swift; sourceTree = "<group>"; };
 		99EC0C2BC8B5D0E9917C1999 /* SharingModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharingModels.swift; sourceTree = "<group>"; };
 		9CA61370FE17C911F186B7BC /* OrientationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrientationTests.swift; sourceTree = "<group>"; };
@@ -472,6 +478,9 @@
 				268689144C14178165E8A2DD /* JSONCatalogProvider.swift */,
 				FAE8B0ECB9F73F5EEA102E5E /* KeyMonitor.swift */,
 				991ED6519F1C3CBA2DCA1123 /* LibraryModel.swift */,
+				7DFBAF83A8A9BA86F5FD0EE3 /* LibraryDirectoryIndex.swift */,
+				89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */,
+				70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */,
 				45DFB69B3222B397DD184B57 /* LibraryOrganization.swift */,
 				1C8CB253143CFCB85C2E9D18 /* LibraryResultSet.swift */,
 				DDDA90224B85498C0B44EE8A /* LibraryTest.swift */,
@@ -878,6 +887,9 @@
 				B6BEFB7080B66AA3DDEE9409 /* JSONCatalogProvider.swift in Sources */,
 				5C35084974FA014218AFCA28 /* KeyMonitor.swift in Sources */,
 				D348273E139D2D0E6A33C95F /* LibraryModel.swift in Sources */,
+				098249D9E28332960D1B1D92 /* LibraryDirectoryIndex.swift in Sources */,
+				377B40380B04181466520B4C /* LibraryReadingState.swift in Sources */,
+				03587CFC5528C0DC44723B6A /* LibraryScanner.swift in Sources */,
 				D3B1CCF27B0B4192B416DF53 /* LibraryOrganization.swift in Sources */,
 				5A6269D00210AB8112166523 /* LibraryResultSet.swift in Sources */,
 				C518AA28A51A1E4E1466A13E /* LibraryTest.swift in Sources */,
