@@ -12,10 +12,10 @@ final class SourceOpener {
     private static let stateFileName = ".comicviewer.json"
     private static let legacyFileName = ".landscape-chapters.json"
 
-    init(reader: ReaderSession) {
+    init(reader: ReaderSession, offlineStore: OfflineComicStore? = nil, history: RemoteReadingHistory = .shared) {
         self.reader = reader
         self.archiveOpener = ArchiveOpener(reader: reader)
-        self.remoteOpener = RemoteOpener(reader: reader)
+        self.remoteOpener = RemoteOpener(reader: reader, offlineStore: offlineStore ?? .shared, history: history)
     }
 
     // MARK: Opening

@@ -14,10 +14,16 @@ final class AppModel {
     private let reader: ReaderSession
     private let sourceOpener: SourceOpener
 
-    init() {
+    let offlineStore: OfflineComicStore
+    let remoteHistory: RemoteReadingHistory
+
+    init(offlineStore: OfflineComicStore? = nil, remoteHistory: RemoteReadingHistory = .shared) {
+        let offline = offlineStore ?? OfflineComicStore.shared
+        self.offlineStore = offline
+        self.remoteHistory = remoteHistory
         let reader = ReaderSession()
         self.reader = reader
-        self.sourceOpener = SourceOpener(reader: reader)
+        self.sourceOpener = SourceOpener(reader: reader, offlineStore: offline, history: remoteHistory)
     }
 
     var items: [URL] { reader.items }

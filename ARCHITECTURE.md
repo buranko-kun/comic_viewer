@@ -50,7 +50,15 @@ SwiftUI views should own presentation and transient interaction state. Extract a
 
 Do not split files solely to reduce line counts, and do not add a ViewModel for every small view.
 
+## Routing and reading
+
+`AppRouter` owns screen transitions and return destinations. `ReaderCoordinator` handles reader operations, including opening comics and synchronizing progress with the library. `ReadingListCoordinator` prepares chapter ranges, tracks list progress and invalidates pending opens when the user leaves. The router checks the prepared entry before changing screens.
+
 ## Persistence and transport
+
+`ComicStateFiles` owns per-comic file naming, JSON encoding and atomic writes. The reader handles debouncing and legacy sidecars, the library handles reset policy, and the server validates incoming progress versions. `NavigationStore` keeps saved routes and collection queries separate from comic state.
+
+`DownloadManager` owns the queue, mirror selection and retries across mirrors. `CompletedDownloadStore` persists destinations and checks whether their volumes are available. `FileDownloadService` stages and validates files on its own actor. Keep the same offline store and remote history when constructing the reader and library so an issue resolves consistently across both.
 
 - Keep file format, migration, and atomic-write details behind persistence collaborators.
 - Keep HTTP and authentication details behind API clients.

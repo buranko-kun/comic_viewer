@@ -194,6 +194,13 @@ final class AppRouter {
         }
     }
 
+    func offlineComic(for comic: RemoteComic) -> Comic? { reader.offlineComic(for: comic) }
+
+    func openStreamedIssue(_ comic: Comic, origin: ReaderOrigin, startIndex: Int?) {
+        reader.recordRemoteIssue(comic)
+        openComic(comic, origin: origin, startIndex: startIndex)
+    }
+
     func downloadedURL(for item: CollectionItem) -> URL? {
         reader.downloadedURL(for: item)
     }

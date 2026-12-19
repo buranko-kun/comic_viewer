@@ -14,6 +14,16 @@ final class ReaderCoordinator {
         self.downloads = downloads
     }
 
+    func offlineComic(for comic: RemoteComic) -> Comic? {
+        let store = readerModel.offlineStore
+        guard let entry = store.entry(for: comic) else { return nil }
+        return store.readingComic(for: entry)
+    }
+
+    func recordRemoteIssue(_ comic: Comic) {
+        readerModel.remoteHistory.record(comic, offlineStore: readerModel.offlineStore)
+    }
+
     func downloadedURL(for item: CollectionItem) -> URL? {
         downloads.downloadedURL(for: item, libraryComics: navigationLibrary.comics)
     }

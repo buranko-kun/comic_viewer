@@ -71,9 +71,10 @@ final class RemoteReadingHistory {
     }
 
     /// Record (or refresh) an opened remote issue, keeping the most-recent entries first.
-    @MainActor func record(_ comic: Comic) {
+    @MainActor func record(_ comic: Comic, offlineStore: OfflineComicStore? = nil) {
+        let store = offlineStore ?? OfflineComicStore.shared
         guard comic.isRemote else { return }
-        let offline = OfflineComicStore.shared.entry(for: comic)
+        let offline = store.entry(for: comic)
         let coverResource = offline?.resources.first ?? comic.coverURL.map { PluginResourceRegistry.shared.request(for: $0) }
         if let identity = comic.onlineIdentity {
             let previous = issues.filter { $0.key == comic.url.absoluteString }
@@ -134,8 +135,9 @@ final class RemoteReadingHistory {
     }
 
     /// Rebuild all remote issues with reading activity, including completed issues.
-    @MainActor func recentlyReadComics() -> [Comic] {
-        issues.compactMap { issue -> Comic? in
+    @MainActor func recentlyReadComics(offlineStore: OfflineComicStore? = nil) -> [Comic] {
+        let store = offlineStore ?? OfflineComicStore.shared
+        return issues.compactMap { issue -> Comic? in
             guard let url = URL(string: issue.key),
                   let state = CentralStore.loadState(forKey: issue.readingKey),
                   let count = state.pageCount,
@@ -147,9 +149,9 @@ final class RemoteReadingHistory {
 
             let prepared = resources(for: issue)
             let offline = issue.onlineIdentity.flatMap { identity in
-                OfflineComicStore.shared.entries.first { $0.comic.onlineIdentity == identity }
-            } ?? (issue.onlineIdentity == nil ? OfflineComicStore.shared.displayEntry(for: url) : nil)
-            let offlineCover = offline.flatMap { OfflineComicStore.shared.coverURL(for: $0) }
+                store.entries.first { $0.comic.onlineIdentity == identity }
+            } ?? (issue.onlineIdentity == nil ? store.displayEntry(for: url) : nil)
+            let offlineCover = offline.flatMap { store.coverURL(for: $0) }
             let cover = offlineCover ?? prepared.cover
 
             return Comic(
@@ -168,8 +170,8 @@ final class RemoteReadingHistory {
     }
 
     /// Apply the same progress threshold used for local Continue Reading entries.
-    @MainActor func continueComics() -> [Comic] {
-        recentlyReadComics().filter {
+    @MainActor func continueComics(offlineStore: OfflineComicStore? = nil) -> [Comic] {
+        recentlyReadComics(offlineStore: offlineStore).filter {
             guard let progress = $0.progress else { return false }
             return progress.page >= 3 && progress.page < progress.count
         }

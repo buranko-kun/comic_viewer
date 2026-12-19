@@ -512,7 +512,7 @@ final class LibraryModel {
             return p.page >= 3 && p.page < p.count                        // read some, not finished
         }
         // Streamed remote issues aren't scanned into `comics`; fold in the generic remote reading history.
-        let remote = remoteHistory.continueComics()
+        let remote = remoteHistory.continueComics(offlineStore: offlineStore)
         return uniqueComics(started + remote)
             .map { ($0, readingState.lastReadDate(forKey: $0.readingKey) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
@@ -523,7 +523,7 @@ final class LibraryModel {
     /// Comics with saved reading activity, newest first. Unlike Continue Reading, finished
     /// comics remain here so the shelf acts as a lightweight reading history.
     var recentlyRead: [Comic] {
-        uniqueComics(comics + remoteHistory.recentlyReadComics())
+        uniqueComics(comics + remoteHistory.recentlyReadComics(offlineStore: offlineStore))
             .compactMap { comic -> (Comic, Date)? in
                 guard comic.progress != nil,
                       let date = readingState.lastReadDate(forKey: comic.readingKey)

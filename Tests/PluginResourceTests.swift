@@ -4,6 +4,47 @@ import Swifter
 
 @MainActor
 final class CompletedDownloadOpeningTests: XCTestCase {
+    private actor MirrorFixture: FileTransferring {
+        var attempts = 0
+        func perform(from url: URL, title: String, destinationFolder: URL, referrer: URL?,
+                     onProgress: @escaping @Sendable (Double?) -> Void) async throws -> URL {
+            attempts += 1
+            if attempts == 1 { throw URLError(.cannotConnectToHost) }
+            let file = destinationFolder.appendingPathComponent("fixture.pdf")
+            try Data("%PDF-".utf8).write(to: file)
+            return file
+        }
+    }
+
+    func testQueueRetriesNextMirrorAndPersistsOnlySuccess() async throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        var rescans = 0
+        let services = DownloadManager.Services(
+            offline: OfflineComicStore(directory: root.appendingPathComponent("offline")),
+            destination: DownloadDestinationStore(defaults: defaults),
+            libraryFolder: { _ in root }, rescan: { rescans += 1 }, removed: { _, _ in },
+            notify: { _ in }, resources: { _ in [] },
+            mirrors: { _ in ["https://one.example/book", "https://two.example/book"] })
+        let transfers = MirrorFixture()
+        let queue = DownloadManager(defaults: defaults, services: services, transfers: transfers)
+        let book = item()
+        queue.download(book)
+        for _ in 0..<200 where queue.activeCount > 0 { try await Task.sleep(for: .milliseconds(5)) }
+        let attempts = await transfers.attempts
+        XCTAssertEqual(attempts, 2)
+        XCTAssertEqual(rescans, 1)
+        XCTAssertEqual(queue.status(forItem: book.id), .done)
+        let restarted = DownloadManager(defaults: defaults, services: services, transfers: transfers)
+        XCTAssertEqual(restarted.downloadedURL(for: book, libraryComics: [])?.lastPathComponent, "fixture.pdf")
+    }
+
     func testRouterUsesInjectedDownloadRecords() throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
@@ -150,6 +191,28 @@ final class OfflineComicStoreTests: XCTestCase {
     private func resources(_ count: Int) -> [PluginResourceRequest] {
         (0..<count).map { PluginResourceRequest(url: URL(string: "https://offline.example/page/\($0).png")!,
             referrer: URL(string: "https://offline.example/issue"), useBrowserCookies: true, pluginID: "fixture") }
+    }
+
+    func testPluginOpensThroughInjectedOfflineStoreAndHistory() async throws {
+        let directory = root()
+        let store = OfflineComicStore(directory: directory.appendingPathComponent("offline"))
+        let history = RemoteReadingHistory(fileURL: directory.appendingPathComponent("history.json"))
+        let model = AppModel(offlineStore: store, remoteHistory: history)
+        let issue = comic(), image = png
+        defer {
+            model.cleanupTempDirs()
+            try? FileManager.default.removeItem(at: CentralStore.stateURL(for: issue.readingKey))
+            try? FileManager.default.removeItem(at: directory)
+        }
+        try await store.download(issue, resources: resources(2), fetch: { _ in image })
+        let router = AppRouter(model: model, library: LibraryModel(remoteHistory: history, offlineStore: store, rootFolders: []))
+        try await PluginComicOpener.open(issue, router: router, startIndex: 1)
+        XCTAssertEqual(router.route, .reader)
+        XCTAssertEqual(model.index, 1)
+        XCTAssertEqual(model.items.count, 2)
+        XCTAssertEqual(history.issues.first?.readingKey, issue.readingKey)
+        for _ in 0..<200 where model.isLoadingPage { try await Task.sleep(for: .milliseconds(5)) }
+        XCTAssertNotNil(model.current)
     }
 
     func testQueueUsesInjectedOfflineStoreAndRemovalEffects() async throws {
@@ -419,7 +482,7 @@ final class DownloadRecoveryTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let progress = expectation(description: "Intermediate percentage delivered")
         progress.assertForOverFulfill = false
-        _ = try await DownloadManager.perform(from: URL(string: "http://127.0.0.1:\(try server.port())/progress")!,
+        _ = try await FileDownloadService().perform(from: URL(string: "http://127.0.0.1:\(try server.port())/progress")!,
             title: "Progress", destinationFolder: folder, referrer: nil, onProgress: { fraction in
                 if let fraction, fraction > 0, fraction < 1 { progress.fulfill() }
             })
@@ -428,7 +491,7 @@ final class DownloadRecoveryTests: XCTestCase {
         let started = expectation(description: "Transfer running before cancellation")
         started.assertForOverFulfill = false
         let transfer = Task {
-            try await DownloadManager.perform(from: URL(string: "http://127.0.0.1:\(try server.port())/progress")!,
+            try await FileDownloadService().perform(from: URL(string: "http://127.0.0.1:\(try server.port())/progress")!,
                 title: "Cancelled", destinationFolder: folder, referrer: nil, onProgress: { fraction in
                     if let fraction, fraction > 0, fraction < 1 { started.fulfill() }
                 })
@@ -457,7 +520,7 @@ final class DownloadRecoveryTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         do {
-            _ = try await DownloadManager.perform(from: URL(string: "http://127.0.0.1:\(try server.port())/truncated")!,
+            _ = try await FileDownloadService().perform(from: URL(string: "http://127.0.0.1:\(try server.port())/truncated")!,
                 title: "Interrupted", destinationFolder: folder, referrer: nil, onProgress: { _ in })
             XCTFail("A truncated transfer must fail")
         } catch { }
@@ -486,12 +549,12 @@ final class DownloadRecoveryTests: XCTestCase {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
-        let saved = try await DownloadManager.perform(from: URL(string: base + "/book")!, title: "Small", destinationFolder: folder, referrer: nil, onProgress: { _ in })
+        let saved = try await FileDownloadService().perform(from: URL(string: base + "/book")!, title: "Small", destinationFolder: folder, referrer: nil, onProgress: { _ in })
         XCTAssertEqual(saved.pathExtension, "pdf")
         XCTAssertEqual(try Data(contentsOf: saved), pdf)
         for path in ["/gate", "/denied"] {
             do {
-                _ = try await DownloadManager.perform(from: URL(string: base + path)!, title: "Bad", destinationFolder: folder, referrer: nil, onProgress: { _ in })
+                _ = try await FileDownloadService().perform(from: URL(string: base + path)!, title: "Bad", destinationFolder: folder, referrer: nil, onProgress: { _ in })
                 XCTFail("Gate must not be saved")
             } catch let error as DownloadValidationError { XCTAssertTrue(error.needsBrowser) }
         }

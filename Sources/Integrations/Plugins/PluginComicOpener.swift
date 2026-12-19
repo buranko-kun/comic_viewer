@@ -8,9 +8,7 @@ enum PluginComicOpener {
                      startIndex: Int? = nil) async throws {
         if openDownloaded(comic, router: router, origin: origin, startIndex: startIndex) { return }
         guard let url = comic.pageURL else { return }
-        if comic.canRead, let offline = OfflineComicStore.shared.entry(for: comic) {
-            let readingComic = OfflineComicStore.shared.readingComic(for: offline)
-            RemoteReadingHistory.shared.record(readingComic)
+        if comic.canRead, let readingComic = router.offlineComic(for: comic) {
             router.openComic(readingComic, origin: origin, startIndex: startIndex)
             return
         }
@@ -31,8 +29,7 @@ enum PluginComicOpener {
                                      coverURL: plugin.capabilities?.contains("first-page-covers") == true ? pages.first : (comic.coverRequest.map { PluginResourceRegistry.shared.boundURL(for: $0) } ?? pages.first), pageCount: pages.count,
                                      progress: nil, chapterCount: 0, metaTitle: comic.title,
                                      tooltip: comic.description, remotePages: pages, onlineIdentity: comic.onlineIdentity)
-            RemoteReadingHistory.shared.record(readingComic)
-            router.openComic(readingComic, origin: origin, startIndex: startIndex)
+            router.openStreamedIssue(readingComic, origin: origin, startIndex: startIndex)
         } else { NSWorkspace.shared.open(url) }
     }
 

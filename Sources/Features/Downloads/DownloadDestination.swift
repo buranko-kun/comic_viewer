@@ -15,8 +15,11 @@ final class DownloadDestinationStore {
 
     private(set) var customFolder: URL?
 
-    init() {
-        if let path = UserDefaults.standard.string(forKey: Self.defaultsKey), !path.isEmpty {
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let path = defaults.string(forKey: Self.defaultsKey), !path.isEmpty {
             customFolder = URL(fileURLWithPath: path, isDirectory: true)
         }
     }
@@ -43,12 +46,12 @@ final class DownloadDestinationStore {
         let folder = url.standardizedFileURL
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         customFolder = folder
-        UserDefaults.standard.set(folder.path, forKey: Self.defaultsKey)
+        defaults.set(folder.path, forKey: Self.defaultsKey)
     }
 
     func resetToAutomatic() {
         customFolder = nil
-        UserDefaults.standard.removeObject(forKey: Self.defaultsKey)
+        defaults.removeObject(forKey: Self.defaultsKey)
     }
 
     func openInFinder(library: LibraryModel) {
