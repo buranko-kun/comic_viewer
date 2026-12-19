@@ -632,7 +632,9 @@ final class NavigationLayoutTests: XCTestCase {
                 }.background(Color.black)
             }
             .defaultAppStorage(defaults)
-            .environment(AppRouter()).environment(\.colorScheme, .dark)
+            .environment(AppRouter())
+            .appEnvironment(.shared)
+            .environment(\.colorScheme, .dark)
             .frame(width: width, height: 500)
             .coordinateSpace(name: "shell")
             let host = NSHostingView(rootView: content)
@@ -1031,7 +1033,8 @@ final class ReaderNumberShortcutUITests: XCTestCase {
         window.isReleasedWhenClosed = false
         window.title = "Numbered navigation test"
         window.contentView = NSHostingView(rootView: ContentView().environment(model).environment(router)
-            .environment(LibraryModel(rootFolders: [])))
+            .environment(LibraryModel(rootFolders: []))
+            .appEnvironment(.shared))
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(window.contentView)
