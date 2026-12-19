@@ -104,8 +104,8 @@ struct CatalogSearchIndex: Sendable {
     enum Mode: Sendable { case browse, unified }
     private struct Row: Sendable {
         let title: String
-        let series: String?
         let asciiTitle: Bool
+        let series: String?
         let titleLength: Int
         let ordinal: Int
     }
