@@ -166,7 +166,7 @@ final class ReaderSession {
             }
         }
 
-        guard navigation.goTo(index: min(max(start, 0), items.count - 1)) else { return }
+        guard navigation.goTo(index: ReadingPosition.clamped(start, count: items.count)) else { return }
         scheduleSaveState()
         reload()
     }

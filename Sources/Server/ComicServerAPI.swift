@@ -214,7 +214,7 @@ enum ServerProgress {
     static func commit(key: String, index: Int, count: Int, lastPage: String,
                        seconds: Double, visited: Int, clientID: String?, sequence: Int64?,
                        directory: URL = CentralStore.stateDir) throws -> Bool {
-        guard count > 0, (0..<count).contains(index), seconds.isFinite else {
+        guard ReadingPosition.canSave(index: index, count: count, seconds: seconds) else {
             throw CocoaError(.coderInvalidValue)
         }
         if directory == CentralStore.stateDir, AppModel.shared.currentComicKey == key {
@@ -231,7 +231,7 @@ enum ServerProgress {
             state.progressVersions = versions
         }
         let qualified = state.readingQualified ?? (state.lastPage != nil)
-        let reading = seconds >= 30 || (seconds >= 10 && visited >= 3)
+        let reading = ReadingActivity.qualifies(seconds: seconds, visited: visited)
         state.lastPage = lastPage
         state.lastIndex = index
         state.pageCount = count
@@ -380,7 +380,7 @@ final class OnlineServerLibrary {
         let (comic, pages) = try await resources(id)
         var result: [String: Any] = ["count": pages.count]
         if comic.pageURL != nil, let state = CentralStore.loadState(forKey: comic.readingKey), let index = state.lastIndex {
-            result["progress"] = ["index": max(0, min(index, pages.count - 1)), "count": pages.count]
+            result["progress"] = ["index": ReadingPosition.clamped(index, count: pages.count), "count": pages.count]
         }
         return result
     }

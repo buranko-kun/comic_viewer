@@ -25,18 +25,16 @@ final class ReaderStateStore {
     private var legacyStateURLs: [URL] = []
     private var saveTask: Task<Void, Never>?
     private var pendingState: ComicState?
-    private var activeSeconds: TimeInterval = 0
-    private var visitedPages: Set<Int> = []
+    private var activity = ReadingActivity()
     private var previousReadAt: Date?
     private var previouslyQualified = false
 
     func recordActivity(seconds: TimeInterval, page: Int) {
-        activeSeconds += max(0, min(seconds, 1))
-        visitedPages.insert(page)
+        activity.record(seconds: seconds, page: page)
     }
 
     var qualifiesAsReading: Bool {
-        activeSeconds >= 30 || (activeSeconds >= 10 && visitedPages.count >= 3)
+        activity.qualifies
     }
 
     /// Flush the previous comic before switching destinations, so rapid navigation is not lost.
@@ -45,8 +43,7 @@ final class ReaderStateStore {
         self.comicKey = comicKey
         stateURL = comicKey.map { files.url(for: $0) }
         self.legacyStateURLs = legacyStateURLs
-        activeSeconds = 0
-        visitedPages = []
+        activity = ReadingActivity()
         let previous = load().state
         previousReadAt = previous?.lastReadAt
         if previous?.readingQualified == nil, let stateURL {
@@ -157,8 +154,7 @@ final class ReaderStateStore {
     func resetReading(_ input: ComicState) {
         cancelScheduledSave()
         pendingState = nil
-        activeSeconds = 0
-        visitedPages = []
+        activity = ReadingActivity()
         previousReadAt = nil
         previouslyQualified = false
         var state = input

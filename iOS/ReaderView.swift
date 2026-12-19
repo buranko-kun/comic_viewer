@@ -14,8 +14,7 @@ struct ReaderView: View {
     @State private var error: String?
     @State private var controlsVisible = true
     @State private var saveTask: Task<Void, Never>?
-    @State private var readingSeconds: Double = 0
-    @State private var visitedPages = Set<Int>()
+    @State private var activity = ReadingActivity()
     @State private var visibleImages = Set<Int>()
     @State private var scrollingImages = Set<Int>()
     @AppStorage("reader.continuousScrolling") private var continuousScrolling = false
@@ -89,7 +88,7 @@ struct ReaderView: View {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
                 if loaded, scenePhase == .active, (continuousScrolling ? scrollingImages : visibleImages).contains(index) {
-                    readingSeconds += 1; visitedPages.insert(index)
+                    activity.record(seconds: 1, page: index)
                 }
             }
         }
@@ -136,7 +135,8 @@ struct ReaderView: View {
             let info = try await client.pages(comicId: comic.id)
             guard !Task.isCancelled else { return }
             count = max(0, info.count)
-            index = max(0, min(connection.resumeIndex(comicID: comic.id, fallback: info.progress?.index ?? 0), max(0, count - 1)))
+            let resume = connection.resumeIndex(comicID: comic.id, fallback: info.progress?.index ?? 0)
+            index = ReadingPosition.clamped(resume, count: count)
             lastObservedIndex = index
             loaded = true
         } catch {
@@ -148,7 +148,7 @@ struct ReaderView: View {
     private func scheduleSave() {
         saveTask?.cancel()
         guard count > 0 else { return }
-        connection.queueProgress(comicID: comic.id, index: index, count: count, seconds: readingSeconds, visited: visitedPages.count)
+        connection.queueProgress(comicID: comic.id, index: index, count: count, seconds: activity.seconds, visited: activity.distinctPages)
         saveTask = Task {
             do { try await Task.sleep(for: .seconds(0.6)) } catch { return }
             connection.retryPendingProgress()
@@ -158,7 +158,7 @@ struct ReaderView: View {
     private func flushProgress() {
         saveTask?.cancel()
         guard loaded, count > 0 else { return }
-        connection.queueProgress(comicID: comic.id, index: index, count: count, seconds: readingSeconds, visited: visitedPages.count)
+        connection.queueProgress(comicID: comic.id, index: index, count: count, seconds: activity.seconds, visited: activity.distinctPages)
         connection.retryPendingProgress()
     }
 }

@@ -187,7 +187,7 @@ final class ServerConnection {
 
     func rememberProgress(comicId: String, index: Int, count: Int) {
         guard count > 0 else { return }
-        readingProgress[comicId] = Progress(index: min(max(0, index), count - 1), count: count)
+        readingProgress[comicId] = Progress(index: ReadingPosition.clamped(index, count: count), count: count)
     }
 
     /// A deliberate refresh makes the Mac's latest state authoritative again.
@@ -231,7 +231,7 @@ final class ServerConnection {
     }
 
     func queueProgress(comicID: String, index: Int, count: Int, seconds: Double, visited: Int) {
-        guard let server = serverIdentifier, count > 0, (0..<count).contains(index), seconds.isFinite else { return }
+        guard let server = serverIdentifier, ReadingPosition.canSave(index: index, count: count, seconds: seconds) else { return }
         rememberProgress(comicId: comicID, index: index, count: count)
         progressSequence += 1
         let row = PendingReadingProgress(server: server, comicID: comicID, index: index, count: count,
