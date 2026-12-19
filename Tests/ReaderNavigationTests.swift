@@ -3,6 +3,44 @@ import SwiftUI
 
 @testable import ComicViewer
 
+final class NavigationSessionTests: XCTestCase {
+    private func screen(_ index: Int) -> NavigationSnapshot {
+        NavigationSnapshot(route: .local, path: [], comic: nil, comicOrigin: .home,
+                           collection: nil, smartCollection: nil, localQuery: String(index), collectionQuery: "")
+    }
+
+    func testHistoryBoundsAndBranching() {
+        var history = NavigationHistory()
+        for index in 0...50 { history.record(screen(index)) }
+        history.record(screen(50))
+        XCTAssertEqual(history.back.count, 50)
+        XCTAssertEqual(history.back.first, screen(1))
+        XCTAssertEqual(history.goBack(from: screen(51)), screen(50))
+        XCTAssertEqual(history.goForward(from: screen(50)), screen(51))
+        XCTAssertEqual(history.goBack(from: screen(51)), screen(50))
+        history.record(screen(50))
+        XCTAssertTrue(history.forward.isEmpty)
+    }
+
+    func testLegacySnapshotAndArchiveRoundTrip() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set(try JSONEncoder().encode(screen(2)), forKey: "navigation.lastView")
+        let legacy = try XCTUnwrap(NavigationArchive.load(from: defaults))
+        XCTAssertEqual(legacy.current, screen(2))
+        XCTAssertTrue(legacy.back.isEmpty)
+        XCTAssertTrue(legacy.forward.isEmpty)
+        NavigationArchive(current: legacy.current, local: screen(0), back: [screen(1)],
+                          forward: [screen(3)]).save(to: defaults)
+        let saved = try XCTUnwrap(NavigationArchive.load(from: defaults))
+        XCTAssertEqual(saved.current, screen(2))
+        XCTAssertEqual(saved.local, screen(0))
+        XCTAssertEqual(saved.back, [screen(1)])
+        XCTAssertEqual(saved.forward, [screen(3)])
+    }
+}
+
 final class ReadingListTests: XCTestCase {
     func testChapterThumbnailUsesSelectedPageAndKeepsCompactCachedImage() async throws {
         guard ArchiveExtractor.sevenz != nil else { throw XCTSkip("Archive listing requires 7-Zip") }

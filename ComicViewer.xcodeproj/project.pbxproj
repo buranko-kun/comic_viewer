@@ -30,6 +30,12 @@
 		1AA4719AAE201183A40D269D /* SourcePluginSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC41B448DB2D11FDE6F54A36 /* SourcePluginSession.swift */; };
 		1BF0CD49E65758E02294F25E /* SmartCollectionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1751CCD02397455AEACCC32B /* SmartCollectionsTests.swift */; };
 		1CDE4857731E0FDAFB52B83B /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB89C5C66AADE3856FFE5C7B /* RootView.swift */; };
+		6305A5069337A6FDE13AED16 /* NavigationHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */; };
+		4CF928E9F8DEC2A6966B3CD1 /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 173297491365C9F331E2C55E /* AppRouter.swift */; };
+		73DEED33305AE80CC0AECDA0 /* NavigationSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82503F9606D80A092CAFCB89 /* NavigationSession.swift */; };
+		5FCCC99DC8567BA464DBA5AE /* AppNavigationShell.swift in Sources */ = {isa = PBXBuildFile; fileRef = 644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */; };
+		B9A58D213556E0066D466038 /* AppOverlays.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2917589923E5BEF235CD0C9A /* AppOverlays.swift */; };
+		A411D263747945D238BF55E7 /* VerticalScrollPositionMemory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7142C9BACC150436548271C6 /* VerticalScrollPositionMemory.swift */; };
 		1D779E8335B7E23C1F808E5D /* ContinuousReaderLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2DF5DF8883939B1E8F24299A /* ContinuousReaderLayoutTests.swift */; };
 		1F63C08531803C2EBAFE3A6C /* SnapshotMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 203DCE3E3A2F85EAA787E19E /* SnapshotMode.swift */; };
 		211B509DFE1581D9FEEBE2B6 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C006D7867F2D5A966B67F432 /* AppModel.swift */; };
@@ -348,6 +354,12 @@
 		E972DBD815E711F95EF73482 /* SourceOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceOpener.swift; sourceTree = "<group>"; };
 		EB3C76DF5A7DD0FE5BBABBA2 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
 		EB89C5C66AADE3856FFE5C7B /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationHistory.swift; sourceTree = "<group>"; };
+		173297491365C9F331E2C55E /* AppRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouter.swift; sourceTree = "<group>"; };
+		82503F9606D80A092CAFCB89 /* NavigationSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationSession.swift; sourceTree = "<group>"; };
+		644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppNavigationShell.swift; sourceTree = "<group>"; };
+		2917589923E5BEF235CD0C9A /* AppOverlays.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppOverlays.swift; sourceTree = "<group>"; };
+		7142C9BACC150436548271C6 /* VerticalScrollPositionMemory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VerticalScrollPositionMemory.swift; sourceTree = "<group>"; };
 		F0C981AC1361A931F76EC595 /* PageIndex.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PageIndex.swift; sourceTree = "<group>"; };
 		F252F64B174548AA23A8EAE5 /* TorrentCreatorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TorrentCreatorTests.swift; sourceTree = "<group>"; };
 		F45511AEF435A2C8B52980E6 /* library-response.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "library-response.json"; sourceTree = "<group>"; };
@@ -480,6 +492,12 @@
 				46992F828867F1651FF40F3B /* RemotePrefetchScheduler.swift */,
 				CCC098F384001F7327E913FE /* RemoteReadingHistory.swift */,
 				EB89C5C66AADE3856FFE5C7B /* RootView.swift */,
+				67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */,
+				173297491365C9F331E2C55E /* AppRouter.swift */,
+				82503F9606D80A092CAFCB89 /* NavigationSession.swift */,
+				644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */,
+				2917589923E5BEF235CD0C9A /* AppOverlays.swift */,
+				7142C9BACC150436548271C6 /* VerticalScrollPositionMemory.swift */,
 				36EDC42A31C9B845759A3C95 /* RotatingImageView.swift */,
 				0A040DAE320F6DEF03BED100 /* SeriesMapper.swift */,
 				5C7A4A9F1BFC118EC00C8920 /* SeriesScrubber.swift */,
@@ -879,6 +897,12 @@
 				964B2322C747FAE7C9BD9F66 /* RemotePrefetchScheduler.swift in Sources */,
 				EF1D005639C014BA53F491C4 /* RemoteReadingHistory.swift in Sources */,
 				1CDE4857731E0FDAFB52B83B /* RootView.swift in Sources */,
+				6305A5069337A6FDE13AED16 /* NavigationHistory.swift in Sources */,
+				4CF928E9F8DEC2A6966B3CD1 /* AppRouter.swift in Sources */,
+				73DEED33305AE80CC0AECDA0 /* NavigationSession.swift in Sources */,
+				5FCCC99DC8567BA464DBA5AE /* AppNavigationShell.swift in Sources */,
+				B9A58D213556E0066D466038 /* AppOverlays.swift in Sources */,
+				A411D263747945D238BF55E7 /* VerticalScrollPositionMemory.swift in Sources */,
 				C3BC5D2064F131DEF7E2CD60 /* RotatingImageView.swift in Sources */,
 				5FD68C33D369B956C0A59B19 /* SeriesMapper.swift in Sources */,
 				D20AAFE3848D4196563E154B /* SeriesScrubber.swift in Sources */,
