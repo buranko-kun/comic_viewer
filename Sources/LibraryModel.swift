@@ -87,7 +87,7 @@ final class LibraryModel {
 
     func applyReadingState(comicKey: String, chapterCount: Int? = nil) {
         if let index = position(forReadingKey: comicKey) {
-            let updated = comics[index].withReadingState(CentralStore.loadState(forKey: comicKey), chapterCount: chapterCount)
+            let updated = comics[index].withReadingState(readingState.load(forKey: comicKey), chapterCount: chapterCount)
             if comics[index] != updated {
                 let prepared = directoryIndex?.updating(updated)
                 comics[index] = updated
@@ -106,13 +106,13 @@ final class LibraryModel {
 
     func setCustomCover(_ filename: String?, for folder: URL) throws {
         let key = CentralStore.key(for: folder)
-        let destination = CentralStore.stateURL(for: key)
+        let destination = readingState.url(for: key)
         let previousDate = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.modificationDate] as? Date
-        var state = CentralStore.loadState(forKey: key) ?? ComicState()
+        var state = readingState.load(forKey: key) ?? ComicState()
         if state.readingQualified == nil, state.lastPage == nil { state.readingQualified = false }
         state.path = key
         state.customCover = filename
-        try JSONEncoder().encode(state).write(to: destination, options: .atomic)
+        try readingState.save(state, forKey: key)
         if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: destination.path) }
         coverRevision &+= 1
     }
@@ -121,11 +121,20 @@ final class LibraryModel {
     var persistsLibraryConfiguration: Bool { persistsConfiguration }
     let locationIndexURL: URL?
     let relocationCollections: CollectionStore?
+    private let readingState: LibraryReadingState
+    private let flushReader: @MainActor (String?) -> Void
     private let remoteHistory: RemoteReadingHistory
     private let offlineStore: OfflineComicStore
     var offlineComics: [Comic] { offlineStore.comics }
 
-    init(remoteHistory: RemoteReadingHistory = .shared, offlineStore: OfflineComicStore? = nil, rootFolders: [URL]? = nil, initialComics: [Comic] = [], locationIndexURL: URL? = nil, collectionStore: CollectionStore? = nil) {
+    init(remoteHistory: RemoteReadingHistory = .shared, offlineStore: OfflineComicStore? = nil, rootFolders: [URL]? = nil, initialComics: [Comic] = [], locationIndexURL: URL? = nil, collectionStore: CollectionStore? = nil,
+         readingState: LibraryReadingState = LibraryReadingState(),
+         flushReader: @escaping @MainActor (String?) -> Void = { key in
+             let reader = AppModel.shared
+             if key == nil || reader.currentComicKey == key { reader.flushCurrentState() }
+         }) {
+        self.flushReader = flushReader
+        self.readingState = readingState
         self.remoteHistory = remoteHistory
         self.offlineStore = offlineStore ?? .shared
         persistsConfiguration = rootFolders == nil
@@ -346,21 +355,8 @@ final class LibraryModel {
 
     private func clearReadingState(_ comic: Comic, removingChapters: Bool) {
         let key = comic.readingKey
-        if AppModel.shared.currentComicKey == key { AppModel.shared.flushCurrentState() }
-        let stateURL = CentralStore.stateURL(for: key)
-        if removingChapters, CentralStore.loadState(forKey: key)?.horizontalFormat == nil {
-            try? FileManager.default.removeItem(at: stateURL)
-        } else if var state = CentralStore.loadState(forKey: key) {
-            if removingChapters { state.chapters = []; state.chapterNames = [:] }
-            state.lastPage = nil
-            state.lastIndex = nil
-            state.pageCount = nil
-            state.lastReadAt = nil
-            state.readingQualified = false
-            if let data = try? JSONEncoder().encode(state) {
-                try? data.write(to: stateURL, options: .atomic)
-            }
-        }
+        flushReader(key)
+        try? readingState.reset(key, removingChapters: removingChapters)
         if comic.isRemote { remoteHistory.remove(comic) }
         ReadingStateRevision.shared.changed()
     }
@@ -377,7 +373,7 @@ final class LibraryModel {
             hidden.insert(comic.url.standardizedFileURL.path)
             CentralStore.saveHiddenPaths(hidden)
         }
-        try? FileManager.default.removeItem(at: CentralStore.stateURL(for: comic.readingKey))
+        try? FileManager.default.removeItem(at: readingState.url(for: comic.readingKey))
         scan()
         return true
     }
@@ -395,7 +391,7 @@ final class LibraryModel {
         let removedIDs = Set(removed.map(\.id))
         comics.removeAll { removedIDs.contains($0.id) }
         for comic in removed {
-            try? FileManager.default.removeItem(at: CentralStore.stateURL(for: comic.readingKey))
+            try? FileManager.default.removeItem(at: readingState.url(for: comic.readingKey))
         }
         if !removed.isEmpty { scan() }
     }
@@ -518,7 +514,7 @@ final class LibraryModel {
         // Streamed remote issues aren't scanned into `comics`; fold in the generic remote reading history.
         let remote = remoteHistory.continueComics()
         return uniqueComics(started + remote)
-            .map { ($0, CentralStore.lastReadDate(forKey: $0.readingKey) ?? .distantPast) }
+            .map { ($0, readingState.lastReadDate(forKey: $0.readingKey) ?? .distantPast) }
             .sorted { $0.1 > $1.1 }
             .prefix(15)
             .map(\.0)
@@ -530,7 +526,7 @@ final class LibraryModel {
         uniqueComics(comics + remoteHistory.recentlyReadComics())
             .compactMap { comic -> (Comic, Date)? in
                 guard comic.progress != nil,
-                      let date = CentralStore.lastReadDate(forKey: comic.readingKey)
+                      let date = readingState.lastReadDate(forKey: comic.readingKey)
                 else { return nil }
                 return (comic, date)
             }
@@ -549,11 +545,12 @@ final class LibraryModel {
     func scan() {
         guard !isScanning else { scanAgain = true; return }
         isScanning = true
-        if persistsConfiguration { AppModel.shared.flushCurrentState() }
+        if persistsConfiguration { flushReader(nil) }
         let roots = folders
         let indexURL = locationIndexURL
+        let scanner = LibraryScanner(readingState: readingState)
         Task {
-            let tracked = await Task.detached { Self.scanTrackedLibrary(roots, indexURL: indexURL) }.value
+            let tracked = await Task.detached { scanner.scanTrackedLibrary(roots, indexURL: indexURL) }.value
             var snapshot = tracked.snapshot
             var relocationSucceeded = tracked.errors.isEmpty
             for move in tracked.moves {
@@ -575,7 +572,7 @@ final class LibraryModel {
                 // The old state backups are now removed. A new file occupying an old path must
                 // not display the renamed original's progress while this scan is published.
                 let currentRoots = self.folders
-                snapshot = await Task.detached { Self.scanLibrary(currentRoots) }.value
+                snapshot = await Task.detached { scanner.scanLibrary(currentRoots) }.value
             }
             let all = snapshot.comics
             let found = self.hidden.isEmpty ? all
@@ -597,236 +594,22 @@ final class LibraryModel {
                 self.scanAgain = false
                 self.scan()
             }
-            if self.persistsConfiguration { CollectionStore.shared.reconcile(libraryComics: found) }   // replace downloaded online items
+            if self.persistsConfiguration { self.relocationCollections?.reconcile(libraryComics: found) }   // replace downloaded online items
             // Visible cards request their own covers. A scan must not extract every archive.
         }
     }
 
-    private struct TrackedScan {
-        let snapshot: (comics: [Comic], children: [String: [URL]])
-        let index: LibraryLocationIndex
-        let moves: [LibraryLocationMove]
-        let state: LibraryStateRelocation
-        let errors: [String]
-    }
-
-    nonisolated private static func scanTrackedLibrary(_ roots: [URL], indexURL: URL?) -> TrackedScan {
-        guard indexURL != nil else { return TrackedScan(snapshot: scanLibrary(roots), index: .init(), moves: [], state: .init(), errors: []) }
-        var index = LibraryLocationIndex.load(indexURL)
-        let previous = Dictionary(grouping: index.locations.keys, by: { index.locations[$0]!.identity })
-        let resolvedRoots = roots.map { index.resolvedRoot($0) }
-        let rootPaths = Set(resolvedRoots.map { $0.standardizedFileURL.path })
-        var moves: [LibraryLocationMove] = []
-        var state = LibraryStateRelocation()
-        var errors: [String] = []
-        var observed: [URL] = []
-        let firstSnapshot = scanLibrary(resolvedRoots) { url in
-            guard let identity = LibraryLocationIndex.identity(url) else { return }
-            if let candidates = previous[identity], candidates.count == 1 {
-                let original = candidates[0]
-                let oldPath = moves.reduce(original) { path, move in
-                    relocatedPath(path, from: move.source.path, to: move.destination.path) ?? path
-                }
-                if oldPath != url.standardizedFileURL.path && LibraryLocationIndex.identity(URL(fileURLWithPath: oldPath)) != identity {
-                    let old = URL(fileURLWithPath: oldPath)
-                    do {
-                        let staged = try LibraryStateRelocation.stage(from: old, to: url, knownPaths: Array(index.locations.keys))
-                        do { _ = try LibraryStateRelocation.moveSidecar(from: old, to: url) }
-                        catch { staged.rollback(); throw error }
-                        state.files += staged.files
-                        moves.append(LibraryLocationMove(source: old, destination: url))
-                        index.remap(from: old, to: url)
-                    } catch { errors.append(error.localizedDescription); return }
-                }
-            }
-            observed.append(url)
-        }
-        for url in observed { index.register(url, root: rootPaths.contains(url.standardizedFileURL.path)) }
-        return TrackedScan(snapshot: firstSnapshot, index: index, moves: moves, state: state, errors: errors)
-    }
-
-    private static func byTitle(_ a: Comic, _ b: Comic) -> Bool {
-        a.title.localizedStandardCompare(b.title) == .orderedAscending
-    }
-
     /// Walk each root, emitting a Comic for every folder that directly holds images and for
     /// every archive file. `nonisolated` so it can run off the main actor.
-    nonisolated static func scanRoots(_ roots: [URL]) -> [Comic] { scanLibrary(roots).comics }
-
-    nonisolated private static func scanLibrary(_ roots: [URL], onLocation: (URL) -> Void = { _ in }) -> (comics: [Comic], children: [String: [URL]]) {
-        var children: [String: [URL]] = [:]
-        var out: [Comic] = []
-        var seen = Set<String>()
-        for root in roots {
-            let scanned = scanRoot(root, onLocation: onLocation) { directory, subdirs in children[directory.standardizedFileURL.path] = subdirs }
-            for comic in scanned where seen.insert(comic.url.path).inserted {
-                out.append(comic)
-            }
-        }
-        return (out, children)
+    nonisolated static func scanRoots(_ roots: [URL]) -> [Comic] {
+        LibraryScanner(readingState: LibraryReadingState()).scanLibrary(roots).comics
     }
 
-    private nonisolated static func scanRoot(_ root: URL, onLocation: (URL) -> Void, onDirectory: (URL, [URL]) -> Void) -> [Comic] {
-        let fm = FileManager.default
-        let rootDepth = root.standardizedFileURL.pathComponents.count
-        var comics: [Comic] = []
-
-        func series(for url: URL) -> String {
-            let comps = url.standardizedFileURL.pathComponents
-            return comps.count > rootDepth ? comps[rootDepth] : root.lastPathComponent
-        }
-
-        func walk(_ dir: URL) {
-            onLocation(dir)
-            let children = (try? fm.contentsOfDirectory(
-                at: dir, includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles])) ?? []
-            var subdirs: [URL] = []
-            var images: [URL] = []
-            for child in children {
-                if (try? child.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
-                    subdirs.append(child)
-                } else if SupportedTypes.isSupported(child) {
-                    images.append(child.standardizedFileURL)
-                } else if ArchiveExtractor.isArchive(child) {
-                    onLocation(child)
-                    comics.append(makeArchiveComic(child, series: series(for: child)))
-                } else if isWebComic(child) {
-                    onLocation(child)
-                    comics.append(makeRemoteComic(child, series: series(for: child)))
-                } else if isWebSeries(child) {
-                    onLocation(child)
-                    comics.append(contentsOf: makeSeriesComics(child))
-                }
-            }
-            onDirectory(dir, subdirs)
-            if !images.isEmpty {
-                comics.append(makeFolderComic(dir, images: images, series: series(for: dir)))
-            }
-            for sub in subdirs { walk(sub) }
-        }
-
-        walk(root.standardizedFileURL)
-        return comics
-    }
-
-    /// A `.webcomic.json` descriptor: `{ "title": "...", "pages": ["https://…", …] }`. Its pages
-    /// are remote image URLs streamed on demand — nothing but this tiny file lives on disk.
-    nonisolated static func isWebComic(_ url: URL) -> Bool {
-        url.lastPathComponent.lowercased().hasSuffix(".webcomic.json")
-    }
-
-    /// A `.webseries.json` descriptor → one comic per issue, pages auto-probed at read time.
-    nonisolated static func isWebSeries(_ url: URL) -> Bool {
-        url.lastPathComponent.lowercased().hasSuffix(".webseries.json")
-    }
-
-    /// Display name for a library folder/level: a web series' title from its descriptor, else the
-    /// cleaned folder name. Used by the toolbars so a series never shows its raw `.webseries.json`.
-    nonisolated static func displayName(for url: URL) -> String {
-        if isWebSeries(url), let t = WebComic.seriesTitle(url) { return t }
-        return TitleCleaner.clean(url.lastPathComponent)
-    }
-
-    private nonisolated static func makeSeriesComics(_ file: URL) -> [Comic] {
-        guard let loaded = WebComic.loadSeries(file) else { return [] }
-        return loaded.issues.map { issue in
-            // Synthetic per-issue URL (unique id + state key); never opened as a real file.
-            let url = file.appendingPathComponent(String(issue.number))
-            var progress: ComicProgress?
-            if let st = CentralStore.loadState(forKey: CentralStore.key(for: url)),
-               let li = st.lastIndex, let ct = st.pageCount, ct > 0 {
-                progress = ComicProgress(page: li + 1, count: ct)
-            }
-            // Fixed page count (`pagesPerIssue`) → generate the full list up front, no probing.
-            if let count = issue.fixedCount, count > 0 {
-                let pages = (1...count).compactMap { n in
-                    URL(string: issue.pageTemplate.replacingOccurrences(
-                        of: "{page}", with: String(format: "%0\(max(0, issue.pagePad))d", n)))
-                }
-                return Comic(url: url, series: loaded.series, isArchive: false, coverURL: issue.cover,
-                             pageCount: pages.count, progress: progress, chapterCount: 0,
-                             metaTitle: issue.title, tooltip: "Streamed from the web",
-                             remotePages: pages)
-            }
-            return Comic(url: url, series: loaded.series, isArchive: false, coverURL: issue.cover,
-                         pageCount: 0, progress: progress, chapterCount: 0,
-                         metaTitle: issue.title, tooltip: "Streamed from the web",
-                         remotePageTemplate: issue.pageTemplate, remotePagePad: issue.pagePad,
-                         remotePageHint: issue.pageHint)
-        }
-    }
-
-    private nonisolated static func makeRemoteComic(_ file: URL, series: String) -> Comic {
-        let loaded = WebComic.load(file)
-        let pages = loaded?.pages ?? []
-        let title = loaded?.title ?? file.lastPathComponent
-            .replacingOccurrences(of: ".webcomic.json", with: "", options: .caseInsensitive)
-        var progress: ComicProgress?
-        if let st = CentralStore.loadState(forKey: CentralStore.key(for: file)),
-           let li = st.lastIndex, let ct = st.pageCount, ct > 0 {
-            progress = ComicProgress(page: li + 1, count: ct)
-        }
-        return Comic(url: file, series: series, isArchive: false, coverURL: pages.first,
-                     pageCount: pages.count, progress: progress, chapterCount: 0,
-                     metaTitle: title, tooltip: "Streamed from the web", remotePages: pages)
-    }
-
-    private nonisolated static func makeFolderComic(_ dir: URL, images: [URL], series: String) -> Comic {
-        let sorted = FileScanner.sorted(images)
-        // Match chapter/resume keys by the relative path (mirrors `AppModel.pageKey`) so pages nested
-        // in a subfolder resolve; keep the bare filename too for legacy states saved by filename.
-        let present = Set(sorted.flatMap { [chapterKey($0, folder: dir), $0.lastPathComponent] })
-        let info = ComicInfo.load(fromFolder: dir)
-
-        var progress: ComicProgress?
-        var manual: Set<String> = []
-        if let st = CentralStore.loadState(forKey: CentralStore.key(for: dir)) {
-            if let lp = st.lastPage,
-               let idx = sorted.firstIndex(where: { chapterKey($0, folder: dir) == lp || $0.lastPathComponent == lp }) {
-                progress = ComicProgress(page: idx + 1, count: sorted.count)
-            }
-            manual = Set(st.chapters).intersection(present)
-        }
-        // Chapter count = manual chapters ∪ ComicInfo bookmarks that resolve to a page.
-        let bookmarkFiles = bookmarkFilenames(info, images: sorted)
-        let chapterCount = manual.union(bookmarkFiles.keys).count
-
-        return Comic(url: dir, series: series, isArchive: false, coverURL: sorted.first,
-                     pageCount: sorted.count, progress: progress, chapterCount: chapterCount,
-                     metaTitle: info?.displayTitle, tooltip: info?.tooltip)
-    }
-
-    private nonisolated static func makeArchiveComic(_ file: URL, series: String) -> Comic {
-        // Archives aren't extracted at scan time; the saved index/count (written while reading)
-        // gives real progress. Older states without it fall back to "opened" (page 0).
-        var progress: ComicProgress?
-        var chapterCount = 0
-        if let st = CentralStore.loadState(forKey: CentralStore.key(for: file)) {
-            if st.lastPage != nil {
-                if let idx = st.lastIndex, let count = st.pageCount, count > 0 {
-                    progress = ComicProgress(page: idx + 1, count: count)
-                } else {
-                    progress = ComicProgress(page: 0, count: 0)
-                }
-            }
-            // Manual chapters are saved centrally (by filename), so we can surface a count without
-            // extracting. Bookmarks embedded in the archive's ComicInfo.xml still need opening.
-            chapterCount = st.chapters.count
-        }
-        return Comic(url: file, series: series, isArchive: true, coverURL: nil,
-                     pageCount: 0, progress: progress, chapterCount: chapterCount,
-                     metaTitle: nil, tooltip: nil)
-    }
-
-    /// Map ComicInfo bookmarks to `filename → name` for pages that exist in `images`.
-    private nonisolated static func bookmarkFilenames(_ info: ComicInfo?, images: [URL]) -> [String: String] {
-        guard let info else { return [:] }
-        var out: [String: String] = [:]
-        for b in info.bookmarks where images.indices.contains(b.imageIndex) {
-            out[images[b.imageIndex].lastPathComponent] = b.name
-        }
-        return out
+    nonisolated static func isWebComic(_ url: URL) -> Bool { LibraryScanner.isWebComic(url) }
+    nonisolated static func isWebSeries(_ url: URL) -> Bool { LibraryScanner.isWebSeries(url) }
+    nonisolated static func displayName(for url: URL) -> String { LibraryScanner.displayName(for: url) }
+    nonisolated static func chapterKey(_ url: URL, folder: URL) -> String {
+        LibraryChapterKeys.chapterKey(url, folder: folder)
     }
 
     func readingListPages(of comic: Comic) async -> [URL] {
@@ -845,40 +628,30 @@ final class LibraryModel {
     /// chapter thumbnail grid works for CBZ/CBR too.
     func resolveChapters(of comic: Comic) async -> [ChapterRef] {
         if !comic.isArchive {
-            return Self.buildChapters(images: FileScanner.scan(comic.url), folder: comic.url,
+            return buildChapters(images: FileScanner.scan(comic.url), folder: comic.url,
                                       comicKey: comic.readingKey)
         }
         guard let dir = await extractedDir(for: comic.url) else { return [] }
-        return Self.buildChapters(images: FileScanner.scanRecursive(dir), folder: dir,
+        return buildChapters(images: FileScanner.scanRecursive(dir), folder: dir,
                                   comicKey: comic.readingKey)
     }
 
     /// The chapter refs for a folder comic (synchronous; archives return [] — use `resolveChapters`).
     func chapters(of comic: Comic) -> [ChapterRef] {
         guard !comic.isArchive else { return [] }
-        return Self.buildChapters(images: FileScanner.scan(comic.url), folder: comic.url,
+        return buildChapters(images: FileScanner.scan(comic.url), folder: comic.url,
                                   comicKey: comic.readingKey)
-    }
-
-    /// A page's chapter key: its path **relative to `folder`** (mirrors `AppModel.pageKey`), so a
-    /// page nested in a subfolder inside the archive/folder keys as `<sub>/<file>.jpg`, not just the
-    /// filename. Manual chapters are saved with this key, so matching must use it too.
-    nonisolated static func chapterKey(_ url: URL, folder: URL) -> String {
-        let base = folder.standardizedFileURL.path
-        let path = url.standardizedFileURL.path
-        let prefix = base.hasSuffix("/") ? base : base + "/"
-        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : url.lastPathComponent
     }
 
     /// Build ChapterRefs from a page list: pages that are manual chapters or ComicInfo bookmarks.
     /// Manual chapters carry their stored `key` (for rename/delete) and a user name (from
     /// `chapterNames`), falling back to the bookmark name / "Chapter N".
-    private nonisolated static func buildChapters(images: [URL], folder: URL, comicKey: String) -> [ChapterRef] {
+    private func buildChapters(images: [URL], folder: URL, comicKey: String) -> [ChapterRef] {
         guard !images.isEmpty else { return [] }
-        let state = CentralStore.loadState(forKey: comicKey)
+        let state = readingState.load(forKey: comicKey)
         let manual = Set(state?.chapters ?? [])
         let names = state?.chapterNames ?? [:]
-        let bookmarks = bookmarkFilenames(ComicInfo.load(fromFolder: folder), images: images)
+        let bookmarks = LibraryChapterKeys.bookmarkFilenames(ComicInfo.load(fromFolder: folder), images: images)
         guard !manual.isEmpty || !bookmarks.isEmpty else { return [] }
 
         var ordinal = 0
@@ -886,7 +659,7 @@ final class LibraryModel {
             let file = url.lastPathComponent
             // Match manual chapters by the relative key (new scheme) or the bare filename (legacy
             // states) — pages nested in a subfolder key as `<sub>/<file>`, not `<file>`.
-            let key = chapterKey(url, folder: folder)
+            let key = Self.chapterKey(url, folder: folder)
             let isManual = manual.contains(key) || manual.contains(file)
             guard isManual || bookmarks[file] != nil else { return nil }
             ordinal += 1
@@ -921,9 +694,7 @@ final class LibraryModel {
     }
 
     private nonisolated static func writeState(_ state: ComicState, comicKey: String) {
-        if let data = try? JSONEncoder().encode(state) {
-            try? data.write(to: CentralStore.stateURL(for: comicKey), options: .atomic)
-        }
+        try? LibraryReadingState().save(state, forKey: comicKey)
     }
 
     // MARK: - Archive sessions
@@ -946,137 +717,5 @@ enum AutoZipDiscovery {
         defaults.set(Array(paths).sorted(), forKey: key)
         guard let previous else { return [] }
         return urls.filter { !previous.contains($0.standardizedFileURL.path) }
-    }
-}
-
-/// Prepared once per discovered library: every directory lookup is a dictionary access. The
-/// builder walks path components once and sorts titles once, instead of regrouping the full
-/// library every time a previously unopened folder is visited.
-struct LibraryDirectoryIndex: Sendable {
-    struct Listing: Sendable {
-        var groups: [LibraryGroup]
-        var comics: [Comic]
-    }
-    var directories: [String: Listing]
-    var root: Listing
-    let positions: [String: Int]
-    let buildMilliseconds: Double
-
-    func entries(at directory: URL?) -> Listing {
-        guard let directory else { return root }
-        return directories[directory.standardizedFileURL.path] ?? Listing(groups: [], comics: [])
-    }
-    func updating(_ comic: Comic) -> Self {
-        var updated = self
-        let parent = comic.url.deletingLastPathComponent().standardizedFileURL.path
-        if let position = updated.directories[parent]?.comics.firstIndex(where: { $0.id == comic.id }) {
-            updated.directories[parent]?.comics[position] = comic
-        }
-        if let position = updated.root.comics.firstIndex(where: { $0.id == comic.id }) { updated.root.comics[position] = comic }
-        return updated
-    }
-    static func build(comics: [Comic], roots: [URL], children: [String: [URL]]) -> Self {
-        let started = ReaderPerformance.now()
-        final class Group {
-            let url: URL
-            var first: Comic?
-            var cover: URL?
-            var archive: URL?
-            var count = 0
-            var remoteOnly = true
-            init(_ url: URL) { self.url = URL(fileURLWithPath: url.path) }
-            func add(_ comic: Comic) {
-                if first == nil { first = comic }
-                if cover == nil { cover = comic.coverURL }
-                if archive == nil && comic.isArchive { archive = comic.url }
-                count += 1
-                remoteOnly = remoteOnly && comic.isRemote
-            }
-            var value: LibraryGroup { LibraryGroup(url: url, coverURL: cover, coverArchive: cover == nil ? archive : nil,
-                count: count, title: remoteOnly ? first?.series : nil) }
-        }
-        final class Bucket {
-            var comics: [Comic] = []
-            var groups: [String: Group] = [:]
-            enum Destination {
-                case direct, grouped(Group), outside
-            }
-            func group(for child: URL) -> Group {
-                let key = child.standardizedFileURL.path
-                if let existing = groups[key] { return existing }
-                let group = Group(child)
-                groups[key] = group
-                return group
-            }
-            func addEmpty(_ url: URL) {
-                let key = url.standardizedFileURL.path
-                guard groups[key] == nil, !comics.contains(where: { $0.url.standardizedFileURL.path == key }) else { return }
-                groups[key] = Group(url)
-            }
-            var listing: Listing {
-                Listing(groups: groups.values.map(\.value).sorted {
-                    let comparison = $0.name.localizedStandardCompare($1.name)
-                    return comparison == .orderedSame ? $0.url.path < $1.url.path : comparison == .orderedAscending
-                }, comics: comics)
-            }
-        }
-        var buckets: [String: Bucket] = [:]
-        let root = Bucket()
-        let bases = roots.map(\.standardizedFileURL)
-        // Resolve each folder's ancestors once, retaining title order for cover selection.
-        var ancestors: [String: [Group]] = [:]
-        var destinations: [String: Bucket.Destination] = [:]
-        for comic in ComicTitleSort.ordered(comics) {
-            let url = comic.url.standardizedFileURL
-            let folder = url.deletingLastPathComponent()
-            let path = folder.path
-            if path != url.path {
-                if buckets[path] == nil { buckets[path] = Bucket() }
-                buckets[path]?.comics.append(comic)
-                if ancestors[path] == nil {
-                    var groups: [Group] = []
-                    var child = folder
-                    while child.path != "/" {
-                        let parent = child.deletingLastPathComponent()
-                        guard parent.path != child.path else { break }
-                        if buckets[parent.path] == nil { buckets[parent.path] = Bucket() }
-                        if let bucket = buckets[parent.path] { groups.append(bucket.group(for: child)) }
-                        child = parent
-                    }
-                    ancestors[path] = groups
-                }
-                for group in ancestors[path] ?? [] { group.add(comic) }
-            }
-            // Siblings have the same first matching library root, including overlapping roots.
-            if destinations[path] == nil {
-                destinations[path] = .outside
-                for base in bases {
-                    let prefix = base.path == "/" ? "/" : base.path + "/"
-                    guard url.path.hasPrefix(prefix) else { continue }
-                    let parts = url.path.dropFirst(prefix.count).split(separator: "/", maxSplits: 1)
-                    if parts.count == 2 {
-                        destinations[path] = .grouped(root.group(for: base.appendingPathComponent(String(parts[0]))))
-                    } else {
-                        destinations[path] = .direct
-                    }
-                    break
-                }
-            }
-            switch destinations[path] {
-            case .direct: root.comics.append(comic)
-            case .grouped(let group): group.add(comic)
-            case .outside, nil: break
-            }
-        }
-        for (path, subdirectories) in children {
-            if buckets[path] == nil { buckets[path] = Bucket() }
-            for directory in subdirectories { buckets[path]?.addEmpty(directory) }
-        }
-        for base in bases { for directory in children[base.path] ?? [] { root.addEmpty(directory) } }
-        // Preserve first-match semantics for duplicate identities in scan order.
-        let positions = Dictionary(comics.enumerated().lazy.map { ($0.element.readingKey, $0.offset) },
-                                   uniquingKeysWith: { first, _ in first })
-        return Self(directories: buckets.mapValues(\.listing), root: root.listing, positions: positions,
-                    buildMilliseconds: ReaderPerformance.milliseconds(since: started))
     }
 }

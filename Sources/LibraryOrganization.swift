@@ -119,9 +119,19 @@ extension LibraryModel {
         return result
     }
 
+    nonisolated static func canonicalPath(_ path: String) -> String {
+        LibraryPaths.canonicalPath(path)
+    }
+
+    nonisolated static func relocatedPath(_ path: String, from source: String, to destination: String) -> String? {
+        LibraryPaths.relocatedPath(path, from: source, to: destination)
+    }
+}
+
+enum LibraryPaths {
     /// Resolve existing ancestors too, so a disappeared old path still compares correctly across
     /// filesystem aliases (Foundation may expose /var and /private/var for the same file).
-    nonisolated static func canonicalPath(_ path: String) -> String {
+    static func canonicalPath(_ path: String) -> String {
         var ancestor = path
         var suffix: [String] = []
         while !FileManager.default.fileExists(atPath: ancestor), ancestor != "/" {
@@ -134,7 +144,7 @@ extension LibraryModel {
         return suffix.reduce(String(cString: resolved)) { URL(fileURLWithPath: $0).appendingPathComponent($1).path }
     }
 
-    nonisolated static func relocatedPath(_ path: String, from source: String, to destination: String) -> String? {
+    static func relocatedPath(_ path: String, from source: String, to destination: String) -> String? {
         if path == source { return destination }
         if path.hasPrefix(source + "/") { return destination + path.dropFirst(source.count) }
         guard path.hasPrefix("/"), source.hasPrefix("/") else { return nil }
@@ -165,7 +175,7 @@ final class LibraryCardOrder {
         var updated: [String: [String]] = [:]
         for (key, values) in orders {
             let newKey = LibraryModel.relocatedViewKey(key, from: source.path, to: destination.path)
-            updated[newKey] = values.map { LibraryModel.relocatedPath($0, from: source.path, to: destination.path) ?? $0 }
+            updated[newKey] = values.map { LibraryPaths.relocatedPath($0, from: source.path, to: destination.path) ?? $0 }
         }
         orders = updated
         UserDefaults.standard.set(orders, forKey: "library.cardOrder")
@@ -208,7 +218,7 @@ struct LibraryLocationIndex: Codable, Sendable {
     }
     func resolvedRoot(_ url: URL) -> URL {
         guard !FileManager.default.fileExists(atPath: url.path),
-              let old = locations[LibraryModel.canonicalPath(url.path)], let bookmark = old.bookmark else { return url }
+              let old = locations[LibraryPaths.canonicalPath(url.path)], let bookmark = old.bookmark else { return url }
         var stale = false
         guard let resolved = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting],
                                       relativeTo: nil, bookmarkDataIsStale: &stale),
@@ -217,16 +227,16 @@ struct LibraryLocationIndex: Codable, Sendable {
     }
     mutating func remap(from source: URL, to destination: URL) {
         for (path, location) in locations {
-            if let moved = LibraryModel.relocatedPath(path, from: source.path, to: destination.path) {
+            if let moved = LibraryPaths.relocatedPath(path, from: source.path, to: destination.path) {
                 locations.removeValue(forKey: path)
-                locations[LibraryModel.canonicalPath(moved)] = location
+                locations[LibraryPaths.canonicalPath(moved)] = location
             }
         }
     }
     mutating func register(_ url: URL, root: Bool = false) {
         guard let identity = Self.identity(url) else { return }
         let bookmark = root ? try? url.bookmarkData(options: .minimalBookmark, includingResourceValuesForKeys: nil, relativeTo: nil) : nil
-        locations[LibraryModel.canonicalPath(url.path)] = Location(identity: identity, bookmark: bookmark)
+        locations[LibraryPaths.canonicalPath(url.path)] = Location(identity: identity, bookmark: bookmark)
     }
 }
 
@@ -245,13 +255,13 @@ struct LibraryStateRelocation: Sendable {
             for file in (try? fm.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? [] where file.pathExtension == "json" {
                 guard let data = try? Data(contentsOf: file), var object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
                       let path = object["path"] as? String ?? fallback[file.lastPathComponent],
-                      let moved = LibraryModel.relocatedPath(path, from: source.path, to: destination.path) else { continue }
+                      let moved = LibraryPaths.relocatedPath(path, from: source.path, to: destination.path) else { continue }
                 func page(_ key: String) -> String {
                     if let url = URL(string: key), url.isFileURL,
-                       let remapped = LibraryModel.relocatedPath(url.path, from: source.path, to: destination.path) {
+                       let remapped = LibraryPaths.relocatedPath(url.path, from: source.path, to: destination.path) {
                         return URL(fileURLWithPath: remapped).absoluteString
                     }
-                    return LibraryModel.relocatedPath(key, from: source.path, to: destination.path) ?? key
+                    return LibraryPaths.relocatedPath(key, from: source.path, to: destination.path) ?? key
                 }
                 object["path"] = moved
                 if let key = object["lastPage"] as? String { object["lastPage"] = page(key) }
