@@ -6,7 +6,10 @@ This document records the current architectural direction for Comic Viewer. It i
 
 - Two application targets: macOS (`Sources`) and iOS (`iOS`).
 - Shared API contracts and fixtures live under `Shared/`.
-- The macOS app is organized primarily by source file, not by independently compiled feature modules.
+- The macOS app uses feature folders within one application target. XcodeGen discovers sources recursively.
+- `Sources/App` owns app composition and navigation. `Features` groups Reader, Library, Browse, Collections, Downloads and Settings.
+- `Core` holds models, persistence and performance instrumentation. `Services` handles images, networking and archives.
+- `Integrations` contains Notion, plugins and torrents. `Server`, `SharedUI` and `Diagnostics` contain sharing, reusable controls and command-line checks.
 - Observable application models coordinate state; SwiftUI views still own some substantial workflows.
 - Several process-wide stores remain accessible through `.shared`.
 

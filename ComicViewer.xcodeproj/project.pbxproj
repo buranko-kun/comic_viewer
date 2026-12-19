@@ -482,140 +482,288 @@
 			name = Products;
 			sourceTree = "<group>";
 		};
-		A9F5A214E2349F27597B1FA4 /* Sources */ = {
+		5CE6B6382C8135763A164278 /* App */ = {
 			isa = PBXGroup;
 			children = (
 				9690A3B23590AA2FB7D7A215 /* AppDelegate.swift */,
-				C006D7867F2D5A966B67F432 /* AppModel.swift */,
-				4008CD002829C877B7578D74 /* AppNotice.swift */,
-				D72173831BB0BB67351F38F1 /* ArchiveChapterEditor.swift */,
-				DD8A52FE40E04D389B0CA1E9 /* ReaderArchiveEditor.swift */,
 				E259059488264DD3B9DACFB0 /* AppDependencies.swift */,
+				C006D7867F2D5A966B67F432 /* AppModel.swift */,
+				E3C6C59A83B84AFBFAECDEEF /* ComicViewerApp.swift */,
+				EB89C5C66AADE3856FFE5C7B /* RootView.swift */,
+				644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */,
+				2917589923E5BEF235CD0C9A /* AppOverlays.swift */,
+				B4B3A9CE83363B5DBF068795 /* Navigation */,
+			);
+			path = App;
+			sourceTree = "<group>";
+		};
+		B4B3A9CE83363B5DBF068795 /* Navigation */ = {
+			isa = PBXGroup;
+			children = (
+				173297491365C9F331E2C55E /* AppRouter.swift */,
+				67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */,
+				82503F9606D80A092CAFCB89 /* NavigationSession.swift */,
+			);
+			path = Navigation;
+			sourceTree = "<group>";
+		};
+		40BEC2B94DD884F839BE4D10 /* Core */ = {
+			isa = PBXGroup;
+			children = (
+				85D4C94A43A68BF2EFC8BB1E /* Models */,
+				AD43943974448318B1A4CBE1 /* Persistence */,
+				8B436AF8168D340912A438B8 /* Performance */,
+			);
+			path = Core;
+			sourceTree = "<group>";
+		};
+		85D4C94A43A68BF2EFC8BB1E /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				FE0E769CFCA2A4C339E4317A /* Comic.swift */,
+				2F796D1EE29D51E4F2628D50 /* ComicInfo.swift */,
+				09C011329AB59220B71B8DDF /* ComicState.swift */,
+				C3C4EDF54144FE1D724958C2 /* ReadingStatus.swift */,
+				B976B59A28A99771F721066D /* SupportedTypes.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		AD43943974448318B1A4CBE1 /* Persistence */ = {
+			isa = PBXGroup;
+			children = (
+				5F1492FB6A54E047EFAFCD05 /* CentralStore.swift */,
+				704598A85D7AA6C16AD04B17 /* ReadingStateBackup.swift */,
+				67E177781978E7C3BFECB517 /* TemporaryWorkStore.swift */,
+				175846609DC627047E7AA94D /* StorageUtility.swift */,
+			);
+			path = Persistence;
+			sourceTree = "<group>";
+		};
+		8B436AF8168D340912A438B8 /* Performance */ = {
+			isa = PBXGroup;
+			children = (
+				6E9014B9AD6FBE5EFB717D08 /* ReaderPerformance.swift */,
+			);
+			path = Performance;
+			sourceTree = "<group>";
+		};
+		461CF3F3E5D72419D8CFB6B9 /* Features */ = {
+			isa = PBXGroup;
+			children = (
+				F436E6F04549CEA10DAFC29C /* Reader */,
+				213F7C4E8242C04976D31729 /* Library */,
+				89DDA6014FB1EB0937447532 /* Collections */,
+				34A2AF6638456651F4A8B5A9 /* Browse */,
+				63466D0B989D7BCC409C4278 /* Downloads */,
+				17237C89E243E50B1AC915E6 /* Settings */,
+			);
+			path = Features;
+			sourceTree = "<group>";
+		};
+		F436E6F04549CEA10DAFC29C /* Reader */ = {
+			isa = PBXGroup;
+			children = (
+				67B7E23551D449E796B50E6A /* ChapterGridOverlay.swift */,
+				128548028513C0A702EF0041 /* ContentView.swift */,
+				E936918413F1E8EDF683785F /* ContinuousComicReader.swift */,
+				C880BC3CE12EDB0CE9F0F491 /* CursorAutohider.swift */,
+				8802D5E4DFAD4CDAB01A4EE8 /* PageScrubber.swift */,
+				DD8A52FE40E04D389B0CA1E9 /* ReaderArchiveEditor.swift */,
+				2ED47B28BAFC3FAE07AA6CC5 /* ReaderContextMenu.swift */,
+				68E077457ED86201F72CF6FF /* ReaderIssueNavigator.swift */,
+				3D09B927F3B1DD9E01214E7B /* ReaderNavigation.swift */,
+				90A9C22BDBD7111580C44B16 /* ReaderPageCanvas.swift */,
+				B4921AC6CA4A00C1E842DE75 /* ReaderPageSource.swift */,
+				ABBDBD2CC3A74B3FF47FF2E7 /* ReaderSession.swift */,
+				4D7E438C988B393BF539C75A /* ReaderSettings.swift */,
+				8B50B4E613515CDFC8FFC209 /* ReaderShortcut.swift */,
+				862604031203F5312E09EDAA /* ReaderStateStore.swift */,
+				C50CBD2594F7FACF25BEFC9B /* ReaderTimeline.swift */,
+				F8817791CC9C685C5FCA1C28 /* ReaderUpNextOverlay.swift */,
+				8D3BD441206AAFE70D285AFB /* ReaderViewport.swift */,
+				274D2BD4C1D78C57515125F0 /* RemoteOpener.swift */,
+				892342B391CD8B14C6257F3A /* RemotePageProber.swift */,
+				46992F828867F1651FF40F3B /* RemotePrefetchScheduler.swift */,
+				CCC098F384001F7327E913FE /* RemoteReadingHistory.swift */,
+				36EDC42A31C9B845759A3C95 /* RotatingImageView.swift */,
+				5C7A4A9F1BFC118EC00C8920 /* SeriesScrubber.swift */,
+			);
+			path = Reader;
+			sourceTree = "<group>";
+		};
+		213F7C4E8242C04976D31729 /* Library */ = {
+			isa = PBXGroup;
+			children = (
+				758250795B3F59CE7C14AA2C /* DirectoryWatcher.swift */,
+				9053A6BDA11C5E4B186D90EA /* FileScanner.swift */,
+				CB1F5132D160999AAE251483 /* LibraryCards.swift */,
+				6F2B0845136EE9D375856C30 /* LibraryComicDetails.swift */,
+				7DFBAF83A8A9BA86F5FD0EE3 /* LibraryDirectoryIndex.swift */,
+				E3894B62BBFECB94737F38FE /* LibraryFileActions.swift */,
+				947054C4D9F6E3CCECF74055 /* LibraryGridSelection.swift */,
+				991ED6519F1C3CBA2DCA1123 /* LibraryModel.swift */,
+				45DFB69B3222B397DD184B57 /* LibraryOrganization.swift */,
+				89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */,
+				1C8CB253143CFCB85C2E9D18 /* LibraryResultSet.swift */,
+				70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */,
+				A2A5AB1AD06226041DB362BF /* LibrarySheets.swift */,
+				A77DF4E16A0F5A913986B86C /* LibraryView.swift */,
+				3B9091E79078E279F1F5B55A /* MetadataRefresh.swift */,
+				0A040DAE320F6DEF03BED100 /* SeriesMapper.swift */,
+			);
+			path = Library;
+			sourceTree = "<group>";
+		};
+		89DDA6014FB1EB0937447532 /* Collections */ = {
+			isa = PBXGroup;
+			children = (
+				D3CF074546475921A8A80E51 /* CollectionCoverViews.swift */,
+				CC02336EDE2C3683B01F9C3A /* CollectionModels.swift */,
+				833F3A228F8DA4EC55CE6C54 /* CollectionOpening.swift */,
+				BD9CC10DB4B5536D984C1C49 /* CollectionPersistence.swift */,
+				17754E9E5FC0C59E2388D238 /* CollectionStore.swift */,
+				7846955F404DC089B99B6490 /* Collections.swift */,
+				0B9DB5FF0BB5878655E46C74 /* ReadingListViews.swift */,
+				C4856C7D24F00BA315A2F4F2 /* SmartCollections.swift */,
+			);
+			path = Collections;
+			sourceTree = "<group>";
+		};
+		34A2AF6638456651F4A8B5A9 /* Browse */ = {
+			isa = PBXGroup;
+			children = (
+				6B74FF162C6201487919E658 /* BrowseCards.swift */,
+				37798095DFFDC6080250989E /* BrowseState.swift */,
+				F954B9D302C1CE8231AA2817 /* BrowseView.swift */,
+				D5646B794E05552705681426 /* CatalogAggregator.swift */,
+				29D57356DF8E82A90F6B1517 /* CatalogDisplay.swift */,
+				C2A2780901CB7B717E3FC711 /* CatalogProvider.swift */,
+				B0FA7369C5476ACE38E0AA58 /* CatalogSearchRank.swift */,
+				323CD59BB35178BCF8006AE8 /* CatalogSourceStore.swift */,
+				268689144C14178165E8A2DD /* JSONCatalogProvider.swift */,
+				421D43DFC844659E72AD4123 /* MirrorStore.swift */,
+				3F27463F662C89A999734E98 /* OnlineSearchView.swift */,
+				0C51FCB325CE2A53E1C26031 /* RandomShelf.swift */,
+				FFFCCEFC1E24986A29519AA4 /* RemoteCatalog.swift */,
+				E972DBD815E711F95EF73482 /* SourceOpener.swift */,
+			);
+			path = Browse;
+			sourceTree = "<group>";
+		};
+		63466D0B989D7BCC409C4278 /* Downloads */ = {
+			isa = PBXGroup;
+			children = (
+				BAA5D750872E75503CAB117C /* DownloadDestination.swift */,
+				5C1B70E61EC20CA7015E9C25 /* DownloadManager.swift */,
+				46FB46349B6DFCB725522929 /* DownloadOverlay.swift */,
+				EB3C76DF5A7DD0FE5BBABBA2 /* DownloadsView.swift */,
+				4CFAAADDD3E6BCDCBF3ADC0A /* OfflineComicStore.swift */,
+			);
+			path = Downloads;
+			sourceTree = "<group>";
+		};
+		17237C89E243E50B1AC915E6 /* Settings */ = {
+			isa = PBXGroup;
+			children = (
+				D9B49A0ACBD5839859D368C0 /* LibrarySettingsTabs.swift */,
+				5B886C56D952A9E5ACA53046 /* NativeSettingsForm.swift */,
+				0B9868E601B9C4B7904FE9A0 /* NativeSourcesSettingsPane.swift */,
+				639D054A49C586AD2DB6D81C /* ReaderSettingsTabs.swift */,
+				9B3F7D3AD581D99CBA0100AE /* ReadingStateBackupTab.swift */,
+				FE65BD1C80A73396EFB314F1 /* SettingsView.swift */,
+				43B6E0B1ED6A107C0FE6AA52 /* StorageView.swift */,
+			);
+			path = Settings;
+			sourceTree = "<group>";
+		};
+		8342844B8306BD2755FEFAEE /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				CDA1E0D95AD87F5E845F3AAA /* Archives */,
+				98C5A3F4CA26AE38000C0D68 /* Images */,
+				F2A740F5FCAEC117620201A5 /* Networking */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+		CDA1E0D95AD87F5E845F3AAA /* Archives */ = {
+			isa = PBXGroup;
+			children = (
+				D72173831BB0BB67351F38F1 /* ArchiveChapterEditor.swift */,
 				17BDB985C878FC369F4AEBB2 /* ArchiveCover.swift */,
 				B9527D7544FFFAFA890B9B19 /* ArchiveExtractor.swift */,
 				4A3C245430CB11906940FC73 /* ArchiveOpener.swift */,
 				83559FB94DBCD03C2F587755 /* ArchiveSessionManager.swift */,
 				46386844324080097C1E26C0 /* ArchiveStreamer.swift */,
-				711EA25C461BFA8D80556BC8 /* ArchiveTest.swift */,
-				1B3BD1EEFC2B0AA807DE8EA9 /* Assets.xcassets */,
-				99AE58145C6382466376AC9B /* BrowseKit.swift */,
-				3BD82D55182598737A9B15B5 /* NotionTrackerSettingsTab.swift */,
-				5B886C56D952A9E5ACA53046 /* NativeSettingsForm.swift */,
-				0B9868E601B9C4B7904FE9A0 /* NativeSourcesSettingsPane.swift */,
-				56EB9F80380B6D74FFFB0622 /* SourcePluginSettingsView.swift */,
-				D9B49A0ACBD5839859D368C0 /* LibrarySettingsTabs.swift */,
-				9B3F7D3AD581D99CBA0100AE /* ReadingStateBackupTab.swift */,
-				639D054A49C586AD2DB6D81C /* ReaderSettingsTabs.swift */,
-				6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */,
-				AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */,
-				483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */,
-				0C51FCB325CE2A53E1C26031 /* RandomShelf.swift */,
-				B0FA7369C5476ACE38E0AA58 /* CatalogSearchRank.swift */,
-				29D57356DF8E82A90F6B1517 /* CatalogDisplay.swift */,
-				6B74FF162C6201487919E658 /* BrowseCards.swift */,
-				37798095DFFDC6080250989E /* BrowseState.swift */,
-				F954B9D302C1CE8231AA2817 /* BrowseView.swift */,
-				D5646B794E05552705681426 /* CatalogAggregator.swift */,
-				C2A2780901CB7B717E3FC711 /* CatalogProvider.swift */,
-				323CD59BB35178BCF8006AE8 /* CatalogSourceStore.swift */,
-				897C2C7BC29312B0DB4180F7 /* CatalogTest.swift */,
-				5F1492FB6A54E047EFAFCD05 /* CentralStore.swift */,
-				67B7E23551D449E796B50E6A /* ChapterGridOverlay.swift */,
-				D51A54FCC7298BD85AD8B3C6 /* ChapterTest.swift */,
-				D3CF074546475921A8A80E51 /* CollectionCoverViews.swift */,
-				CC02336EDE2C3683B01F9C3A /* CollectionModels.swift */,
-				833F3A228F8DA4EC55CE6C54 /* CollectionOpening.swift */,
-				BD9CC10DB4B5536D984C1C49 /* CollectionPersistence.swift */,
-				7846955F404DC089B99B6490 /* Collections.swift */,
-				17754E9E5FC0C59E2388D238 /* CollectionStore.swift */,
-				FE0E769CFCA2A4C339E4317A /* Comic.swift */,
-				2F796D1EE29D51E4F2628D50 /* ComicInfo.swift */,
-				09C011329AB59220B71B8DDF /* ComicState.swift */,
-				E3C6C59A83B84AFBFAECDEEF /* ComicViewerApp.swift */,
-				3A9BBCCE4631C68FCA6DDDF1 /* ComicVine.swift */,
-				128548028513C0A702EF0041 /* ContentView.swift */,
-				2ED47B28BAFC3FAE07AA6CC5 /* ReaderContextMenu.swift */,
-				C50CBD2594F7FACF25BEFC9B /* ReaderTimeline.swift */,
-				68E077457ED86201F72CF6FF /* ReaderIssueNavigator.swift */,
-				C880BC3CE12EDB0CE9F0F491 /* CursorAutohider.swift */,
-				F8817791CC9C685C5FCA1C28 /* ReaderUpNextOverlay.swift */,
-				8D3BD441206AAFE70D285AFB /* ReaderViewport.swift */,
-				90A9C22BDBD7111580C44B16 /* ReaderPageCanvas.swift */,
-				E936918413F1E8EDF683785F /* ContinuousComicReader.swift */,
-				758250795B3F59CE7C14AA2C /* DirectoryWatcher.swift */,
+			);
+			path = Archives;
+			sourceTree = "<group>";
+		};
+		98C5A3F4CA26AE38000C0D68 /* Images */ = {
+			isa = PBXGroup;
+			children = (
 				A311CCF811CA961B49FE9827 /* DisplayImage.swift */,
-				BAA5D750872E75503CAB117C /* DownloadDestination.swift */,
-				5C1B70E61EC20CA7015E9C25 /* DownloadManager.swift */,
-				46FB46349B6DFCB725522929 /* DownloadOverlay.swift */,
-				EB3C76DF5A7DD0FE5BBABBA2 /* DownloadsView.swift */,
-				9053A6BDA11C5E4B186D90EA /* FileScanner.swift */,
 				75B949C4BC1A5CD1273F7148 /* ImageCache.swift */,
 				DE4BF5C4FA05E9B75EA66BC5 /* ImageLoader.swift */,
-				052331AD2EBC478A363BFCAE /* Info.plist */,
-				268689144C14178165E8A2DD /* JSONCatalogProvider.swift */,
-				FAE8B0ECB9F73F5EEA102E5E /* KeyMonitor.swift */,
-				991ED6519F1C3CBA2DCA1123 /* LibraryModel.swift */,
-				7DFBAF83A8A9BA86F5FD0EE3 /* LibraryDirectoryIndex.swift */,
-				89F0A99D9B3042F83307D428 /* LibraryReadingState.swift */,
-				70AC0293CCEDBBA314FEB627 /* LibraryScanner.swift */,
-				45DFB69B3222B397DD184B57 /* LibraryOrganization.swift */,
-				1C8CB253143CFCB85C2E9D18 /* LibraryResultSet.swift */,
-				DDDA90224B85498C0B44EE8A /* LibraryTest.swift */,
-				A77DF4E16A0F5A913986B86C /* LibraryView.swift */,
-				E3894B62BBFECB94737F38FE /* LibraryFileActions.swift */,
-				A2A5AB1AD06226041DB362BF /* LibrarySheets.swift */,
-				6F2B0845136EE9D375856C30 /* LibraryComicDetails.swift */,
-				CB1F5132D160999AAE251483 /* LibraryCards.swift */,
-				947054C4D9F6E3CCECF74055 /* LibraryGridSelection.swift */,
+				C70946B8D1BFF5509BBE87C5 /* Orientation.swift */,
+				E5A8B4998B49F333BCCBBD4A /* RemoteImageCache.swift */,
+				4D14E42BBAF753F7BCA79278 /* ThumbnailCache.swift */,
+			);
+			path = Images;
+			sourceTree = "<group>";
+		};
+		F2A740F5FCAEC117620201A5 /* Networking */ = {
+			isa = PBXGroup;
+			children = (
+				3A9BBCCE4631C68FCA6DDDF1 /* ComicVine.swift */,
 				AC54D9EB4D393C0072339270 /* LinkCipher.swift */,
-				3B9091E79078E279F1F5B55A /* MetadataRefresh.swift */,
-				5479768DC0BCA977CA61CD48 /* MetadataTest.swift */,
-				421D43DFC844659E72AD4123 /* MirrorStore.swift */,
-				3D82C0DB4E21A6FDBB5AEA94 /* NavTest.swift */,
-				4DAE6185D8AF34BCD96FB461 /* NotionTracker.swift */,
-				E4034AF6018FAD78C52FE136 /* NotionSyncQueue.swift */,
-				69A1181F8968CEEF08E1E2C8 /* NotionActivityList.swift */,
-				E89E93DE385610EA78EA2373 /* NotionKeychainVault.swift */,
-				89D726D871BDA7E2DFF08644 /* NotionTrackerClient.swift */,
-				18E7AD89C0880C6DA693F855 /* NotionModels.swift */,
-				4CFAAADDD3E6BCDCBF3ADC0A /* OfflineComicStore.swift */,
-				3F27463F662C89A999734E98 /* OnlineSearchView.swift */,
 				9D680F496B370C08B5E491D8 /* OPDSClient.swift */,
 				01EE9067F38F9D83C152C082 /* OPDSModels.swift */,
-				C70946B8D1BFF5509BBE87C5 /* Orientation.swift */,
-				8802D5E4DFAD4CDAB01A4EE8 /* PageScrubber.swift */,
+			);
+			path = Networking;
+			sourceTree = "<group>";
+		};
+		ED6FB5A47C118445B6CA91A2 /* Integrations */ = {
+			isa = PBXGroup;
+			children = (
+				75D022DF99F3F456CF9B0E53 /* Notion */,
+				0D166E19DB56906ACACC3A88 /* Torrents */,
+				D9E15D80FF3E7280B53ACC68 /* Plugins */,
+			);
+			path = Integrations;
+			sourceTree = "<group>";
+		};
+		75D022DF99F3F456CF9B0E53 /* Notion */ = {
+			isa = PBXGroup;
+			children = (
+				69A1181F8968CEEF08E1E2C8 /* NotionActivityList.swift */,
+				E89E93DE385610EA78EA2373 /* NotionKeychainVault.swift */,
+				18E7AD89C0880C6DA693F855 /* NotionModels.swift */,
+				E4034AF6018FAD78C52FE136 /* NotionSyncQueue.swift */,
+				4DAE6185D8AF34BCD96FB461 /* NotionTracker.swift */,
+				89D726D871BDA7E2DFF08644 /* NotionTrackerClient.swift */,
+				3BD82D55182598737A9B15B5 /* NotionTrackerSettingsTab.swift */,
+			);
+			path = Notion;
+			sourceTree = "<group>";
+		};
+		0D166E19DB56906ACACC3A88 /* Torrents */ = {
+			isa = PBXGroup;
+			children = (
+				7878FCFEC751D4AF983D83E2 /* TorrentCreator.swift */,
+				C0C46D236820EA40732A1FAC /* TorrentManager.swift */,
+				545BD9C995A6DF92EEB3167D /* TorrentSeedServer.swift */,
+				BB03D3A6C7AD9CC9FE3064B2 /* TorrentsView.swift */,
+			);
+			path = Torrents;
+			sourceTree = "<group>";
+		};
+		D9E15D80FF3E7280B53ACC68 /* Plugins */ = {
+			isa = PBXGroup;
+			children = (
 				F9358FC2D8C75A0287E6770F /* PluginComicOpener.swift */,
 				5A54439DBB29789CD96D3952 /* PluginResourceRequest.swift */,
-				3D09B927F3B1DD9E01214E7B /* ReaderNavigation.swift */,
-				B4921AC6CA4A00C1E842DE75 /* ReaderPageSource.swift */,
-				6E9014B9AD6FBE5EFB717D08 /* ReaderPerformance.swift */,
-				ABBDBD2CC3A74B3FF47FF2E7 /* ReaderSession.swift */,
-				4D7E438C988B393BF539C75A /* ReaderSettings.swift */,
-				8B50B4E613515CDFC8FFC209 /* ReaderShortcut.swift */,
-				862604031203F5312E09EDAA /* ReaderStateStore.swift */,
-				0B9DB5FF0BB5878655E46C74 /* ReadingListViews.swift */,
-				704598A85D7AA6C16AD04B17 /* ReadingStateBackup.swift */,
-				C3C4EDF54144FE1D724958C2 /* ReadingStatus.swift */,
-				FFFCCEFC1E24986A29519AA4 /* RemoteCatalog.swift */,
-				E5A8B4998B49F333BCCBBD4A /* RemoteImageCache.swift */,
-				274D2BD4C1D78C57515125F0 /* RemoteOpener.swift */,
-				892342B391CD8B14C6257F3A /* RemotePageProber.swift */,
-				46992F828867F1651FF40F3B /* RemotePrefetchScheduler.swift */,
-				CCC098F384001F7327E913FE /* RemoteReadingHistory.swift */,
-				EB89C5C66AADE3856FFE5C7B /* RootView.swift */,
-				67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */,
-				173297491365C9F331E2C55E /* AppRouter.swift */,
-				82503F9606D80A092CAFCB89 /* NavigationSession.swift */,
-				644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */,
-				2917589923E5BEF235CD0C9A /* AppOverlays.swift */,
-				7142C9BACC150436548271C6 /* VerticalScrollPositionMemory.swift */,
-				36EDC42A31C9B845759A3C95 /* RotatingImageView.swift */,
-				0A040DAE320F6DEF03BED100 /* SeriesMapper.swift */,
-				5C7A4A9F1BFC118EC00C8920 /* SeriesScrubber.swift */,
-				FE65BD1C80A73396EFB314F1 /* SettingsView.swift */,
-				C4856C7D24F00BA315A2F4F2 /* SmartCollections.swift */,
-				203DCE3E3A2F85EAA787E19E /* SnapshotMode.swift */,
-				E972DBD815E711F95EF73482 /* SourceOpener.swift */,
 				B00204F6EBA6D9BAAA90F606 /* SourcePlugin.swift */,
 				76507FC5B044F58229F93084 /* SourcePluginContract.swift */,
 				2C0C34EC6A92113ADBEAD70C /* SourcePluginDevelopmentView.swift */,
@@ -623,18 +771,54 @@
 				1853C300F880A7A63221380A /* SourcePluginRuntime.swift */,
 				FC41B448DB2D11FDE6F54A36 /* SourcePluginSession.swift */,
 				3A0BDA7C431CE402F01B19A1 /* SourcePluginSettingsStore.swift */,
+				56EB9F80380B6D74FFFB0622 /* SourcePluginSettingsView.swift */,
 				4EE4B23C552D374B87AD94BD /* SourcePluginStore.swift */,
 				DCA88E3A2EE31764D44E1557 /* SourcePluginTest.swift */,
+			);
+			path = Plugins;
+			sourceTree = "<group>";
+		};
+		24FD7DCC691A846DC512675C /* SharedUI */ = {
+			isa = PBXGroup;
+			children = (
+				4008CD002829C877B7578D74 /* AppNotice.swift */,
+				99AE58145C6382466376AC9B /* BrowseKit.swift */,
+				FAE8B0ECB9F73F5EEA102E5E /* KeyMonitor.swift */,
+				AD8926E17FC73951E61E9B09 /* NavigationSearchField.swift */,
+				6D4DC3FA9056EAD7454A8CCD /* RecyclingCoverGrid.swift */,
+				7142C9BACC150436548271C6 /* VerticalScrollPositionMemory.swift */,
+				483082E3CB3A4D596B44EA63 /* WindowedCoverGrid.swift */,
+			);
+			path = SharedUI;
+			sourceTree = "<group>";
+		};
+		21BB8D9810CF7AC3C4492A2D /* Diagnostics */ = {
+			isa = PBXGroup;
+			children = (
+				711EA25C461BFA8D80556BC8 /* ArchiveTest.swift */,
+				897C2C7BC29312B0DB4180F7 /* CatalogTest.swift */,
+				D51A54FCC7298BD85AD8B3C6 /* ChapterTest.swift */,
+				DDDA90224B85498C0B44EE8A /* LibraryTest.swift */,
+				5479768DC0BCA977CA61CD48 /* MetadataTest.swift */,
+				3D82C0DB4E21A6FDBB5AEA94 /* NavTest.swift */,
+				203DCE3E3A2F85EAA787E19E /* SnapshotMode.swift */,
 				B2B1F9D78C656565AC81AA62 /* StateTest.swift */,
-				175846609DC627047E7AA94D /* StorageUtility.swift */,
-				43B6E0B1ED6A107C0FE6AA52 /* StorageView.swift */,
-				B976B59A28A99771F721066D /* SupportedTypes.swift */,
-				67E177781978E7C3BFECB517 /* TemporaryWorkStore.swift */,
-				4D14E42BBAF753F7BCA79278 /* ThumbnailCache.swift */,
-				7878FCFEC751D4AF983D83E2 /* TorrentCreator.swift */,
-				C0C46D236820EA40732A1FAC /* TorrentManager.swift */,
-				545BD9C995A6DF92EEB3167D /* TorrentSeedServer.swift */,
-				BB03D3A6C7AD9CC9FE3064B2 /* TorrentsView.swift */,
+			);
+			path = Diagnostics;
+			sourceTree = "<group>";
+		};
+		A9F5A214E2349F27597B1FA4 /* Sources */ = {
+			isa = PBXGroup;
+			children = (
+				5CE6B6382C8135763A164278 /* App */,
+				40BEC2B94DD884F839BE4D10 /* Core */,
+				461CF3F3E5D72419D8CFB6B9 /* Features */,
+				8342844B8306BD2755FEFAEE /* Services */,
+				ED6FB5A47C118445B6CA91A2 /* Integrations */,
+				24FD7DCC691A846DC512675C /* SharedUI */,
+				21BB8D9810CF7AC3C4492A2D /* Diagnostics */,
+				1B3BD1EEFC2B0AA807DE8EA9 /* Assets.xcassets */,
+				052331AD2EBC478A363BFCAE /* Info.plist */,
 				CBD3187256DF98F77BFCB576 /* Server */,
 			);
 			path = Sources;
