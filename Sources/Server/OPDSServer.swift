@@ -14,12 +14,12 @@ enum OPDSServer {
     private static let acqType = "application/atom+xml;profile=opds-catalog;kind=acquisition"
     private static let cbzType = "application/vnd.comicbook+zip"
 
-    static func register(on s: HttpServer, code: String) {
+    static func register(on s: HttpServer, code: String, sharing: SharingLibrary) {
         func q(_ path: String) -> String { path.contains("?") ? "\(path)&code=\(code)" : "\(path)?code=\(code)" }
 
         // Root: the library's top level.
         let root: (HttpRequest) -> HttpResponse = { _ in
-            guard let level = onMainSync({ opdsLevel(dirToken: nil) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let level = onMainSync({ opdsLevel(sharing: sharing, dirToken: nil) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             return xml(feed(level, selfHref: q("/opds"), code: code))
         }
         s["/opds"] = root
@@ -28,13 +28,13 @@ enum OPDSServer {
         // A drilled-in folder level.
         s["/opds/library"] = { req in
             let dir = req.queryParams.first { $0.0 == "dir" }?.1
-            guard let dir, let level = onMainSync({ opdsLevel(dirToken: dir) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let dir, let level = onMainSync({ opdsLevel(sharing: sharing, dirToken: dir) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             return xml(feed(level, selfHref: q("/opds/library?dir=\(dir)"), code: code))
         }
 
         // Download a comic as CBZ.
         s["/opds/comic/:id/file.cbz"] = { req in
-            guard let id = req.params[":id"], let rc = resolveComic(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let id = req.params[":id"], let rc = resolveComic(id, sharing: sharing) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             guard let file = CBZBuilder.shared.cbz(forComicPath: rc.path, isArchive: rc.isArchive) else {
                 return .raw(404, "Not Found", ["Content-Length": "0"], nil)
             }
@@ -43,7 +43,7 @@ enum OPDSServer {
 
         // Cover thumbnail.
         s["/opds/comic/:id/cover"] = { req in
-            guard let id = req.params[":id"], let rc = resolveComic(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let id = req.params[":id"], let rc = resolveComic(id, sharing: sharing) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             guard let data = PageIndex.shared.withPageFile(forComicPath: rc.path, isArchive: rc.isArchive, index: 0, {
                 ServerImage.jpegData(from: $0, maxPixel: 500)
             }) else {
@@ -100,8 +100,8 @@ enum OPDSServer {
 
     // MARK: - Main-actor snapshot
 
-    @MainActor private static func opdsLevel(dirToken: String?) -> Level? {
-        let library = LibraryModel.shared
+    @MainActor private static func opdsLevel(sharing: SharingLibrary, dirToken: String?) -> Level? {
+        let library = sharing.library()
         var dir: URL?
         var title = "Library"
         if let token = dirToken, let path = decodePath(token) {
@@ -116,10 +116,10 @@ enum OPDSServer {
         return Level(title: title, groups: groups, comics: comics)
     }
 
-    private static func resolveComic(_ id: String) -> (path: String, isArchive: Bool)? {
+    private static func resolveComic(_ id: String, sharing: SharingLibrary) -> (path: String, isArchive: Bool)? {
         guard let path = decodePath(id) else { return nil }
         return onMainSync {
-            guard let c = LibraryModel.shared.comics.first(where: { $0.url.path == path }) else { return nil }
+            guard let c = sharing.comic(at: path) else { return nil }
             return (c.url.path, c.isArchive)
         }
     }

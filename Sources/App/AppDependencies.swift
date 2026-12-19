@@ -18,6 +18,15 @@ final class AppDependencies {
         catalogs: .shared
     )
 
+    static func sharingLibrary() -> SharingLibrary {
+        SharingLibrary(library: { LibraryModel.shared },
+            collections: { CollectionStore.shared.collections },
+            flush: { key in
+                let model = AppModel.shared
+                if model.currentComicKey == key { model.flushCurrentState() }
+            })
+    }
+
     static func downloadServices() -> DownloadManager.Services {
         // Resolve the reader and library on use. Constructing a queue alone should not start watchers.
         DownloadManager.Services(

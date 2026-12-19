@@ -5,6 +5,28 @@ import Security
 import Network
 import CryptoKit
 
+/// Both protocols use the same live catalog and the same rules for resolving a book.
+@MainActor
+final class SharingLibrary {
+    let library: @MainActor () -> LibraryModel
+    let collections: @MainActor () -> [Collection]
+    let flush: @MainActor (String) -> Void
+    let online: OnlineServerLibrary
+
+    init(library: @escaping @MainActor () -> LibraryModel,
+         collections: @escaping @MainActor () -> [Collection],
+         flush: @escaping @MainActor (String) -> Void) {
+        self.library = library
+        self.collections = collections
+        self.flush = flush
+        online = OnlineServerLibrary(collections: collections)
+    }
+
+    func comic(at path: String) -> Comic? {
+        library().comics.first { $0.url.path == path }
+    }
+}
+
 /// An opt-in LAN HTTP server that shares the local library with other devices (phase 1 of an
 /// iPhone companion). Reuses the app's data + image pipeline; access is gated by a pairing code
 /// and the service is advertised over Bonjour so clients can discover it. Toggle from Settings.
@@ -43,7 +65,10 @@ final class ComicServer {
     private static let enabledKey = "ComicServer.enabled"
     private static let codeKey = "ComicServer.code"
 
-    init(secrets: SharingSecrets = .shared, listeningPort: UInt16 = 8080) {
+    private let sharing: SharingLibrary
+
+    init(secrets: SharingSecrets = .shared, listeningPort: UInt16 = 8080, sharing: SharingLibrary? = nil) {
+        self.sharing = sharing ?? AppDependencies.sharingLibrary()
         self.secrets = secrets
         self.listeningPort = listeningPort
         authStore = ComicServerAuth(secrets: secrets)
@@ -165,8 +190,8 @@ final class ComicServer {
             return .raw(401, "Unauthorized",
                         ["WWW-Authenticate": "Basic realm=\"Comic Viewer\"", "Content-Length": "0"], nil)
         }
-        ComicServerAPI.register(on: s) { [weak self] code, name in self?.issueSessionToken(for: code, name: name) }
-        OPDSServer.register(on: s, code: code)
+        ComicServerAPI.register(on: s, sharing: sharing) { [weak self] code, name in self?.issueSessionToken(for: code, name: name) }
+        OPDSServer.register(on: s, code: code, sharing: sharing)
 
         s.listenAddressIPv4 = "127.0.0.1"
         try s.start(0, forceIPv4: true)
@@ -191,7 +216,10 @@ final class ComicServer {
                 self.isRunning = true
                 self.isStarting = false
                 self.publishBonjour(port: Int(port))
-                if !NotionTracker.isTestHost, !LibraryModel.shared.hasScanned && !LibraryModel.shared.isScanning { LibraryModel.shared.rescan() }
+                if !NotionTracker.isTestHost {
+                    let library = self.sharing.library()
+                    if !library.hasScanned && !library.isScanning { library.rescan() }
+                }
             }
         }, failed: { [weak self] error in
             Task { @MainActor in
@@ -226,7 +254,7 @@ final class ComicServer {
         tlsProxy?.stop(); tlsProxy = nil
         server?.stop(); server = nil
         net?.stop(); net = nil
-        OnlineServerLibrary.shared.clear()
+        sharing.online.clear()
         PageIndex.shared.clear()
         CBZBuilder.shared.clear()
         isRunning = false

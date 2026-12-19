@@ -11,8 +11,8 @@ private struct ResolvedComic {
 /// touching main-actor state (LibraryModel, CollectionStore) is fetched via `onMainSync`; image
 /// decoding and archive extraction run directly on the server thread (those APIs are nonisolated).
 enum ComicServerAPI {
-    static func register(on s: HttpServer,
-                         pair: @escaping @MainActor (String, String) -> String? = { ComicServer.shared.issueSessionToken(for: $0, name: $1) }) {
+    static func register(on s: HttpServer, sharing: SharingLibrary,
+                         pair: @escaping @MainActor (String, String) -> String?) {
         s["/api/ping"] = { _ in
             jsonResponse(["name": ComicServer.appName, "version": ComicServer.version])
         }
@@ -37,20 +37,20 @@ enum ComicServerAPI {
         s["/api/library"] = { req in
             let dir = req.queryParams.first { $0.0 == "dir" }?.1
             if let dir, OnlineServerLibrary.isOnlineID(dir) {
-                do { return jsonResponse(try onMainAsync { try await OnlineServerLibrary.shared.listing(dir) }) }
+                do { return jsonResponse(try onMainAsync { try await sharing.online.listing(dir) }) }
                 catch { return onlineServerError(error) }
             }
-            guard let json = onMainSync({ libraryJSON(dirToken: dir) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let json = onMainSync({ libraryJSON(sharing: sharing, dirToken: dir) }) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             return jsonResponse(json)
         }
 
         s["/api/comic/:id/pages"] = { req in
             guard let id = req.params[":id"] else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             if OnlineServerLibrary.isOnlineID(id) {
-                do { return jsonResponse(try onMainAsync { try await OnlineServerLibrary.shared.pageInfo(id) }) }
+                do { return jsonResponse(try onMainAsync { try await sharing.online.pageInfo(id) }) }
                 catch { return onlineServerError(error) }
             }
-            guard let rc = resolve(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let rc = resolve(id, sharing: sharing) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             let count = PageIndex.shared.pageCount(forComicPath: rc.path, isArchive: rc.isArchive)
             var json: [String: Any] = ["count": count]
             // Read the resume position straight from the state file (immediate; no rescan needed).
@@ -66,10 +66,10 @@ enum ComicServerAPI {
             let w = Int(req.queryParams.first { $0.0 == "w" }?.1 ?? "") ?? 1600
             let maxPixel = max(200, min(w, 4000))
             if OnlineServerLibrary.isOnlineID(id) {
-                do { return .ok(.data(try onMainAsync { try await OnlineServerLibrary.shared.image(id, page: n, maxPixel: maxPixel) }, contentType: "image/jpeg")) }
+                do { return .ok(.data(try onMainAsync { try await sharing.online.image(id, page: n, maxPixel: maxPixel) }, contentType: "image/jpeg")) }
                 catch { return onlineServerError(error) }
             }
-            guard let rc = resolve(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let rc = resolve(id, sharing: sharing) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             // Streams just this page out of the archive (extract-on-demand), not the whole book.
             guard let data = PageIndex.shared.withPageFile(forComicPath: rc.path, isArchive: rc.isArchive, index: n, {
                 ServerImage.jpegData(from: $0, maxPixel: maxPixel)
@@ -81,10 +81,10 @@ enum ComicServerAPI {
         s["/api/comic/:id/thumb"] = { req in
             guard let id = req.params[":id"] else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             if OnlineServerLibrary.isOnlineID(id) {
-                do { return .ok(.data(try onMainAsync { try await OnlineServerLibrary.shared.image(id, page: nil, maxPixel: 600) }, contentType: "image/jpeg")) }
+                do { return .ok(.data(try onMainAsync { try await sharing.online.image(id, page: nil, maxPixel: 600) }, contentType: "image/jpeg")) }
                 catch { return onlineServerError(error) }
             }
-            guard let rc = resolve(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let rc = resolve(id, sharing: sharing) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             guard let data = PageIndex.shared.withPageFile(forComicPath: rc.path, isArchive: rc.isArchive, index: 0, {
                 ServerImage.jpegData(from: $0, maxPixel: 600)
             })
@@ -92,7 +92,7 @@ enum ComicServerAPI {
             return .ok(.data(data, contentType: "image/jpeg"))
         }
 
-        s["/api/collections"] = { _ in jsonResponse(onMainSync { collectionsJSON() }) }
+        s["/api/collections"] = { _ in jsonResponse(onMainSync { collectionsJSON(sharing) }) }
 
         s.POST["/api/comic/:id/progress"] = { req in
             guard let id = req.params[":id"] else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
@@ -100,13 +100,13 @@ enum ComicServerAPI {
                   let index = obj["index"] as? Int else { return .raw(400, "Bad Request", ["Content-Length": "0"], nil) }
             if OnlineServerLibrary.isOnlineID(id) {
                 do {
-                    try onMainAsync { try await OnlineServerLibrary.shared.saveProgress(id, index: index,
+                    try onMainAsync { try await sharing.online.saveProgress(id, index: index,
                         seconds: max(0, obj["readingSeconds"] as? Double ?? 0), visited: max(0, obj["visitedPages"] as? Int ?? 0),
-                        clientID: obj["clientID"] as? String, sequence: (obj["sequence"] as? NSNumber)?.int64Value) }
+                        clientID: obj["clientID"] as? String, sequence: (obj["sequence"] as? NSNumber)?.int64Value, sharing: sharing) }
                     return jsonResponse(["ok": true])
                 } catch { return onlineServerError(error) }
             }
-            guard let rc = resolve(id) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
+            guard let rc = resolve(id, sharing: sharing) else { return .raw(404, "Not Found", ["Content-Length": "0"], nil) }
             let pages = PageIndex.shared.pages(forComicPath: rc.path, isArchive: rc.isArchive)
             guard pages.indices.contains(index) else { return .raw(400, "Bad Request", ["Content-Length": "0"], nil) }
             // `pages` here are entry URLs (no extraction) — just their filenames for the resume key.
@@ -117,7 +117,7 @@ enum ComicServerAPI {
                         lastPage: PageIndex.shared.pageKey(forComicPath: rc.path, isArchive: rc.isArchive, index: index) ?? pages[index].lastPathComponent,
                         seconds: max(0, obj["readingSeconds"] as? Double ?? 0),
                         visited: max(0, obj["visitedPages"] as? Int ?? 0),
-                        clientID: obj["clientID"] as? String, sequence: (obj["sequence"] as? NSNumber)?.int64Value)
+                        clientID: obj["clientID"] as? String, sequence: (obj["sequence"] as? NSNumber)?.int64Value, sharing: sharing)
                 }
             } catch { return .raw(500, "Progress could not be saved", ["Content-Length": "0"], nil) }
             return jsonResponse(["ok": true])
@@ -128,8 +128,8 @@ enum ComicServerAPI {
 
     /// Library level as JSON, mirroring `LibraryModel.entries(at:)`. `dirToken` must resolve to a
     /// folder under a scanned root (else nil → 404), preventing arbitrary directory listing.
-    @MainActor private static func libraryJSON(dirToken: String?) -> [String: Any]? {
-        let library = LibraryModel.shared
+    @MainActor private static func libraryJSON(sharing: SharingLibrary, dirToken: String?) -> [String: Any]? {
+        let library = sharing.library()
         var dir: URL?
         if let token = dirToken, let path = decodePath(token) {
             let u = URL(fileURLWithPath: path).standardizedFileURL
@@ -150,15 +150,15 @@ enum ComicServerAPI {
         return ["groups": groups, "comics": comics, "scanning": library.isScanning]
     }
 
-    @MainActor private static func collectionsJSON() -> [String: Any] {
-        let cols = CollectionStore.shared.collections.map { col -> [String: Any] in
+    @MainActor private static func collectionsJSON(_ sharing: SharingLibrary) -> [String: Any] {
+        let cols = sharing.collections().map { col -> [String: Any] in
             let items = col.items.map { item -> [String: Any] in
                 var d: [String: Any] = ["id": item.id, "title": item.title, "kind": item.kind.rawValue]
                 if let c = item.cover { d["cover"] = c }
                 if item.mustRead { d["mustRead"] = true }
                 // Library items are addressable by the same encoded path as /api/library.
                 if item.kind == .library, let p = item.path { d["comicId"] = encodePath(p) }
-                else if let id = OnlineServerLibrary.shared.address(for: item) {
+                else if let id = sharing.online.address(for: item) {
                     d["comicId"] = id
                     d["opensCatalog"] = item.remoteComic?.opensCatalog ?? true
                 }
@@ -170,10 +170,10 @@ enum ComicServerAPI {
     }
 
     /// Validate an id against the real library (on main) and return an off-main snapshot.
-    private static func resolve(_ id: String) -> ResolvedComic? {
+    private static func resolve(_ id: String, sharing: SharingLibrary) -> ResolvedComic? {
         guard let path = decodePath(id) else { return nil }
         return onMainSync {
-            guard let c = LibraryModel.shared.comics.first(where: { $0.url.path == path }) else { return nil }
+            guard let c = sharing.comic(at: path) else { return nil }
             return ResolvedComic(path: c.url.path, isArchive: c.isArchive)
         }
     }
@@ -213,13 +213,11 @@ enum ServerProgress {
     @MainActor @discardableResult
     static func commit(key: String, index: Int, count: Int, lastPage: String,
                        seconds: Double, visited: Int, clientID: String?, sequence: Int64?,
-                       directory: URL = CentralStore.stateDir) throws -> Bool {
+                       directory: URL = CentralStore.stateDir, sharing: SharingLibrary? = nil) throws -> Bool {
         guard ReadingPosition.canSave(index: index, count: count, seconds: seconds) else {
             throw CocoaError(.coderInvalidValue)
         }
-        if directory == CentralStore.stateDir, AppModel.shared.currentComicKey == key {
-            AppModel.shared.flushCurrentState()
-        }
+        if directory == CentralStore.stateDir { sharing?.flush(key) }
         let files = ComicStateFiles(directory: directory)
         var state = files.load(forKey: key) ?? ComicState()
         if let clientID, let sequence {
@@ -241,7 +239,7 @@ enum ServerProgress {
         try files.save(state, forKey: key)
         ReadingStateRevision.shared.changed()
         if directory == CentralStore.stateDir {
-            LibraryModel.shared.applyReadingState(comicKey: key)
+            sharing?.library().applyReadingState(comicKey: key)
             if reading, !NotionTracker.isTestHost { NotionTracker.shared.capture(key: key, state: state) }
         }
         return true
@@ -252,7 +250,6 @@ enum ServerProgress {
 /// Protected URLs/cookies stay on the Mac; paired clients receive opaque ids and JPEGs.
 @MainActor
 final class OnlineServerLibrary {
-    static let shared = OnlineServerLibrary()
     enum Failure: LocalizedError {
         case unavailable, unsupported, noPages, invalidPage, timeout
         var errorDescription: String? {
@@ -277,7 +274,7 @@ final class OnlineServerLibrary {
     private let loadCatalog: @MainActor (SourcePlugin, URL) async throws -> RemoteCatalog
     private let loadPages: @MainActor (SourcePlugin, RemoteComic) async throws -> [PluginResourceRequest]
 
-    init(collections: @escaping @MainActor () -> [Collection] = { CollectionStore.shared.collections },
+    init(collections: @escaping @MainActor () -> [Collection],
          plugins: @escaping @MainActor () -> [SourcePlugin] = { SourcePluginStore.shared.plugins },
          catalog: @escaping @MainActor (SourcePlugin, URL) async throws -> RemoteCatalog = { try await SourcePluginRuntime.shared.catalog(plugin: $0, at: $1) },
          pages: @escaping @MainActor (SourcePlugin, RemoteComic) async throws -> [PluginResourceRequest] = { try await SourcePluginRuntime.shared.pageResources(for: $0, comic: $1) },
@@ -400,13 +397,13 @@ final class OnlineServerLibrary {
         return data
     }
     func saveProgress(_ id: String, index: Int, seconds: Double = 0, visited: Int = 0,
-                      clientID: String? = nil, sequence: Int64? = nil) async throws {
+                      clientID: String? = nil, sequence: Int64? = nil, sharing: SharingLibrary? = nil) async throws {
         let (comic, pages) = try await resources(id)
         guard pages.indices.contains(index), let url = comic.pageURL else { throw Failure.invalidPage }
         let key = comic.readingKey
         let committed = try ServerProgress.commit(key: key, index: index, count: pages.count,
             lastPage: PluginResourceRegistry.shared.boundURL(for: pages[index]).absoluteString,
-            seconds: seconds, visited: visited, clientID: clientID, sequence: sequence)
+            seconds: seconds, visited: visited, clientID: clientID, sequence: sequence, sharing: sharing)
         guard committed else { return }
         history.record(Comic(url: url, series: comic.series ?? comic.title, isArchive: false,
             coverURL: comic.coverRequest.map { PluginResourceRegistry.shared.boundURL(for: $0) }, pageCount: pages.count,
