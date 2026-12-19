@@ -1,13 +1,5 @@
 import Foundation
 
-/// An OPDS catalog the user has registered (name + root feed URL). Persisted by
-/// `OPDSCatalogStore`; presets seed a few public-domain sources.
-struct OPDSCatalog: Identifiable, Hashable, Codable {
-    var name: String
-    var url: URL
-    var id: String { url.absoluteString }
-}
-
 /// A single `<link>` in an OPDS feed/entry, classified by its `rel`/`type`.
 struct OPDSLink: Hashable {
     let href: URL

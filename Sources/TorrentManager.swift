@@ -48,10 +48,6 @@ final class TorrentSettingsStore {
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && !$0.hasPrefix("#") }
     }
-
-    func resetTrackers() {
-        trackerText = Self.defaultTrackers.joined(separator: "\n")
-    }
 }
 
 @MainActor
@@ -131,10 +127,6 @@ final class TorrentManager {
 
     var activeCount: Int {
         items.filter { $0.state == .downloading || $0.state == .seeding }.count
-    }
-
-    var seededCount: Int {
-        items.filter { $0.state == .seeding }.count
     }
 
     func startTorrentSessionIfNeeded() throws {
@@ -334,13 +326,6 @@ final class TorrentManager {
             NSWorkspace.shared.activateFileViewerSelecting([torrentURL])
         } else if let sourceURL = item.sourceURL {
             NSWorkspace.shared.activateFileViewerSelecting([sourceURL])
-        }
-    }
-
-    func stopAllSeeds() {
-        let seeds = items.filter { $0.state == .seeding }
-        for item in seeds {
-            remove(item)
         }
     }
 

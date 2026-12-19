@@ -74,7 +74,6 @@ struct LibraryView: View {
 
     /// Shared cover width and insets keep section headings, cards, and controls on the same guides.
     private static var cardWidth: CGFloat { GridStyle.shelfWidth }
-    private static let gridSpacing = GridStyle.spacing
     private static let gridHPadding = GridStyle.hPadding
 
     /// A scrolling, width-filling grid of same-size cards, with an optional header above it
@@ -840,16 +839,6 @@ struct LibraryView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) { localOnly ? AnyView(localToolbar) : AnyView(toolbar) }
-    }
-
-    private var emptyScan: some View {
-        VStack(spacing: 16) {
-            Image(systemName: "magnifyingglass").font(.system(size: 44)).foregroundStyle(.secondary)
-            Text("No comics found in your folders").font(.title3.bold())
-            Button { library.rescan() } label: { Label("Rescan", systemImage: "arrow.clockwise") }
-                .pointingHandCursor()
-        }
         .overlay(alignment: .top) { localOnly ? AnyView(localToolbar) : AnyView(toolbar) }
     }
 

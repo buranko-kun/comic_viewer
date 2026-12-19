@@ -60,32 +60,6 @@ final class DownloadDestinationStore {
     }
 }
 
-/// Shared queue button used throughout the app chrome. The badge reflects downloading + queued
-/// jobs and opens the same live Downloads panel from any major section.
-struct DownloadQueueButton: View {
-    var showLabel = false
-    @State private var manager = DownloadManager.shared
-    @State private var showDownloads = false
-
-    var body: some View {
-        Button {
-            showDownloads = true
-        } label: {
-            HStack(spacing: 12) {
-            Image(systemName: "arrow.down.circle")
-                .activeTransferBadge(manager.activeCount)
-                if showLabel { Text("Downloads"); Spacer(minLength: 0) }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .pointingHandCursor()
-        .sheet(isPresented: $showDownloads) {
-            DownloadsView()
-        }
-    }
-}
-
 /// One place for active file downloads and torrent transfers.
 struct TransfersQueueButton: View {
     var showLabel = false
@@ -134,21 +108,5 @@ private struct TransfersView: View {
             }
         }
         .background(AppSurface()).preferredColorScheme(.dark)
-    }
-}
-
-extension View {
-    func activeTransferBadge(_ count: Int) -> some View {
-        overlay(alignment: .topTrailing) {
-            if count > 0 {
-                Text("\(count)")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 4)
-                    .padding(.vertical, 1)
-                    .background(.red, in: Capsule())
-                    .offset(x: 8, y: -8)
-            }
-        }
     }
 }

@@ -351,7 +351,6 @@ private struct UnifiedSearchCard: View {
     let item: RemoteComic
     var lastOpened = false
     let onTap: () -> Void
-    private let downloads = DownloadManager.shared
     @State private var hovering = false
 
     private var dragValue: String {

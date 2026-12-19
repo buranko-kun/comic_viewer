@@ -477,9 +477,6 @@ final class AppRouter {
         route = .onlineSearch
     }
 
-    /// Open the online source browser.
-    func showBrowse() { leaveReadingList(); route = .browse }
-
     func showOnlineRoot() {
         rememberNavigation()
         leaveReadingList()

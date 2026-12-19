@@ -121,11 +121,4 @@ struct SharingTab: View {
         }
         return NativeSettingsForm(title: "Share over Wi-Fi", rows: rows)
     }
-
-    private func row(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
-            Text(label).font(.caption.weight(.semibold)).frame(width: 90, alignment: .leading)
-            Text(value).font(.caption).textSelection(.enabled)
-        }
-    }
 }

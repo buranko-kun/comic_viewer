@@ -89,14 +89,6 @@ final class ReaderSession {
         return openSeq
     }
 
-    func setRemoteMode(_ remote: Bool) {
-        if remote {
-            source = .remote
-        } else {
-            source = .local(streamer: nil)
-        }
-    }
-
     func setStreamer(_ streamer: ArchiveStreamer?) {
         guard !source.isRemote else { return }
         source = .local(streamer: streamer)

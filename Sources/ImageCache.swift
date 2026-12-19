@@ -4,8 +4,6 @@ import Foundation
 /// instant and decoding never blocks the main thread. Keyed by URL (single display
 /// size per session). Small capacity keeps memory bounded.
 actor ImageCache {
-    static let defaultMaxBytes = 256 * 1024 * 1024
-
     private var store: [URL: DisplayImage] = [:]
     private var order: [URL] = []          // oldest → newest
     private var costs: [URL: Int] = [:]

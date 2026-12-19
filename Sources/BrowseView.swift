@@ -48,8 +48,6 @@ struct BrowseView: View {
     static let pageSize = 400
     // Set when the user picks "New Collection…" from a card, to present the naming sheet.
     @State private var pendingNewCollectionItem: CollectionItem?
-    // Presents the Downloads queue panel.
-    @State private var showDownloads = false
     private let downloadManager = DownloadManager.shared
 
     private struct CatalogOption: Identifiable {

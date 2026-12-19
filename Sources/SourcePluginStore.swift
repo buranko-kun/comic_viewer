@@ -14,7 +14,6 @@ final class SourcePluginStore {
     private let didChange: (String) -> Void
     private var fileURL: URL { baseDirectory.appendingPathComponent("source-plugins.json") }
     private var directory: URL { baseDirectory.appendingPathComponent("source-plugins", isDirectory: true) }
-    static var pluginDirectory: URL { CentralStore.baseDir.appendingPathComponent("source-plugins", isDirectory: true) }
 
     init(baseDirectory: URL = CentralStore.baseDir,
          validate: ((String) async throws -> SourcePluginManifest)? = nil,

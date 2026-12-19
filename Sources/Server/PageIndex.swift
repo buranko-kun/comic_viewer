@@ -58,9 +58,6 @@ final class PageIndex: @unchecked Sendable {
     func pageFile(forComicPath path: String, isArchive: Bool, index: Int) -> URL? {
         withPageFile(forComicPath: path, isArchive: isArchive, index: index) { $0 }
     }
-    func coverFile(forComicPath path: String, isArchive: Bool) -> URL? {
-        pageFile(forComicPath: path, isArchive: isArchive, index: 0)
-    }
     func allPageFiles(forComicPath path: String, isArchive: Bool) -> [URL] {
         withAllPageFiles(forComicPath: path, isArchive: isArchive) { $0 } ?? []
     }

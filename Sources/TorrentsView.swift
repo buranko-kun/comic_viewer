@@ -154,35 +154,6 @@ struct TorrentsView: View {
             }
         }
     }
-
-    private func dismissWindow() {
-        NSApp.keyWindow?.sheetParent?.endSheet(NSApp.keyWindow!)
-    }
-}
-
-/// Reusable toolbar button for the torrent panel.
-struct TorrentQueueButton: View {
-    var showLabel = false
-    @State private var manager = TorrentManager.shared
-    @State private var showTorrents = false
-
-    var body: some View {
-        Button {
-            showTorrents = true
-        } label: {
-            HStack(spacing: 12) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .activeTransferBadge(manager.activeCount)
-                if showLabel { Text("Torrents"); Spacer(minLength: 0) }
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.borderless)
-        .pointingHandCursor()
-        .sheet(isPresented: $showTorrents) {
-            TorrentsView()
-        }
-    }
 }
 
 private struct TorrentRow: View {

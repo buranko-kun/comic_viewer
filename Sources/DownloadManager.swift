@@ -158,10 +158,6 @@ final class DownloadManager {
             .components(separatedBy: CharacterSet.alphanumerics.inverted).joined()
     }
 
-    var isDownloading: Bool {
-        jobs.contains { if case .downloading = $0.status { return true } else { return false } }
-    }
-    /// Downloading + queued — drives the toolbar badge.
     var activeCount: Int {
         jobs.filter { switch $0.status { case .downloading, .queued: return true; default: return false } }.count
     }
