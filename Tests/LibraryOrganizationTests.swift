@@ -2,6 +2,20 @@ import XCTest
 @testable import ComicViewer
 
 final class LibraryBoundaryTests: XCTestCase {
+    @MainActor
+    func testCollectionRankingReadsEachKeyOnceAndPreservesTies() {
+        let items = ["a", "b", "c"].map {
+            CollectionItem(library: ReadingListSupport.comic(at: "/tmp/" + $0 + ".cbz"))
+        }
+        var calls = 0
+        let sorted = CollectionSortSupport.ranked(items) { item in
+            calls += 1
+            return item.path == items[0].path ? 0 : 1
+        }
+        XCTAssertEqual(calls, items.count)
+        XCTAssertEqual(sorted.map { $0.path }, [items[1].path, items[2].path, items[0].path])
+    }
+
     func testResetRetainsOrientationAndOnlyRemovesRequestedMarkers() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
