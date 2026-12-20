@@ -116,7 +116,11 @@ struct RootView: View {
                let start = Double(value) {
                 let milliseconds = (Date().timeIntervalSince1970 - start) * 1000
                 print("APP_ROOT_APPEAR_MS=\(milliseconds)")
-                DispatchQueue.main.async { NSApp.terminate(nil) }
+                if let path = ProcessInfo.processInfo.environment["COMIC_VIEWER_MEMORY_FIXTURE"] {
+                    Task { await AppMemoryProfile.run(path: path, router: router, model: model) }
+                } else {
+                    DispatchQueue.main.async { NSApp.terminate(nil) }
+                }
             }
             #endif
         }

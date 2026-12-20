@@ -45,6 +45,7 @@
 		1AA4719AAE201183A40D269D /* SourcePluginSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC41B448DB2D11FDE6F54A36 /* SourcePluginSession.swift */; };
 		1BF0CD49E65758E02294F25E /* SmartCollectionsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1751CCD02397455AEACCC32B /* SmartCollectionsTests.swift */; };
 		1CDE4857731E0FDAFB52B83B /* RootView.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB89C5C66AADE3856FFE5C7B /* RootView.swift */; };
+		1AFD3592273BFDE96245AFFD /* AppMemoryProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = AD07BE18569BB2730BA377A0 /* AppMemoryProfile.swift */; };
 		6305A5069337A6FDE13AED16 /* NavigationHistory.swift in Sources */ = {isa = PBXBuildFile; fileRef = 67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */; };
 		4CF928E9F8DEC2A6966B3CD1 /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 173297491365C9F331E2C55E /* AppRouter.swift */; };
 		77872FDB5B59A3DEE693241D /* ReaderCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5E1BEFE34251A9E678603A3 /* ReaderCoordinator.swift */; };
@@ -441,6 +442,7 @@
 		E972DBD815E711F95EF73482 /* SourceOpener.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceOpener.swift; sourceTree = "<group>"; };
 		EB3C76DF5A7DD0FE5BBABBA2 /* DownloadsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DownloadsView.swift; sourceTree = "<group>"; };
 		EB89C5C66AADE3856FFE5C7B /* RootView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RootView.swift; sourceTree = "<group>"; };
+		AD07BE18569BB2730BA377A0 /* AppMemoryProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppMemoryProfile.swift; sourceTree = "<group>"; };
 		67F6AC9755DACB5E3E9AAF2E /* NavigationHistory.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NavigationHistory.swift; sourceTree = "<group>"; };
 		173297491365C9F331E2C55E /* AppRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouter.swift; sourceTree = "<group>"; };
 		C5E1BEFE34251A9E678603A3 /* ReaderCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReaderCoordinator.swift; sourceTree = "<group>"; };
@@ -505,6 +507,7 @@
 				C006D7867F2D5A966B67F432 /* AppModel.swift */,
 				E3C6C59A83B84AFBFAECDEEF /* ComicViewerApp.swift */,
 				EB89C5C66AADE3856FFE5C7B /* RootView.swift */,
+				AD07BE18569BB2730BA377A0 /* AppMemoryProfile.swift */,
 				644FBD110E0BB5B589C4B899 /* AppNavigationShell.swift */,
 				2917589923E5BEF235CD0C9A /* AppOverlays.swift */,
 				B4B3A9CE83363B5DBF068795 /* Navigation */,
@@ -1254,6 +1257,7 @@
 				964B2322C747FAE7C9BD9F66 /* RemotePrefetchScheduler.swift in Sources */,
 				EF1D005639C014BA53F491C4 /* RemoteReadingHistory.swift in Sources */,
 				1CDE4857731E0FDAFB52B83B /* RootView.swift in Sources */,
+				1AFD3592273BFDE96245AFFD /* AppMemoryProfile.swift in Sources */,
 				6305A5069337A6FDE13AED16 /* NavigationHistory.swift in Sources */,
 				4CF928E9F8DEC2A6966B3CD1 /* AppRouter.swift in Sources */,
 				77872FDB5B59A3DEE693241D /* ReaderCoordinator.swift in Sources */,

@@ -38,6 +38,9 @@ jobs:
               raise SystemExit("Missing startup measurement")
           PY
 
+      - name: Profile standalone reader allocations and close cycles
+        run: python3 tools/profile-app-memory.py build/ci/Build/Products/Debug/ComicViewer.app/Contents/MacOS/ComicViewer
+
       - name: Test iOS app
         run: xcodebuild test -scheme ComicViewerMobile -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' -derivedDataPath build/ios-ci
 
