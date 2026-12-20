@@ -5,6 +5,12 @@ import Foundation
 /// its visual orientation (decoded with kCGImageSourceCreateThumbnailWithTransform),
 /// so `isPortrait` is simply height > width of that bitmap.
 struct DisplayImage: Identifiable {
+    #if DEBUG
+    // Shared by value copies so the profiler can track reader ownership without
+    // retaining the bitmap or depending on Core Foundation weak references.
+    final class Lifetime: Sendable {}
+    let lifetime = Lifetime()
+    #endif
     let id = UUID()
     let cgImage: CGImage
     let isPortrait: Bool
