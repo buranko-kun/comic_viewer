@@ -13,6 +13,7 @@ import Foundation
 actor ArchiveStreamer {
     let archive: URL
     let dir: URL
+    private let checked: ArchiveExtractor.CheckedListing?
     private let entryForURL: [URL: String]
     private let backgroundEntries: [String]
 
@@ -25,7 +26,9 @@ actor ArchiveStreamer {
 
     private let backgroundBatchSize = 16
 
-    init(archive: URL, dir: URL, pages: [(url: URL, entry: String)]) {
+    init(archive: URL, dir: URL, pages: [(url: URL, entry: String)],
+         checked: ArchiveExtractor.CheckedListing? = nil) {
+        self.checked = checked
         self.archive = archive
         self.dir = dir
         self.entryForURL = Dictionary(
@@ -72,8 +75,8 @@ actor ArchiveStreamer {
                 continue
             }
 
-            let task = Task.detached(priority: .userInitiated) { [archive, dir] in
-                ArchiveExtractor.extractEntries(archive, [entry], into: dir)
+            let task = Task.detached(priority: .userInitiated) { [archive, dir, checked] in
+                ArchiveExtractor.extractEntries(archive, [entry], into: dir, checked: checked)
                 return ArchiveExtractor.containedURL(entry, under: dir, requireFile: true) != nil && ArchiveExtractor.fileSize(url) > 0
             }
 
@@ -128,11 +131,12 @@ actor ArchiveStreamer {
             let batch = Array(backgroundEntries[backgroundIndex..<end])
             backgroundIndex = end
 
-            let ok = await Task.detached(priority: .utility) { [archive, dir] in
+            let ok = await Task.detached(priority: .utility) { [archive, dir, checked] in
                 ArchiveExtractor.extractEntries(
                     archive,
                     batch,
-                    into: dir
+                    into: dir,
+                    checked: checked
                 )
             }.value
 

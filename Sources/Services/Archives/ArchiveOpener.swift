@@ -90,10 +90,9 @@ final class ArchiveOpener {
         let plan = await Task.detached(
             priority: .userInitiated
         ) {
-            Self.planStreamedArchive(
-                archive,
-                startIndex: startIndex
-            )
+            autoreleasepool {
+                Self.planStreamedArchive(archive, startIndex: startIndex)
+            }
         }.value
         ReaderPerformance.metric(
             "archive_stream_plan",
@@ -113,7 +112,8 @@ final class ArchiveOpener {
             let streamer = ArchiveStreamer(
                 archive: archive,
                 dir: plan.dir,
-                pages: plan.pages
+                pages: plan.pages,
+                checked: plan.listing
             )
             let session = ArchiveSessionManager.Session(
                 archive: archive,
@@ -267,8 +267,8 @@ final class ArchiveOpener {
     nonisolated static func planStreamedArchive(
         _ archive: URL,
         startIndex: Int?
-    ) -> (dir: URL, pages: [(url: URL, entry: String)], startIndex: Int)? {
-        guard let listing = ArchiveExtractor.list(archive) else { return nil }
+    ) -> (dir: URL, pages: [(url: URL, entry: String)], startIndex: Int, listing: ArchiveExtractor.CheckedListing)? {
+        guard let listing = ArchiveExtractor.CheckedListing(archive) else { return nil }
 
         // Only stream ZIP-family archives: 7zz can seek to any entry cheaply. RAR/7z/solid
         // archives use the full-extract path.
@@ -329,17 +329,10 @@ final class ArchiveOpener {
 
         ArchiveExtractor.extractEntries(
             archive,
-            priority,
-            into: dir
+            Array(Set(priority)),
+            into: dir,
+            checked: listing
         )
-
-        guard !Task.isCancelled else {
-            try? FileManager.default.removeItem(at: dir)
-            return nil
-        }
-
-        // Chapter images are loaded lazily by thumbnail requests. Extracting every marked
-        // chapter here delays the first visible page in large omnibus/anthology archives.
 
         guard !Task.isCancelled else {
             try? FileManager.default.removeItem(at: dir)
@@ -354,7 +347,7 @@ final class ArchiveOpener {
         for candidate in safeStartIdx..<imageEntries.count {
             let page = pages[candidate]
             if ArchiveExtractor.fileSize(page.url) == 0 {
-                ArchiveExtractor.extractEntries(archive, [page.entry], into: dir)
+                ArchiveExtractor.extractEntries(archive, [page.entry], into: dir, checked: listing)
             }
             if ArchiveExtractor.containedURL(page.entry, under: dir, requireFile: true) != nil,
                ImageLoader.probe(page.url) != nil {
@@ -373,6 +366,6 @@ final class ArchiveOpener {
             return nil
         }
 
-        return (dir, pages, readableStartIndex)
+        return (dir, pages, readableStartIndex, listing)
     }
 }

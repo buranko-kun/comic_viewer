@@ -461,6 +461,21 @@ final class ArchiveTests: XCTestCase {
         XCTAssertEqual(ordered, ["p1.jpg", "p2.jpg", "p10.jpg", "p11.jpg", "p20.jpg"])
     }
 
+    func testCheckedListingRejectsReplacementAndUnknownEntries() throws {
+        let src = tmp.appendingPathComponent("snapshot")
+        _ = try writePages(src, names: ["001.jpg"])
+        let archive = tmp.appendingPathComponent("snapshot.cbz")
+        makeArchive(from: src, out: archive, type: "zip")
+        let listing = try XCTUnwrap(ArchiveExtractor.CheckedListing(archive))
+        let dest = tmp.appendingPathComponent("out")
+        XCTAssertFalse(ArchiveExtractor.extractEntries(archive, ["other.jpg"], into: dest, checked: listing))
+        XCTAssertTrue(ArchiveExtractor.extractEntries(archive, ["001.jpg"], into: dest, checked: listing))
+        let contents = try Data(contentsOf: archive)
+        try contents.write(to: archive, options: .atomic)
+        XCTAssertFalse(listing.matches(archive))
+        XCTAssertFalse(ArchiveExtractor.extractEntries(archive, ["001.jpg"], into: dest, checked: listing))
+    }
+
     func testExtractEntriesPullsOnlyRequestedPages() throws {
         let src = tmp.appendingPathComponent("src")
         let original = try writePages(src, names: ["001.jpg", "002.jpg", "003.jpg"])

@@ -50,6 +50,19 @@ enum ImageLoader {
             )
         }
 
+        let properties = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any]
+        // Native-size upright scans need neither a thumbnail nor a transform.
+        if let props = properties, let type = CGImageSourceGetType(src) as String?,
+           type == "public.jpeg" || type == "public.png",
+           (props[kCGImagePropertyOrientation] as? Int ?? 1) == 1,
+           let width = props[kCGImagePropertyPixelWidth] as? Int, width > 0,
+           let height = props[kCGImagePropertyPixelHeight] as? Int, height > 0,
+           max(width, height) <= maxPixel,
+           let image = CGImageSourceCreateImageAtIndex(src, 0,
+               [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) {
+            return DisplayImage(cgImage: image, isPortrait: image.height > image.width)
+        }
+
         let opts: [CFString: Any] = [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
@@ -64,7 +77,7 @@ enum ImageLoader {
         // dimensions, i.e. "1 inch × 1 inch") comes back distorted — squished toward a
         // square — which also flips the portrait/landscape verdict. Compare the thumbnail's
         // aspect to the true pixel aspect and, when they disagree, rebuild at the right one.
-        if let props = CGImageSourceCopyPropertiesAtIndex(src, 0, nil) as? [CFString: Any],
+        if let props = properties,
            let pw = props[kCGImagePropertyPixelWidth] as? Int,
            let ph = props[kCGImagePropertyPixelHeight] as? Int, pw > 0, ph > 0 {
             let exif = props[kCGImagePropertyOrientation] as? Int ?? 1

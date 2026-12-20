@@ -136,6 +136,16 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertEqual(bytes, cost)
     }
 
+    func testNativeAndDownsampledPageDimensions() throws {
+        let url = try makeImage(named: "native", width: 128, height: 256)
+        defer { try? FileManager.default.removeItem(at: url) }
+        let native = try XCTUnwrap(ImageLoader.decodeDisplay(url, maxPixel: 256))
+        XCTAssertEqual(native.pixelSize, CGSize(width: 128, height: 256))
+        let small = try XCTUnwrap(ImageLoader.decodeDisplay(data: Data(contentsOf: url), maxPixel: 128))
+        XCTAssertEqual(small.pixelSize, CGSize(width: 64, height: 128))
+        XCTAssertTrue(native.isPortrait && small.isPortrait)
+    }
+
     func testPageLimitBoundsPrefetchAndRetainsVisiblePage() async throws {
         let pages = try (0..<5).map { try makeImage(named: "limited-\($0)", width: 64, height: 64) }
         defer { for page in pages { try? FileManager.default.removeItem(at: page) } }

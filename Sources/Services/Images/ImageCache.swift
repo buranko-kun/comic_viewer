@@ -12,6 +12,7 @@ actor ImageCache {
     private var demandedURL: URL?
     private var neighbors: [URL] = []
     private(set) var decodeCount = 0
+    private(set) var firstDecodeMS: Double?
     private let maxBytes: Int
     private let maxPages: Int
     private let maxConcurrentPrefetch = 3
@@ -66,12 +67,14 @@ actor ImageCache {
 
         ReaderPerformance.event("image_cache miss")
         decodeCount += 1
+        let firstStart = decodeCount == 1 ? ReaderPerformance.now() : nil
         let task = Task.detached(priority: speculative ? .utility : .userInitiated) {
             autoreleasepool { ImageLoader.decodeDisplay(url, maxPixel: maxPixel) }
         }
         inFlight[url] = task
 
         let img = await task.value
+        if let firstStart { firstDecodeMS = ReaderPerformance.milliseconds(since: firstStart) }
         inFlight[url] = nil
 
         guard let img else {
@@ -289,7 +292,7 @@ actor RemotePageCache {
                 if Task.isCancelled { return nil }
                 do {
                     let data = try await PluginResourceTransport.data(for: request)
-                    if let image = ImageLoader.decodeDisplay(data: data, maxPixel: maxPixel) { return image }
+                    if let image = autoreleasepool(invoking: { ImageLoader.decodeDisplay(data: data, maxPixel: maxPixel) }) { return image }
                 } catch let error as PluginResourceError {
                     if !error.retryable { return nil }
                 } catch { return nil }

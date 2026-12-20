@@ -158,14 +158,37 @@ enum ArchiveExtractor {
         return type.isEmpty ? nil : (type, entries)
     }
 
+    /// One checked directory per streamed open. Refuse reuse if the file changes.
+    struct CheckedListing: Sendable {
+        let archive: URL
+        let type: String
+        let entries: [String]
+        private let fingerprint: ArchiveFingerprint
+
+        init?(_ archive: URL) {
+            guard let before = ArchiveFingerprint(archive: archive),
+                  let listing = ArchiveExtractor.list(archive),
+                  before == ArchiveFingerprint(archive: archive) else { return nil }
+            self.archive = archive
+            fingerprint = before
+            type = listing.type
+            entries = listing.entries
+        }
+
+        func matches(_ url: URL) -> Bool {
+            archive == url && fingerprint == ArchiveFingerprint(archive: url)
+        }
+    }
+
     /// Extract just `entries` (archive-internal paths, tree preserved) into `dir`, skipping any
     /// already present. Returns false if `7zz` is missing or the command fails — the caller then
     /// decides whether every needed file actually landed. RAR3/solid archives may report success
     /// yet produce nothing, so callers must verify the files they need exist.
     @discardableResult
-    static func extractEntries(_ archive: URL, _ entries: [String], into dir: URL) -> Bool {
+    static func extractEntries(_ archive: URL, _ entries: [String], into dir: URL,
+                               checked: CheckedListing? = nil) -> Bool {
         guard !entries.isEmpty else { return true }
-        guard let listing = list(archive),
+        guard let listing = checked ?? CheckedListing(archive), listing.matches(archive),
               entries.allSatisfy({ listing.entries.contains($0) && containedURL($0, under: dir) != nil }) else { return false }
         guard let z = sevenz else { return false }
         let fm = FileManager.default

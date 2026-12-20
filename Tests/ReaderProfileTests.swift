@@ -100,7 +100,8 @@ final class ReaderProfileTests: XCTestCase {
         let pages = min(count, model.items.count)
         guard pages > 1 else { throw CocoaError(.fileReadCorruptFile) }
         let bitmap = try XCTUnwrap(scroll.bitmapImageRepForCachingDisplay(in: scroll.bounds))
-        var peak = try residentMiB()
+        let firstRSS = try residentMiB()
+        var peak = firstRSS
         var peakCache = 0
         var draws: [Double] = []
         var maxHosts = 0
@@ -139,11 +140,14 @@ final class ReaderProfileTests: XCTestCase {
         XCTAssertGreaterThan(peakCache, 0)
         XCTAssertLessThanOrEqual(ReaderSession.cacheBudget, 64 * 1024 * 1024)
         if localPath == nil { XCTAssertLessThanOrEqual(peakCache, ReaderSession.cacheBudget) }
+        let stats = await model.decodeStats
+        let firstDecode = try XCTUnwrap(stats.firstMS)
         model.closeReader()
         let remaining = await model.decodedCacheBytes
         XCTAssertEqual(remaining, 0)
         XCTAssertNil(model.current)
+        let closedRSS = try residentMiB()
         draws.sort()
-        print("CBZ_PROFILE pages=\(pages) first_ms=\(first) draw_median_ms=\(draws[pages / 2]) draw_p95_ms=\(draws[(pages * 95 - 1) / 100]) rss_delta_mib=\(peak - baseline) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) max_hosts=\(maxHosts)")
+        print("CBZ_PROFILE pages=\(pages) first_ms=\(first) first_decode_ms=\(firstDecode) decodes=\(stats.count) rss_first_mib=\(firstRSS) rss_closed_mib=\(closedRSS) draw_median_ms=\(draws[pages / 2]) draw_p95_ms=\(draws[(pages * 95 - 1) / 100]) rss_delta_mib=\(peak - baseline) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) max_hosts=\(maxHosts)")
     }
 }

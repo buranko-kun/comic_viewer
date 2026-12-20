@@ -1,7 +1,6 @@
 import SwiftUI
 import AppKit
 import Observation
-import ImageIO
 
 /// The stateful reading session for one currently-open comic.
 ///
@@ -31,8 +30,6 @@ final class ReaderSession {
     private var comicKey: String?
     private var manualRotate: Bool?
     private var loadTask: Task<Void, Never>?
-    private var orientationProbeTask: Task<Void, Never>?
-    private var pagesLandscape = true
     private var source: ReaderPageSource = .local(streamer: nil)
     private var openSeq = 0
 
@@ -49,6 +46,12 @@ final class ReaderSession {
         self.readingLayout = readingLayout
     }
 
+    var decodeStats: (count: Int, firstMS: Double?) {
+        get async {
+            let active = cache
+            return await (active.decodeCount, active.firstDecodeMS)
+        }
+    }
     var decodedCacheBytes: Int { get async { await cache.estimatedMemoryBytes } }
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
@@ -81,8 +84,6 @@ final class ReaderSession {
         loadTask?.cancel()
         loadTask = nil
         cache = Self.makeCache()
-        orientationProbeTask?.cancel()
-        orientationProbeTask = nil
         stateStore.cancel()
 
         current = nil
@@ -96,7 +97,6 @@ final class ReaderSession {
             ? pathName.deletingPathExtension : name
         source = remote ? .remote : .local(streamer: nil)
         manualRotate = nil
-        pagesLandscape = true
         openSeq += 1
         openStartedAt = ReaderPerformance.now()
         ReaderPerformance.event("reader_open source=\(remote ? "remote" : "local")")
@@ -113,22 +113,17 @@ final class ReaderSession {
     }
 
     func applyComicFormatPreference() {
-        orientationProbeTask?.cancel(); orientationProbeTask = nil
         manualRotate = nil
     }
 
     @discardableResult
     func toggleReadingRotation() -> String {
-        orientationProbeTask?.cancel()
-        orientationProbeTask = nil
         manualRotate = !readingPortrait
         return readingPortrait ? "Vertical (pages rotated)" : "Horizontal (as-is)"
     }
 
     @discardableResult
     func toggleDefaultReadingRotation() -> String {
-        orientationProbeTask?.cancel()
-        orientationProbeTask = nil
         let settings = ReaderSettings.shared
         settings.defaultView = settings.defaultView == .horizontal ? .vertical : .horizontal
         manualRotate = nil
@@ -154,12 +149,6 @@ final class ReaderSession {
             items: newItems,
             folder: newFolder
         )
-
-        if let first = items.first, let local = source.localURL(for: first), let info = ImageLoader.probe(local) {
-            pagesLandscape = !info.isPortrait
-        } else {
-            pagesLandscape = true
-        }
 
         loadState()
 
@@ -265,14 +254,15 @@ final class ReaderSession {
             let signpost = ReaderPerformance.begin("Reader Page Load")
             defer { ReaderPerformance.end("Reader Page Load", signpost) }
 
-            // Resolve a cold series default before publishing the first visible page.
-            if let comicKey { await ComicFormatStore.shared.load(comicKey) }
+            // Decode while resolving inherited settings. Publish only when both are ready.
             guard !Task.isCancelled, token == loadToken else { return }
-            let img = await source.loadVisiblePage(
+            async let decoded = source.loadVisiblePage(
                 primary: url,
                 maxPixel: maxPixel,
                 cache: cache
             )
+            if let comicKey { await ComicFormatStore.shared.load(comicKey) }
+            let img = await decoded
 
             guard !Task.isCancelled, token == loadToken else { return }
             ReaderPerformance.metric("reader_page_ready", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
@@ -290,14 +280,6 @@ final class ReaderSession {
             failedName = (img == nil) ? url.lastPathComponent : nil
             failedURL = (img == nil) ? url : nil
 
-            if source.isRemote,
-               !ComicFormatStore.shared.isHorizontal(comicKey),
-               manualRotate == nil,
-               orientationProbeTask == nil,
-               let firstURL = items.first {
-                startRemoteOrientationProbe(firstURL, openGeneration: openSeq)
-            }
-
             finishOpening()
 
             guard !Task.isCancelled, token == loadToken else { return }
@@ -305,18 +287,6 @@ final class ReaderSession {
             guard readingLayout() == .pages else { return }
             let ns = navigation.neighbors()
             await source.prefetch(ns, maxPixel: maxPixel, cache: cache)
-        }
-    }
-
-    private func startRemoteOrientationProbe(_ url: URL, openGeneration: Int) {
-        orientationProbeTask?.cancel()
-        orientationProbeTask = Task { [weak self] in
-            guard let self else { return }
-            guard let landscape = await Self.remotePageIsLandscape(url) else { return }
-            guard !Task.isCancelled,
-                  self.openSeq == openGeneration,
-                  self.manualRotate == nil else { return }
-            self.pagesLandscape = landscape
         }
     }
 
@@ -424,7 +394,6 @@ final class ReaderSession {
         navigation.loadState(result.state)
         if let comicKey {
             ComicFormatStore.shared.remember(result.state?.horizontalFormat, for: comicKey)
-            Task { await ComicFormatStore.shared.load(comicKey) }
         }
 
         if result.migratedFromLegacy {
@@ -455,25 +424,6 @@ final class ReaderSession {
         return min(8192, Int(longest.rounded(.up)))
     }
 
-    private nonisolated static func remotePageIsLandscape(_ url: URL) async -> Bool? {
-        var request = URLRequest(url: url)
-        request.timeoutInterval = 15
-        request.cachePolicy = .returnCacheDataElseLoad
-
-        guard let (data, response) = try? await URLSession.shared.data(for: request),
-              let http = response as? HTTPURLResponse,
-              (200..<300).contains(http.statusCode),
-              let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let properties = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
-              let width = properties[kCGImagePropertyPixelWidth] as? NSNumber,
-              let height = properties[kCGImagePropertyPixelHeight] as? NSNumber
-        else {
-            return nil
-        }
-
-        return width.doubleValue >= height.doubleValue
-    }
-
     func setFailure(name: String, url: URL) {
         if let openStartedAt {
             ReaderPerformance.metric(
@@ -496,8 +446,6 @@ final class ReaderSession {
         loadTask?.cancel()
         loadTask = nil
         cache = Self.makeCache()
-        orientationProbeTask?.cancel()
-        orientationProbeTask = nil
         stateStore.cancel()
         isLoadingPage = false
         openStartedAt = nil
