@@ -115,6 +115,7 @@ struct NativeContinuousComicReader: NSViewRepresentable {
         private var hosts: [Int: ContinuousReaderPageHost] = [:]
         private var aspects: [CGFloat] = []
         private var firstChangedAspect: Int?
+        private(set) var createdHostCount = 0
         private var hostedRange: ClosedRange<Int>?
         private var metrics = ContinuousReaderPageMetrics(aspects: [], width: 0)
         private var contentWidth: CGFloat = 0
@@ -190,19 +191,29 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             guard let visiblePages = metrics.visiblePages(from: bounds.minY, through: bounds.maxY) else { return }
             guard reposition || hostedRange != visiblePages else { return }
             hostedRange = visiblePages
+            // Transfer outgoing views directly to incoming pages in the same layout pass.
+            // No offscreen pool survives a resize, jump or reader teardown.
+            var outgoing: [ContinuousReaderPageHost] = []
             for index in Array(hosts.keys) where !visiblePages.contains(index) {
-                hosts.removeValue(forKey: index)?.recycle()
                 tasks.removeValue(forKey: index)?.cancel()
+                if let host = hosts.removeValue(forKey: index) { outgoing.append(host) }
             }
+            defer { for host in outgoing { host.recycle() } }
             for index in visiblePages {
                 let host: ContinuousReaderPageHost
                 if let existing = hosts[index] { host = existing }
                 else {
-                    host = ContinuousReaderPageHost(page: index)
-                    host.image.makeContextMenu = { [weak self] in self?.makeContextMenu() }
+                    if let recycled = outgoing.popLast() {
+                        host = recycled
+                        host.prepare(page: index)
+                    } else {
+                        host = ContinuousReaderPageHost(page: index)
+                        createdHostCount += 1
+                        host.image.makeContextMenu = { [weak self] in self?.makeContextMenu() }
+                        document.addSubview(host)
+                    }
                     host.retry = { [weak self] in self?.load(index) }
                     hosts[index] = host
-                    document.addSubview(host)
                     load(index)
                 }
                 host.frame = CGRect(x: (viewportWidth - contentWidth) / 2,
@@ -251,8 +262,7 @@ final class ContinuousReaderPageHost: NSView {
     init(page: Int) {
         super.init(frame: .zero)
         image.imageScaling = .scaleProportionallyUpOrDown
-        image.setAccessibilityLabel("Page \(page + 1)")
-        label.stringValue = "Loading page \(page + 1)…"
+        prepare(page: page)
         label.textColor = .secondaryLabelColor
         label.alignment = .center
         retryButton.target = self; retryButton.action = #selector(retryClicked)
@@ -265,6 +275,13 @@ final class ContinuousReaderPageHost: NSView {
         image.frame = bounds
         label.frame = CGRect(x: 0, y: bounds.midY, width: bounds.width, height: 24)
         retryButton.frame = CGRect(x: bounds.midX - 50, y: bounds.midY - 34, width: 100, height: 28)
+    }
+    func prepare(page: Int) {
+        image.image = nil
+        image.setAccessibilityLabel("Page \(page + 1)")
+        label.stringValue = "Loading page \(page + 1)…"
+        retry = nil
+        showLoading()
     }
     func recycle() {
         image.image = nil

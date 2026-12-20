@@ -127,7 +127,10 @@ final class ReaderProfileTests: XCTestCase {
             peakCache = max(peakCache, await model.decodedCacheBytes)
             peak = max(peak, try residentMiB())
         }
-        if localPath == nil { XCTAssertLessThanOrEqual(maxHosts, 4) }
+        if localPath == nil {
+            XCTAssertLessThanOrEqual(maxHosts, 4)
+            XCTAssertLessThanOrEqual(coordinator.createdHostCount, 4)
+        }
         model.goTo(index: 0)
         coordinator.synchronize()
         let outstanding = Array(coordinator.tasks.values)
@@ -148,6 +151,6 @@ final class ReaderProfileTests: XCTestCase {
         XCTAssertNil(model.current)
         let closedRSS = try residentMiB()
         draws.sort()
-        print("CBZ_PROFILE pages=\(pages) first_ms=\(first) first_decode_ms=\(firstDecode) decodes=\(stats.count) rss_first_mib=\(firstRSS) rss_closed_mib=\(closedRSS) draw_median_ms=\(draws[pages / 2]) draw_p95_ms=\(draws[(pages * 95 - 1) / 100]) rss_delta_mib=\(peak - baseline) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) max_hosts=\(maxHosts)")
+        print("CBZ_PROFILE pages=\(pages) first_ms=\(first) first_decode_ms=\(firstDecode) decodes=\(stats.count) rss_first_mib=\(firstRSS) rss_closed_mib=\(closedRSS) draw_median_ms=\(draws[pages / 2]) draw_p95_ms=\(draws[(pages * 95 - 1) / 100]) rss_delta_mib=\(peak - baseline) rss_start_mib=\(baseline) rss_sample_max_mib=\(peak) cache_max_mib=\(Double(peakCache) / 1_048_576) hosts_created=\(coordinator.createdHostCount) max_hosts=\(maxHosts)")
     }
 }
