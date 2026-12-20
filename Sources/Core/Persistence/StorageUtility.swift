@@ -44,11 +44,11 @@ final class StorageUtility {
     private(set) var isScanning = false
     private(set) var errorMessage: String?
 
-    func scan() {
+    func scan(library: LibraryModel) {
         guard !isScanning else { return }
 
-        let comics = LibraryModel.shared.comics.filter { !$0.isRemote }
-        let roots = LibraryModel.shared.folders
+        let comics = library.comics.filter { !$0.isRemote }
+        let roots = library.folders
         isScanning = true
         errorMessage = nil
 
@@ -70,7 +70,7 @@ final class StorageUtility {
     /// Move a library comic and its generated archive metadata sidecar to the Trash.
     /// Reading state is removed after the filesystem move succeeds.
     @discardableResult
-    func delete(_ item: StorageComic) -> Bool {
+    func delete(_ item: StorageComic, library: LibraryModel) -> Bool {
         let fm = FileManager.default
 
         do {
@@ -95,7 +95,7 @@ final class StorageUtility {
                     totalDiskBytes: current.totalDiskBytes
                 )
             }
-            LibraryModel.shared.rescan()
+            library.rescan()
             return true
         } catch {
             errorMessage = "Couldn't move \(item.title) to the Trash: \(error.localizedDescription)"

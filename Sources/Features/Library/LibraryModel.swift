@@ -124,7 +124,7 @@ final class LibraryModel {
     let locationIndexURL: URL?
     let relocationCollections: CollectionStore?
     private let readingState: LibraryReadingState
-    private let flushReader: @MainActor (String?) -> Void
+    let flushReader: @MainActor (String?) -> Void
     private let remoteHistory: RemoteReadingHistory
     private let offlineStore: OfflineComicStore
     var offlineComics: [Comic] { offlineStore.comics }

@@ -126,6 +126,7 @@ struct RenameCollectionSheet: View {
 
 /// Browse and manage collections. Top level lists the collections; tapping one shows its items.
 struct CollectionsView: View {
+    @Environment(CatalogAggregator.self) private var catalogs
     @Environment(DownloadManager.self) private var downloads
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
@@ -250,8 +251,8 @@ struct CollectionsView: View {
         })) {
             if SourceErrorPresentation(openError ?? "").statusCode == 403,
                let item = failedItem,
-               let pluginID = item.openingPluginID(in: SourcePluginStore.shared.plugins),
-               let plugin = SourcePluginStore.shared.plugin(id: pluginID) {
+               let pluginID = item.openingPluginID(in: catalogs.pluginStore.plugins),
+               let plugin = catalogs.pluginStore.plugin(id: pluginID) {
                 Button("Open source browser") { recover(plugin, retrying: item) }
             }
             Button("OK", role: .cancel) { openError = nil; failedItem = nil }
@@ -660,13 +661,13 @@ struct CollectionsView: View {
             openTask?.cancel(); opening = true; openError = nil
             openTask = Task { @MainActor in
                 do {
-                    if item.remoteComic == nil && item.openingPluginID(in: SourcePluginStore.shared.plugins) == nil && !CatalogAggregator.shared.loadedOnce {
-                        await CatalogAggregator.shared.loadRoots()
+                    if item.remoteComic == nil && item.openingPluginID(in: catalogs.pluginStore.plugins) == nil && !catalogs.loadedOnce {
+                        await catalogs.loadRoots()
                     }
                     try Task.checkCancellation()
-                    let candidates = CatalogAggregator.shared.comics + BrowseState.shared.stack.flatMap(\.comics)
+                    let candidates = catalogs.comics + BrowseState.shared.stack.flatMap(\.comics)
                     let action = try await CollectionOpening.resolve(item, candidates: candidates,
-                        plugins: SourcePluginStore.shared.plugins) { plugin, url in
+                        plugins: catalogs.pluginStore.plugins) { plugin, url in
                             try await SourcePluginRuntime.shared.catalog(plugin: plugin, at: url)
                         }
                     try Task.checkCancellation()

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct SourcePluginSettingsView: View {
+    @Environment(CatalogAggregator.self) private var catalogs
     let plugin: SourcePlugin
     @Environment(\.dismiss) private var dismiss
     @State private var draft: [String: SourcePluginSettingValue] = [:]
@@ -29,7 +30,7 @@ struct SourcePluginSettingsView: View {
                 Button("Apply") {
                     do {
                         try SourcePluginSettingsStore.shared.apply(draft, for: plugin)
-                        Task { await CatalogAggregator.shared.refreshPlugin(plugin.id) }
+                        Task { await catalogs.refreshPlugin(plugin.id) }
                         dismiss()
                     } catch { self.error = error.localizedDescription }
                 }.keyboardShortcut(.defaultAction)

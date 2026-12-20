@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// Preferences (⌘,) — manage the catalog sources that populate the Online section. Add a
 /// server URL, import a `.txt` of URLs, or remove sources. Changes re-query the servers.
 struct SettingsView: View {
+    @Environment(LibraryModel.self) private var library
     @Environment(CatalogAggregator.self) private var aggregator
     @Environment(DownloadManager.self) private var downloads
     private var sources: CatalogSourceStore { aggregator.sourceStore }
@@ -98,7 +99,7 @@ struct SettingsView: View {
     private func refreshPane() {
         switch selectedPane {
         case "sources": Task { await aggregator.loadRoots(refresh: true) }
-        case "storage": StorageUtility.shared.scan()
+        case "storage": StorageUtility.shared.scan(library: library)
         case "torrents": Task { await TorrentManager.shared.refreshStatuses() }
         case "downloads": downloads.offlineStore.reload()
         case "notion": NotionTracker.shared.syncNow()

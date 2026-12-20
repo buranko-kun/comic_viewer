@@ -68,7 +68,7 @@ extension LibraryModel {
         let resolvedDestination = destination.resolvingSymlinksInPath().path
         guard !resolvedDestination.hasPrefix(resolvedSource + "/") else { throw CocoaError(.fileWriteInvalidFileName) }
         guard !fm.fileExists(atPath: destination.path) else { throw CocoaError(.fileWriteFileExists) }
-        AppModel.shared.flushCurrentState()
+        flushReader(nil)
 
         let known = [source.path] + comics.map { $0.url.path } + Array(LibraryLocationIndex.load(locationIndexURL).locations.keys)
         let staged = try LibraryStateRelocation.stage(from: source, to: destination, knownPaths: known)

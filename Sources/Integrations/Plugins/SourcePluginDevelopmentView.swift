@@ -3,6 +3,7 @@ import AppKit
 
 /// Explicit operations against the installed copy; reload is the only source-file mutation here.
 struct SourcePluginDevelopmentView: View {
+    @Environment(CatalogAggregator.self) private var catalogs
     let plugin: SourcePlugin
     @Environment(\.dismiss) private var dismiss
     @State private var diagnostics = SourcePluginDiagnostics.shared
@@ -20,10 +21,10 @@ struct SourcePluginDevelopmentView: View {
     @State private var probeCookies = false
     @State private var previewPages: [PluginResourceRequest] = []
 
-    private var current: SourcePlugin { SourcePluginStore.shared.plugin(id: plugin.id) ?? plugin }
+    private var current: SourcePlugin { catalogs.pluginStore.plugin(id: plugin.id) ?? plugin }
     private var report: SourcePluginRunReport? { diagnostics.latestReport(for: plugin.id) }
     private var scriptHash: String {
-        SourcePluginStore.shared.script(for: current).map { CentralStore.sha256($0) } ?? "Missing script"
+        catalogs.pluginStore.script(for: current).map { CentralStore.sha256($0) } ?? "Missing script"
     }
     private var needsURL: Bool { ["Browse URL", "Resolve pages", "Probe image"].contains(operation) }
 
@@ -149,8 +150,8 @@ struct SourcePluginDevelopmentView: View {
     }
     private func reload() {
         perform {
-            let updated = try await SourcePluginStore.shared.update(current)
-            await CatalogAggregator.shared.refreshPlugin(updated.id)
+            let updated = try await catalogs.pluginStore.update(current)
+            await catalogs.refreshPlugin(updated.id)
             return "Reloaded \(updated.name) v\(updated.version). The installed copy and source results are current."
         }
     }
@@ -160,7 +161,7 @@ struct SourcePluginDevelopmentView: View {
         perform {
             switch selected {
             case "Validate manifest":
-                guard let script = SourcePluginStore.shared.script(for: current) else { return "Installed script is missing." }
+                guard let script = catalogs.pluginStore.script(for: current) else { return "Installed script is missing." }
                 let manifest = try await SourcePluginRuntime.shared.manifest(for: script, pluginID: current.id)
                 return "Valid: \(manifest.name) v\(manifest.version)"
             case "Browse root", "Browse URL":
@@ -183,7 +184,7 @@ struct SourcePluginDevelopmentView: View {
                 return "\(pages.count) pages\n" + pages.map { $0.url.absoluteString }.joined(separator: "\n")
             case "Clear plugin cache":
                 try await SourcePluginRuntime.shared.clearCache(for: current)
-                CatalogAggregator.shared.invalidatePlugin(current.id)
+                catalogs.invalidatePlugin(current.id)
                 return "Plugin cache cleared. Run Browse root to load current data."
             case "Probe image":
                 guard let url else { return "Enter an HTTP(S) image URL." }

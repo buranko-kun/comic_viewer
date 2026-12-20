@@ -47,7 +47,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Opt-in, same-user file IPC. No listening network port. Ordinary Release builds exclude this endpoint.
 @MainActor
 final class AppDebugBridge {
-    static let shared = AppDebugBridge()
+    static let shared = AppDebugBridge(app: .shared)
+    private let app: AppDependencies
+
+    init(app: AppDependencies) { self.app = app }
     private var loop: Task<Void, Never>?
     private var directory: URL?
     private var events: [[String: String]] = []
@@ -97,9 +100,9 @@ final class AppDebugBridge {
             loop?.cancel(); loop = nil; self.directory = nil
             return
         }
-        let model = AppModel.shared
+        let model = app.model
         let errors = Set(([model.failedName.map { "Couldn't load page: \($0)" }].compactMap { $0 })
-            + DownloadManager.shared.jobs.compactMap(\.errorMessage)
+            + app.downloads.jobs.compactMap(\.errorMessage)
             + SourcePluginDiagnostics.shared.reports.compactMap(\.error))
         for error in errors.subtracting(lastErrors) {
             events.append(["time": ISO8601DateFormatter().string(from: Date()), "message": Self.redact(error)])
@@ -128,10 +131,10 @@ final class AppDebugBridge {
     }
 
     private func state() -> [String: Any] {
-        let model = AppModel.shared
-        let router = AppRouter.shared
+        let model = app.model
+        let router = app.router
         let settings = ReaderSettings.shared
-        let downloads: [[String: Any]] = DownloadManager.shared.jobs.map { job in
+        let downloads: [[String: Any]] = app.downloads.jobs.map { job in
             var item: [String: Any] = ["title": job.item.title, "status": String(describing: job.status)]
             if case .downloading(let fraction) = job.status, let fraction { item["percent"] = Int(fraction * 100) }
             if let error = job.errorMessage { item["error"] = Self.redact(error) }
@@ -143,8 +146,8 @@ final class AppDebugBridge {
                 "time": ISO8601DateFormatter().string(from: Date()),
                 "route": String(describing: router.route),
                 "keyWindow": NSApp.keyWindow?.title ?? "",
-                "libraryComics": LibraryModel.shared.comics.count,
-                "libraryScanning": LibraryModel.shared.isScanning,
+                "libraryComics": app.library.comics.count,
+                "libraryScanning": app.library.isScanning,
                 "sharingPort": ComicServer.shared.port,
                 "notionNeedsKeychainAccess": NotionTracker.shared.needsKeychainAccess,
                 "notionSyncBusy": NotionTracker.shared.isBusy,
@@ -155,13 +158,13 @@ final class AppDebugBridge {
                 },
                 "coverHostingViewsCreated": RecyclingCoverCell.hostingViewsCreated,
                 "coverCellConfigurations": RecyclingCoverCell.configurations,
-                "directoryIndexBuilds": LibraryModel.shared.directoryIndexBuilds,
-                "directoryIndexMilliseconds": LibraryModel.shared.directoryIndexMilliseconds,
-                "homeSnapshotBuilds": LibraryModel.shared.homeSnapshotBuildCount,
-                "homeSnapshotReady": LibraryModel.shared.homeSnapshot != nil,
-                "homeShelfCount": LibraryModel.shared.homeSnapshot?.shelves.count ?? 0,
-                "homeRecentlyAddedEntries": LibraryModel.shared.homeSnapshot?.recentlyAddedEntries.count ?? 0,
-                "homeSnapshotBuildMilliseconds": LibraryModel.shared.homeSnapshot?.buildMilliseconds ?? 0,
+                "directoryIndexBuilds": app.library.directoryIndexBuilds,
+                "directoryIndexMilliseconds": app.library.directoryIndexMilliseconds,
+                "homeSnapshotBuilds": app.library.homeSnapshotBuildCount,
+                "homeSnapshotReady": app.library.homeSnapshot != nil,
+                "homeShelfCount": app.library.homeSnapshot?.shelves.count ?? 0,
+                "homeRecentlyAddedEntries": app.library.homeSnapshot?.recentlyAddedEntries.count ?? 0,
+                "homeSnapshotBuildMilliseconds": app.library.homeSnapshot?.buildMilliseconds ?? 0,
                 "comic": model.comicTitle ?? "", "page": model.items.isEmpty ? 0 : model.index + 1,
                 "pageCount": model.items.count, "isOpening": model.isOpening, "isLoadingPage": model.isLoadingPage,
                 "chapterCount": model.chapters.count, "timelineStyle": settings.timelineStyle.rawValue,

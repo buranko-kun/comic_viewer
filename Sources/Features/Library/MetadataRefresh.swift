@@ -59,17 +59,17 @@ final class MetadataRefreshCoordinator {
             return "Refreshing \(completed) / \(total) · \(refreshed) updated"
         }
         if total == 0 { return "" }
-        return "(refreshed) updated · (skipped) not linked · (failed) failed"
+        return "\(refreshed) updated · \(skipped) not linked · \(failed) failed"
     }
 
     /// Refresh all local comics that already have a ComicVine volume ID.
     /// Comics without a stored ID are intentionally skipped rather than guessing a match.
-    func refreshKnownMetadata() {
+    func refreshKnownMetadata(in library: LibraryModel) {
         guard !isRunning else { return }
 
         // The metadata load above is asynchronous, so start from the full local set and resolve
         // eligibility inside the worker. This also avoids blocking the settings window during archive reads.
-        let local = LibraryModel.shared.comics.filter { !$0.isRemote }
+        let local = library.comics.filter { !$0.isRemote }
         total = local.count
         completed = 0
         refreshed = 0
@@ -103,7 +103,7 @@ final class MetadataRefreshCoordinator {
 
             currentTitle = nil
             isRunning = false
-            LibraryModel.shared.rescan()
+            library.rescan()
         }
 
     }

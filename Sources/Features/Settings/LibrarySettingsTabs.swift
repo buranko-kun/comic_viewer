@@ -54,7 +54,7 @@ struct LibraryTab: View {
             .field("comicvine-key", "ComicVine API key", Binding(get: { comicVineKey }, set: { comicVineKey = $0; ComicVine.apiKey = $0.trimmingCharacters(in: .whitespaces) }), secure: true),
             .value("key-status", "API key", ComicVine.hasKey ? "Configured" : "Not configured"),
             .note("refresh-help", "Refreshes comics already linked to a ComicVine volume. Comics without a saved link are left untouched."),
-            .button("refresh-metadata", "Refresh Known") { metadataRefresh.refreshKnownMetadata() }.disabled(!ComicVine.hasKey || metadataRefresh.isRunning)
+            .button("refresh-metadata", "Refresh Known") { metadataRefresh.refreshKnownMetadata(in: library) }.disabled(!ComicVine.hasKey || metadataRefresh.isRunning)
         ]
         if metadataRefresh.isRunning {
             rows.append(.progress("metadata-progress", metadataRefresh.summary + (metadataRefresh.currentTitle.map { " · \($0)" } ?? ""), Double(metadataRefresh.completed) / Double(max(metadataRefresh.total, 1))))

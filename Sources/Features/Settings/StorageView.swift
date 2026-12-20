@@ -3,6 +3,7 @@ import AppKit
 
 /// Disk utility uses native scrolling and reusable outline rows for large libraries.
 struct StorageView: View {
+    @Environment(LibraryModel.self) private var library
     @State private var utility = StorageUtility.shared
     @State private var sort: StorageSort = .size
     @State private var pendingDelete: StorageComic?
@@ -15,7 +16,7 @@ struct StorageView: View {
         var rows: [NativeSettingsRow] = [
             .note("storage-help", "Disk usage for the comics currently in your local library."),
             .choice("storage-sort", "Sort", $sort, StorageSort.allCases.map { ($0.rawValue, $0.label) }),
-            .button("storage-rescan", "Rescan") { utility.scan() }.disabled(utility.isScanning)
+            .button("storage-rescan", "Rescan") { utility.scan(library: library) }.disabled(utility.isScanning)
         ]
         if let error = utility.errorMessage { rows.append(.note("storage-error", error).asError()) }
         if utility.isScanning { rows.append(.progress("storage-scanning", "Scanning library…")) }
@@ -39,11 +40,11 @@ struct StorageView: View {
             }
         } else { rows.append(.note("storage-not-scanned", "Scan your library to calculate the disk usage of each comic.")) }
         return NativeSettingsForm(title: "Library Storage", rows: rows)
-            .task { if utility.report == nil { utility.scan() } }
+            .task { if utility.report == nil { utility.scan(library: library) } }
             .alert(item: $pendingDelete) { item in
                 Alert(title: Text("Move “\(item.title)” to the Trash?"),
                       message: Text("\(item.displaySize) will be removed from the library and moved to the Trash. Reading state will also be removed."),
-                      primaryButton: .cancel(), secondaryButton: .destructive(Text("Move to Trash")) { _ = utility.delete(item) })
+                      primaryButton: .cancel(), secondaryButton: .destructive(Text("Move to Trash")) { _ = utility.delete(item, library: library) })
             }
     }
     private func bytes(_ count: Int64) -> String { ByteCountFormatter.string(fromByteCount: count, countStyle: .file) }
