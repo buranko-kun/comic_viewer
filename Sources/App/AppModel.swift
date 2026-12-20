@@ -64,6 +64,10 @@ final class AppModel {
     func last() { reader.last() }
 
     func goTo(index: Int) { reader.goTo(index: index) }
+    func attachContinuousReader(_ owner: AnyObject) { reader.continuousOwner = owner }
+    func detachContinuousReader(_ owner: AnyObject) {
+        if reader.continuousOwner === owner { reader.continuousOwner = nil }
+    }
     func continuousPage(at index: Int, maxPixel: Int) async -> DisplayImage? {
         await reader.continuousPage(at: index, maxPixel: maxPixel)
     }

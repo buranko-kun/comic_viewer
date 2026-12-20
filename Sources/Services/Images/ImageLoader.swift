@@ -31,13 +31,13 @@ enum ImageLoader {
     /// `WithTransform: true` applies the EXIF orientation, so the returned bitmap is
     /// visually upright and `height > width` directly means portrait.
     static func decodeDisplay(_ url: URL, maxPixel: Int) -> DisplayImage? {
-        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         return decodeDisplay(source: src, maxPixel: maxPixel)
     }
 
     /// Same as above but from in-memory bytes — used for streamed remote pages (no file on disk).
     static func decodeDisplay(data: Data, maxPixel: Int) -> DisplayImage? {
-        guard let src = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        guard let src = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary) else { return nil }
         return decodeDisplay(source: src, maxPixel: maxPixel)
     }
 

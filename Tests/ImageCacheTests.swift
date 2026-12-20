@@ -136,6 +136,21 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertEqual(bytes, cost)
     }
 
+    func testPageLimitBoundsPrefetchAndRetainsVisiblePage() async throws {
+        let pages = try (0..<5).map { try makeImage(named: "limited-\($0)", width: 64, height: 64) }
+        defer { for page in pages { try? FileManager.default.removeItem(at: page) } }
+        let cache = ImageCache(maxPages: 3)
+        let first = await cache.image(for: pages[0], maxPixel: 64)
+        await cache.prefetch(Array(pages.dropFirst()), maxPixel: 64)
+        let count = await cache.decodeCount
+        XCTAssertEqual(count, 3)
+        let again = await cache.image(for: pages[0], maxPixel: 64)
+        XCTAssertTrue(first?.cgImage === again?.cgImage)
+        _ = await cache.image(for: pages[4], maxPixel: 64)
+        let resident = await cache.imageCount
+        XCTAssertEqual(resident, 3)
+    }
+
     func testTwoPageBudgetPrioritizesNextAndAvoidsReDecodingVisiblePage() async throws {
         let pages = try (0..<4).map { try makeImage(named: "page-\($0)", width: 768, height: 1024) }
         defer { for page in pages { try? FileManager.default.removeItem(at: page) } }

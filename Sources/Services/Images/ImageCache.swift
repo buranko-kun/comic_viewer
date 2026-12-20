@@ -13,9 +13,11 @@ actor ImageCache {
     private var neighbors: [URL] = []
     private(set) var decodeCount = 0
     private let maxBytes: Int
+    private let maxPages: Int
     private let maxConcurrentPrefetch = 3
 
-    init(maxBytes: Int = 256 * 1024 * 1024) {
+    init(maxBytes: Int = 64 * 1024 * 1024, maxPages: Int = .max) {
+        self.maxPages = max(1, maxPages)
         self.maxBytes = max(1, maxBytes)
     }
 
@@ -41,7 +43,7 @@ actor ImageCache {
         } else {
             capacity = candidates.count
         }
-        neighbors = Array(candidates.prefix(capacity))
+        neighbors = Array(candidates.prefix(min(capacity, maxPages - 1)))
         return neighbors.filter { store[$0] == nil && inFlight[$0] == nil }
     }
 
@@ -65,7 +67,7 @@ actor ImageCache {
         ReaderPerformance.event("image_cache miss")
         decodeCount += 1
         let task = Task.detached(priority: speculative ? .utility : .userInitiated) {
-            ImageLoader.decodeDisplay(url, maxPixel: maxPixel)
+            autoreleasepool { ImageLoader.decodeDisplay(url, maxPixel: maxPixel) }
         }
         inFlight[url] = task
 
@@ -84,7 +86,7 @@ actor ImageCache {
             let reserved = protected.reduce(0) { $0 + (costs[$1] ?? 0) }
             let cost = Self.estimatedCost(of: img)
             guard cost <= maxBytes - reserved else { return img }
-            while totalBytes > maxBytes - cost, let victim = order.first(where: { !protected.contains($0) }) {
+            while totalBytes > maxBytes - cost || order.count >= maxPages, let victim = order.first(where: { !protected.contains($0) }) {
                 remove(victim)
             }
         }
@@ -178,7 +180,7 @@ actor ImageCache {
             return
         }
 
-        while totalBytes > maxBytes, let victim = order.first {
+        while totalBytes > maxBytes || order.count > maxPages, let victim = order.first {
             remove(victim)
         }
     }
@@ -248,7 +250,7 @@ struct RemotePageStore {
 actor RemotePageCache {
     static let shared = RemotePageCache()
 
-    private var pages = RemotePageStore(maxBytes: 256 * 1024 * 1024)
+    private var pages = RemotePageStore(maxBytes: 128 * 1024 * 1024)
     private var inFlight: [String: Task<DisplayImage?, Never>] = [:]
     private lazy var prefetchScheduler = RemotePrefetchScheduler { [weak self] url, maxPixel in
         guard let self else { return }

@@ -36,8 +36,14 @@ final class ReaderSession {
     private var source: ReaderPageSource = .local(streamer: nil)
     private var openSeq = 0
 
-    static let cacheBudget = 128 * 1024 * 1024
-    @ObservationIgnored private var cache = ImageCache(maxBytes: ReaderSession.cacheBudget)
+    static let cacheBudget = 64 * 1024 * 1024
+    @ObservationIgnored private var cache = ReaderSession.makeCache()
+    private static func makeCache() -> ImageCache {
+        ImageCache(maxBytes: cacheBudget, maxPages: 3)
+    }
+
+    // Native continuous hosts already load a page beyond each viewport edge.
+    @ObservationIgnored weak var continuousOwner: AnyObject?
     var decodedCacheBytes: Int { get async { await cache.estimatedMemoryBytes } }
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
@@ -69,7 +75,7 @@ final class ReaderSession {
     func prepareForOpen(name: String, remote: Bool) -> Int {
         loadTask?.cancel()
         loadTask = nil
-        cache = ImageCache(maxBytes: Self.cacheBudget)
+        cache = Self.makeCache()
         orientationProbeTask?.cancel()
         orientationProbeTask = nil
         stateStore.cancel()
@@ -291,6 +297,7 @@ final class ReaderSession {
 
             guard !Task.isCancelled, token == loadToken else { return }
 
+            guard continuousOwner == nil else { return }
             let ns = navigation.neighbors()
             await source.prefetch(ns, maxPixel: maxPixel, cache: cache)
         }
@@ -483,7 +490,7 @@ final class ReaderSession {
         current = nil
         loadTask?.cancel()
         loadTask = nil
-        cache = ImageCache(maxBytes: Self.cacheBudget)
+        cache = Self.makeCache()
         orientationProbeTask?.cancel()
         orientationProbeTask = nil
         stateStore.cancel()

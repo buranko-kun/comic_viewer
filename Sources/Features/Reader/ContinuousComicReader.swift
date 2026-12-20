@@ -130,17 +130,19 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             pendingJump = model.index
         }
         func detach() {
+            model.detachContinuousReader(self)
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
             scroll = nil
             for task in tasks.values { task.cancel() }
             tasks.removeAll()
-            for host in hosts.values { host.removeFromSuperview() }
+            for host in hosts.values { host.recycle() }
             hosts.removeAll()
             hostedRange = nil
         }
 
         func synchronize() {
+            model.attachContinuousReader(self)
             if aspects.count != model.items.count {
                 aspects = Array(aspects.prefix(model.items.count))
                 aspects += Array(repeating: 2.0 / 3.0, count: model.items.count - aspects.count)
@@ -191,7 +193,7 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             guard reposition || hostedRange != visiblePages else { return }
             hostedRange = visiblePages
             for index in Array(hosts.keys) where !visiblePages.contains(index) {
-                hosts.removeValue(forKey: index)?.removeFromSuperview()
+                hosts.removeValue(forKey: index)?.recycle()
                 tasks.removeValue(forKey: index)?.cancel()
             }
             for index in visiblePages {
@@ -266,9 +268,15 @@ final class ContinuousReaderPageHost: NSView {
         label.frame = CGRect(x: 0, y: bounds.midY, width: bounds.width, height: 24)
         retryButton.frame = CGRect(x: bounds.midX - 50, y: bounds.midY - 34, width: 100, height: 28)
     }
+    func recycle() {
+        image.image = nil
+        removeFromSuperview()
+    }
     func showLoading() { label.isHidden = false; retryButton.isHidden = true }
     func show(_ cg: CGImage) {
-        image.image = NSImage(cgImage: cg, size: CGSize(width: cg.width, height: cg.height))
+        let page = NSImage(cgImage: cg, size: CGSize(width: cg.width, height: cg.height))
+        page.cacheMode = .never
+        image.image = page
         label.isHidden = true; retryButton.isHidden = true
     }
     func showFailure() { label.stringValue = "This page couldn't load"; label.isHidden = false; retryButton.isHidden = false }

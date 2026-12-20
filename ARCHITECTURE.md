@@ -104,7 +104,10 @@ Run `node tools/audit-architecture.mjs` from the checkout with Node 22 and Git. 
 
 ## Reader memory and concurrent saves
 
-The local reader replaces its 128 MiB decoded cache on open and cancellation.
+The local reader replaces its decoded cache on open and cancellation.
+It keeps up to three pages within 64 MiB, allowing one oversized page alone.
+Continuous hosts handle adjacent pages instead of starting a second prefetch.
+The remote decoded page store has a separate 128 MiB budget.
 This budget excludes mounted views, in-flight decodes and remote images.
 ReaderProfileTests reports sampled process RSS, cache cost and native drawing
 for 20 and 100 generated pages. To profile a local comic on a Mac, set
