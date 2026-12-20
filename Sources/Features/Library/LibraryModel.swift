@@ -16,10 +16,6 @@ final class LibraryModel {
     private(set) var hasScanned = false
 
     private let browser = LibraryDirectoryBrowser()
-    private var directoryIndex: LibraryDirectoryIndex? {
-        get { browser.index }
-        set { browser.index = newValue }
-    }
 
     private(set) var directoryIndexBuilds = 0
     private(set) var directoryIndexMilliseconds: Double = 0
@@ -60,11 +56,11 @@ final class LibraryModel {
     /// Navigation refreshes one saved comic; discovery is handled by root watchers and Cmd+R.
     func refreshForNavigation(comicKey: String? = nil, chapterCount: Int? = nil) {
         if let comicKey { applyReadingState(comicKey: comicKey, chapterCount: chapterCount) }
-        if !isScanning && !folders.isEmpty && (!hasScanned || !rootWatchers.allSatisfy { $0.isWatching || $0.isStarting }) { scan() }
+        if !isScanning && !folders.isEmpty && (!hasScanned || !monitor.active) { scan() }
     }
 
     private func position(forReadingKey key: String) -> Int? {
-        if let directoryIndex { return directoryIndex.positions[key] }
+        if let directoryIndex = browser.index { return directoryIndex.positions[key] }
         return comics.firstIndex { $0.readingKey == key }
     }
 
@@ -74,30 +70,16 @@ final class LibraryModel {
     }
 
     func adjacentIssue(to current: Comic, offset: Int) -> Comic? {
-        let parent = current.url.deletingLastPathComponent().standardizedFileURL
-        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: folders) else { return nil }
-        let siblings: [Comic]
-        if current.url.isFileURL, let directoryIndex {
-            _ = contentRevision
-            siblings = directoryIndex.entries(at: parent).comics
-        } else {
-            siblings = ComicTitleSort.ordered(comics.filter {
-                $0.url.deletingLastPathComponent().standardizedFileURL == parent
-            })
-        }
-        let key = current.readingKey
-        guard let index = siblings.firstIndex(where: { $0.readingKey == key }) else { return nil }
-        let target = index + offset
-        return siblings.indices.contains(target) ? siblings[target] : nil
+        browser.adjacentIssue(to: current, offset: offset, folders: folders, comics: comics)
     }
 
     func applyReadingState(comicKey: String, chapterCount: Int? = nil) {
         if let index = position(forReadingKey: comicKey) {
             let updated = comics[index].withReadingState(readingState.load(forKey: comicKey), chapterCount: chapterCount)
             if comics[index] != updated {
-                let prepared = directoryIndex?.updating(updated)
+                let prepared = browser.index?.updating(updated)
                 comics[index] = updated
-                directoryIndex = prepared
+                browser.index = prepared
             }
         }
     }
@@ -108,22 +90,13 @@ final class LibraryModel {
     }
     private(set) var isScanning = false
     private var scanAgain = false
-    private(set) var coverRevision = 0
+    private let covers: LibraryCovers
+    var coverRevision: Int { covers.revision }
 
     func setCustomCover(_ filename: String?, for folder: URL) throws {
-        let key = CentralStore.key(for: folder)
-        let destination = readingState.url(for: key)
-        try ComicStateFiles.transaction(at: destination) {
-            let previousDate = (try? FileManager.default.attributesOfItem(atPath: destination.path))?[.modificationDate] as? Date
-            var state = try ComicStateFiles.existing(at: destination) ?? ComicState()
-            if state.readingQualified == nil, state.lastPage == nil { state.readingQualified = false }
-            state.path = key
-            state.customCover = filename
-            try readingState.save(state, forKey: key)
-            if let previousDate { try? FileManager.default.setAttributes([.modificationDate: previousDate], ofItemAtPath: destination.path) }
-        }
-        coverRevision &+= 1
+        try covers.setCustomCover(filename, for: folder)
     }
+
     private var hidden: Set<String> = []   // standardized paths removed from the library (kept on disk)
     private let persistsConfiguration: Bool
     var persistsLibraryConfiguration: Bool { persistsConfiguration }
@@ -143,6 +116,7 @@ final class LibraryModel {
          }) {
         self.flushReader = flushReader
         self.readingState = readingState
+        covers = LibraryCovers(readingState: readingState)
         self.remoteHistory = remoteHistory
         self.offlineStore = offlineStore ?? .shared
         persistsConfiguration = rootFolders == nil
@@ -186,31 +160,9 @@ final class LibraryModel {
         let data = comics, roots = folders, children = directoryChildren
         let prepared = await Task.detached(priority: .userInitiated) { LibraryDirectoryIndex.build(comics: data, roots: roots, children: children) }.value
         guard version == contentRevision else { return }
-        directoryIndex = prepared
+        browser.index = prepared
         directoryIndexBuilds += 1
         directoryIndexMilliseconds = prepared.buildMilliseconds
-    }
-
-    /// Where a downloaded comic titled `title` is saved: the first library root, auto-filed into a
-    /// series/character subfolder when the title maps to one (Batman/, X-Men/, Spawn/, …), else the
-    /// root itself. With no library configured yet, a `Comics` root is created under Application
-    /// Support and registered. Created on demand.
-    func downloadFolder(forTitle title: String) -> URL {
-        let fm = FileManager.default
-        let root: URL
-        if let first = folders.first {
-            root = first
-        } else {
-            root = CentralStore.baseDir.appendingPathComponent("Comics", isDirectory: true)
-            try? fm.createDirectory(at: root, withIntermediateDirectories: true)
-            addFolder(root)   // register + scan so downloads become a browsable library
-        }
-        if let series = SeriesMapper.folder(for: title) {
-            let folder = root.appendingPathComponent(series, isDirectory: true)
-            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
-            return folder
-        }
-        return root
     }
 
     // MARK: Folder management
@@ -239,7 +191,7 @@ final class LibraryModel {
         clearReadingState(comic, removingChapters: removingChapters)
         if comic.url.isFileURL {
             scan()
-            refreshCovers([comic])
+            covers.refresh([comic])
         }
     }
 
@@ -252,32 +204,9 @@ final class LibraryModel {
         }
         for comic in selected { clearReadingState(comic, removingChapters: removingChapters) }
         scan()
-        refreshCovers(selected)
+        covers.refresh(selected)
     }
 
-    private func refreshCovers(_ selected: [Comic]) {
-        Task {
-            // Bound archive extraction so resetting a large folder remains responsive.
-            await withTaskGroup(of: Void.self) { group in
-                var iterator = selected.makeIterator()
-                func enqueue(_ comic: Comic) {
-                    group.addTask {
-                        var urls = comic.isArchive ? ArchiveCover.cachedURLs(for: comic.url) : []
-                        if let cover = comic.coverURL { urls.append(cover) }
-                        for url in urls { await ThumbnailCache.shared.invalidate(url) }
-                        let fresh = comic.isArchive ? await ArchiveCover.refresh(for: comic.url) : comic.coverURL
-                        if let fresh { urls.append(fresh) }
-                        for url in Set(urls) { await ThumbnailCache.shared.invalidate(url) }
-                    }
-                }
-                for _ in 0..<4 { if let comic = iterator.next() { enqueue(comic) } }
-                while await group.next() != nil {
-                    if let comic = iterator.next() { enqueue(comic) }
-                }
-            }
-            coverRevision += 1
-        }
-    }
 
     private func clearReadingState(_ comic: Comic, removingChapters: Bool) {
         let key = comic.readingKey
@@ -330,26 +259,9 @@ final class LibraryModel {
     var normalizeProgress: (done: Int, total: Int, converted: Int)? { conversion.normalizeProgress }
     func normalizeLibraryToZip() { conversion.normalizeLibraryToZip(comics) }
 
-    @ObservationIgnored private var rootWatchers: [DirectoryWatcher] = []
-    @ObservationIgnored private var pendingRescan: Task<Void, Never>?
-
+    private let monitor = LibraryRootMonitor()
     private func updateRootWatchers() {
-        rootWatchers.removeAll()
-        rootWatchers = folders.map { folder in
-            let watcher = DirectoryWatcher(path: folder.path, createIfMissing: false) { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.pendingRescan?.cancel()
-                    self.pendingRescan = Task { [weak self] in
-                        try? await Task.sleep(for: .seconds(2))
-                        guard !Task.isCancelled else { return }
-                        self?.rescan()
-                    }
-                }
-            }
-            watcher.start()
-            return watcher
-        }
+        monitor.watch(folders) { [weak self] in self?.rescan() }
     }
 
     private var shelves: LibraryReadingShelves {
@@ -403,7 +315,7 @@ final class LibraryModel {
             }.value
             self.directoryChildren = children
             self.comics = found
-            self.directoryIndex = preparedIndex
+            self.browser.index = preparedIndex
             self.directoryIndexBuilds += 1
             self.directoryIndexMilliseconds = preparedIndex.buildMilliseconds
             self.hasScanned = true

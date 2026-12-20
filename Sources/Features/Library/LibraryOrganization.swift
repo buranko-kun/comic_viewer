@@ -300,3 +300,27 @@ struct LibraryStateRelocation: Sendable {
 }
 
 struct LibraryLocationMove: Sendable { let source: URL; let destination: URL }
+
+extension LibraryModel {
+    /// Where a downloaded comic titled `title` is saved: the first library root, auto-filed into a
+    /// series/character subfolder when the title maps to one (Batman/, X-Men/, Spawn/, …), else the
+    /// root itself. With no library configured yet, a `Comics` root is created under Application
+    /// Support and registered. Created on demand.
+    func downloadFolder(forTitle title: String) -> URL {
+        let fm = FileManager.default
+        let root: URL
+        if let first = folders.first {
+            root = first
+        } else {
+            root = CentralStore.baseDir.appendingPathComponent("Comics", isDirectory: true)
+            try? fm.createDirectory(at: root, withIntermediateDirectories: true)
+            addFolder(root)   // register + scan so downloads become a browsable library
+        }
+        if let series = SeriesMapper.folder(for: title) {
+            let folder = root.appendingPathComponent(series, isDirectory: true)
+            try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            return folder
+        }
+        return root
+    }
+}

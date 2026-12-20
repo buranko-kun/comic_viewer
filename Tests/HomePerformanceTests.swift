@@ -3,7 +3,28 @@ import XCTest
 
 @MainActor
 final class HomePerformanceTests: XCTestCase {
-    @MainActor
+    func testChaptersAndCustomCoverRespectInjectedLibraryState() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let book = root.appendingPathComponent("Book", isDirectory: true)
+        try FileManager.default.createDirectory(at: book, withIntermediateDirectories: true)
+        let image = book.appendingPathComponent("01.jpg")
+        try Data([1]).write(to: image)
+        let state = LibraryReadingState(directory: root.appendingPathComponent("state"))
+        let key = CentralStore.key(for: book)
+        try state.save(ComicState(chapters: ["01.jpg"], chapterNames: ["01.jpg": "Opening"]), forKey: key)
+        let library = LibraryModel(rootFolders: [], readingState: state)
+        let comic = Comic(url: book, series: "Fixture", isArchive: false, coverURL: image,
+                          pageCount: 1, progress: nil, chapterCount: 1, metaTitle: nil, tooltip: nil)
+        try library.setCustomCover("01.jpg", for: book)
+        XCTAssertEqual(library.coverRevision, 1)
+        XCTAssertEqual(state.load(forKey: key)?.customCover, "01.jpg")
+        let chapters = await library.resolveChapters(of: comic)
+        XCTAssertEqual(chapters.first?.key, "01.jpg")
+        XCTAssertEqual(chapters.first?.name, "Opening")
+        XCTAssertEqual(chapters, library.chapters(of: comic))
+    }
+
     func testDirectoryListingsAreIsolatedAndInvalidateAfterFolderCreation() async {
         let root = URL(fileURLWithPath: "/fixture/library", isDirectory: true)
         let folder = root.appendingPathComponent("New", isDirectory: true)

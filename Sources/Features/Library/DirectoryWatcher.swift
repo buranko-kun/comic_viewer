@@ -72,3 +72,30 @@ final class DirectoryWatcher {
         }
     }
 }
+
+/// Coalesces changes across roots and cancels pending rescans when roots change.
+@MainActor
+final class LibraryRootMonitor {
+    private var watchers: [DirectoryWatcher] = []
+    private var pendingRescan: Task<Void, Never>?
+    var active: Bool { watchers.allSatisfy { $0.isWatching || $0.isStarting } }
+
+    func watch(_ folders: [URL], rescan: @escaping @MainActor () -> Void) {
+        pendingRescan?.cancel()
+        watchers = folders.map { folder in
+            let watcher = DirectoryWatcher(path: folder.path, createIfMissing: false) { [weak self] in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pendingRescan?.cancel()
+                    self.pendingRescan = Task { [weak self] in
+                        try? await Task.sleep(for: .seconds(2))
+                        guard self != nil, !Task.isCancelled else { return }
+                        rescan()
+                    }
+                }
+            }
+            watcher.start()
+            return watcher
+        }
+    }
+}

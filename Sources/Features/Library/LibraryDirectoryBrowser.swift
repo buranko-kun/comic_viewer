@@ -6,6 +6,23 @@ final class LibraryDirectoryBrowser {
     var index: LibraryDirectoryIndex?
     private var listingCache: [String: (groups: [LibraryGroup], comics: [Comic])] = [:]
 
+    func adjacentIssue(to current: Comic, offset: Int, folders: [URL], comics: [Comic]) -> Comic? {
+        let parent = current.url.deletingLastPathComponent().standardizedFileURL
+        guard LibraryIssueNavigation.isSeriesFolder(parent, roots: folders) else { return nil }
+        let siblings: [Comic]
+        if current.url.isFileURL, let directoryIndex = self.index {
+            siblings = directoryIndex.entries(at: parent).comics
+        } else {
+            siblings = ComicTitleSort.ordered(comics.filter {
+                $0.url.deletingLastPathComponent().standardizedFileURL == parent
+            })
+        }
+        let key = current.readingKey
+        guard let index = siblings.firstIndex(where: { $0.readingKey == key }) else { return nil }
+        let target = index + offset
+        return siblings.indices.contains(target) ? siblings[target] : nil
+    }
+
     func invalidate() {
         listingCache.removeAll()
         index = nil

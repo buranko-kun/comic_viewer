@@ -133,3 +133,25 @@ These counters overlap. Do not add them together or equate a live Swift value
 with a framework-owned bitmap. Samples are snapshots, not allocation peaks.
 The workflow checks that the reader drops its pages, key and local cache on
 close and that presented page values are gone after settling.
+
+## Library ownership after phases 21–23
+
+LibraryModel publishes roots, comics, scan status and home snapshots. Each
+instance owns a LibraryDirectoryBrowser, LibraryRootMonitor, LibraryCovers
+and LibraryArchiveConversion. A change to folders, comics or directory
+children invalidates the browser's prepared index and physical listings.
+Search results never populate the physical listing cache. Folder watchers
+coalesce changes independently of the archive conversion preference.
+
+LibraryChapterResolver and LibraryReadingShelves use the model's reading
+state. LibraryView coordinates filtering, keyboard focus and grid selection.
+LibraryChapterGrid owns chapter loading and editing. LibraryToolbar receives
+the folder counts already computed for the grid. LibraryHomeShelves and
+LibraryDialogs keep shelf preferences and dialog presentation separate.
+Each LibraryView owns its dialog state. Recycled menus receive the originating
+library and router explicitly.
+
+Collections and plugin settings resolve plugins through the injected
+catalog aggregator. Storage scans and metadata refreshes receive the library
+from the settings environment. Run node tools/audit-architecture.mjs to
+track explicit global store references across the macOS application.
