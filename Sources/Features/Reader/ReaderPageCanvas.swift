@@ -13,7 +13,7 @@ struct ReaderPageCanvas: View {
     var body: some View {
         GeometryReader { proxy in
             let geometry = pageGeometry(proxy.size)
-            RotatingImageView(image: image, rotate: rotate)
+            RotatingImageView(image: image, rotate: rotate, zoomed: viewport.zoom > 1)
                 .scaleEffect(min(viewport.zoom, geometry.maximumZoom))
                 .offset(viewport.offset(by: dragOffset, in: geometry))
                 .frame(width: proxy.size.width, height: proxy.size.height)

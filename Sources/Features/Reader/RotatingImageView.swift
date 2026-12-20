@@ -12,6 +12,26 @@ struct RotatingImageView: View {
     /// Whether to rotate a portrait page 90° to fill the landscape screen. When false, the
     /// page is shown upright (fit as-is) — right for genuine portrait comics.
     var rotate: Bool = true
+    var zoomed = false
+
+    @ViewBuilder private var page: some View {
+        if zoomed {
+            // Leave the original pixels available for magnification.
+            Image(decorative: image.cgImage, scale: 1, orientation: .up)
+                .resizable()
+                .interpolation(.high)
+        } else {
+            // Draw into the fitted surface without creating a SwiftUI Image per page.
+            Canvas { context, size in
+                context.withCGContext { cg in
+                    cg.interpolationQuality = .high
+                    cg.translateBy(x: 0, y: size.height)
+                    cg.scaleBy(x: 1, y: -1)
+                    cg.draw(image.cgImage, in: CGRect(origin: .zero, size: size))
+                }
+            }
+        }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -28,9 +48,7 @@ struct RotatingImageView: View {
             let fw = spin ? rect.height : rect.width
             let fh = spin ? rect.width : rect.height
 
-            Image(decorative: image.cgImage, scale: 1, orientation: .up)
-                .resizable()
-                .interpolation(.high)
+            page
                 .frame(width: fw, height: fh)
                 .rotationEffect(spin ? .degrees(90) : .zero)  // +90 = clockwise
                 .frame(width: c.width, height: c.height)       // center in window
