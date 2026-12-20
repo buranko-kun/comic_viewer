@@ -44,8 +44,6 @@ enum ImageLoader {
     private static func decodeDisplay(source src: CGImageSource, maxPixel: Int) -> DisplayImage? {
         let startedAt = ReaderPerformance.now()
         defer {
-            // The reader already retains the returned image under its own byte limit.
-            CGImageSourceRemoveCacheAtIndex(src, 0)
             ReaderPerformance.metric(
                 "image_decode",
                 milliseconds: ReaderPerformance.milliseconds(since: startedAt)
