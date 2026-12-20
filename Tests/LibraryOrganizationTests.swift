@@ -3,6 +3,30 @@ import XCTest
 
 final class LibraryBoundaryTests: XCTestCase {
     @MainActor
+    func testCancelledDirectoryPreparationCannotPublish() async {
+        let model = LibraryModel(rootFolders: [])
+        let task = Task { @MainActor in await model.prepareDirectoryIndex() }
+        task.cancel()
+        await task.value
+        XCTAssertEqual(model.directoryIndexBuilds, 0)
+        await model.prepareDirectoryIndex()
+        XCTAssertEqual(model.directoryIndexBuilds, 1)
+    }
+
+    @MainActor
+    func testReaderFeedbackCancellationHidesBothOverlays() {
+        let feedback = ReaderFeedback()
+        feedback.toggleCaption()
+        feedback.flashToast("Saved")
+        XCTAssertEqual(feedback.toastOpacity, 1)
+        XCTAssertEqual(feedback.captionOpacity, 1)
+        feedback.cancel()
+        XCTAssertEqual(feedback.toastOpacity, 0)
+        XCTAssertEqual(feedback.captionOpacity, 0)
+        XCTAssertTrue(feedback.captionEnabled)
+    }
+
+    @MainActor
     func testCollectionRankingReadsEachKeyOnceAndPreservesTies() {
         let items = ["a", "b", "c"].map {
             CollectionItem(library: ReadingListSupport.comic(at: "/tmp/" + $0 + ".cbz"))

@@ -157,9 +157,8 @@ final class LibraryModel {
 
     func prepareDirectoryIndex() async {
         let version = contentRevision
-        let data = comics, roots = folders, children = directoryChildren
-        let prepared = await Task.detached(priority: .userInitiated) { LibraryDirectoryIndex.build(comics: data, roots: roots, children: children) }.value
-        guard version == contentRevision else { return }
+        guard let prepared = await LibraryDirectoryIndex.prepare(comics: comics, roots: folders, children: directoryChildren),
+              !Task.isCancelled, version == contentRevision else { return }
         browser.index = prepared
         directoryIndexBuilds += 1
         directoryIndexMilliseconds = prepared.buildMilliseconds

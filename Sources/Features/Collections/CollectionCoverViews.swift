@@ -175,31 +175,31 @@ struct CoverPickerCandidate: Identifiable, Hashable {
     /// Only inspect a book when the user asks for its chapters. Never extract the entire archive.
     static func chapters(in item: CollectionItem) async -> [Self] {
         guard let path = item.path else { return [] }
-        return await Task.detached(priority: .utility) {
-            let url = URL(fileURLWithPath: path)
-            let archive = ArchiveExtractor.isArchive(url)
-            let keys: [String]
-            if archive {
-                guard let listing = ArchiveExtractor.list(url) else { return [Self]() }
-                keys = listing.entries.filter { SupportedTypes.isSupported(URL(fileURLWithPath: $0)) }
-                    .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
-            } else {
-                keys = FileScanner.scan(url).map { LibraryModel.chapterKey($0, folder: url) }
-            }
-            let state = CentralStore.loadState(forKey: CentralStore.key(for: url))
-            let info = archive ? ComicInfo.load(fromArchive: url) : ComicInfo.load(fromFolder: url)
-            let bookmarks = Dictionary((info?.bookmarks ?? []).map { ($0.imageIndex, $0.name) }, uniquingKeysWith: { first, _ in first })
-            let manual = Set(state?.chapters ?? [])
-            var ordinal = 0
-            return keys.enumerated().compactMap { index, key in
-                let leaf = URL(fileURLWithPath: key).lastPathComponent
-                guard manual.contains(key) || manual.contains(leaf) || bookmarks[index] != nil else { return nil }
-                ordinal += 1
-                var chapter = item
-                chapter.title = state?.chapterNames[key] ?? state?.chapterNames[leaf] ?? bookmarks[index] ?? "Chapter \(ordinal)"
-                return Self(item: chapter, pageKey: key)
-            }
-        }.value
+        guard !Task.isCancelled else { return [] }
+        let url = URL(fileURLWithPath: path)
+        let archive = ArchiveExtractor.isArchive(url)
+        let keys: [String]
+        if archive {
+            guard let listing = ArchiveExtractor.list(url) else { return [Self]() }
+            keys = listing.entries.filter { SupportedTypes.isSupported(URL(fileURLWithPath: $0)) }
+                .sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        } else {
+            keys = FileScanner.scan(url).map { LibraryModel.chapterKey($0, folder: url) }
+        }
+        guard !Task.isCancelled else { return [] }
+        let state = CentralStore.loadState(forKey: CentralStore.key(for: url))
+        let info = archive ? ComicInfo.load(fromArchive: url) : ComicInfo.load(fromFolder: url)
+        let bookmarks = Dictionary((info?.bookmarks ?? []).map { ($0.imageIndex, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let manual = Set(state?.chapters ?? [])
+        var ordinal = 0
+        return keys.enumerated().compactMap { index, key in
+            let leaf = URL(fileURLWithPath: key).lastPathComponent
+            guard manual.contains(key) || manual.contains(leaf) || bookmarks[index] != nil else { return nil }
+            ordinal += 1
+            var chapter = item
+            chapter.title = state?.chapterNames[key] ?? state?.chapterNames[leaf] ?? bookmarks[index] ?? "Chapter \(ordinal)"
+            return Self(item: chapter, pageKey: key)
+        }
     }
 
     @MainActor func image() async -> CGImage? {
@@ -213,7 +213,8 @@ struct CoverPickerCandidate: Identifiable, Hashable {
                     imageURL = page.path.hasPrefix(comic.standardizedFileURL.path + "/") ? page : nil
                 }
             } else if ArchiveExtractor.isArchive(comic) { imageURL = await ArchiveCover.make(for: comic) }
-            else { imageURL = await Task.detached(priority: .utility) { FileScanner.scan(comic).first }.value }
+            else { imageURL = await FileScanner.coverPages(in: comic).first }
+            guard !Task.isCancelled else { return nil }
             if let imageURL { return await ThumbnailCache.shared.thumbnail(for: imageURL, maxPixel: 500) }
         }
         if let remote = item.remoteComic, let entry = OfflineComicStore.shared.entry(for: remote),
@@ -245,8 +246,12 @@ private struct CoverPickerThumbnail: View {
             else { Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(.secondary) }
         }
         .task(id: candidate.id) {
-            do { try await Task.sleep(for: .milliseconds(200)); image = await candidate.image() }
-            catch { }
+            image = nil
+            do { try await Task.sleep(for: .milliseconds(200)) }
+            catch { return }
+            let result = await candidate.image()
+            guard !Task.isCancelled else { return }
+            image = result
         }
         .onDisappear { image = nil }
     }

@@ -26,6 +26,11 @@ struct LibraryDirectoryIndex: Sendable {
         if let position = updated.root.comics.firstIndex(where: { $0.id == comic.id }) { updated.root.comics[position] = comic }
         return updated
     }
+    static func prepare(comics: [Comic], roots: [URL], children: [String: [URL]]) async -> Self? {
+        guard !Task.isCancelled else { return nil }
+        return build(comics: comics, roots: roots, children: children)
+    }
+
     static func build(comics: [Comic], roots: [URL], children: [String: [URL]]) -> Self {
         let started = ReaderPerformance.now()
         final class Group {

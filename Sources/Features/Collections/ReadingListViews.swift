@@ -200,13 +200,17 @@ private struct ReadingListEntryCard: View {
                     url = await ArchiveCover.chapterThumbnail(for: source, entry: key)
                 } else { url = await ArchiveCover.make(for: source) }
             } else if let key = entry.chapterKey {
-                let pages = await Task.detached(priority: .utility) { FileScanner.scan(source) }.value
+                let pages = await FileScanner.coverPages(in: source)
                 url = ReadingListSupport.pageIndex(for: key, in: pages).map { pages[$0] }
             } else {
-                url = await Task.detached(priority: .utility) { FileScanner.scan(source).first }.value
+                url = await FileScanner.coverPages(in: source).first
             }
             guard !Task.isCancelled else { return }
-            if let url { image = await ThumbnailCache.shared.thumbnail(for: url, maxPixel: 500) }
+            if let url {
+                let result = await ThumbnailCache.shared.thumbnail(for: url, maxPixel: 500)
+                guard !Task.isCancelled else { return }
+                image = result
+            }
             guard !Task.isCancelled else { return }
             loaded = true
         }

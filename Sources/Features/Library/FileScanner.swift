@@ -59,17 +59,32 @@ enum FileScanner {
         return archive
     }
 
+    // Stay in the view's task so cancellation reaches the directory walk.
+    static func coverPages(in folder: URL) async -> [URL] {
+        scan(folder, cancelled: { Task.isCancelled })
+    }
+
     static func scan(_ folder: URL) -> [URL] {
+        scan(folder, cancelled: { false })
+    }
+
+    private static func scan(_ folder: URL, cancelled: () -> Bool) -> [URL] {
+        guard !cancelled() else { return [] }
         let fm = FileManager.default
         let urls = (try? fm.contentsOfDirectory(
             at: folder,
             includingPropertiesForKeys: nil,
             options: [.skipsHiddenFiles, .skipsSubdirectoryDescendants]
         )) ?? []
-        return sorted(urls.filter {
-            SupportedTypes.isSupported($0) &&
-                ArchiveExtractor.containedURL($0.lastPathComponent, under: folder, requireFile: true) != nil
-        }.map(\.standardizedFileURL))
+        var pages: [URL] = []
+        for url in urls {
+            guard !cancelled() else { return [] }
+            if SupportedTypes.isSupported(url),
+               ArchiveExtractor.containedURL(url.lastPathComponent, under: folder, requireFile: true) != nil {
+                pages.append(url.standardizedFileURL)
+            }
+        }
+        return sorted(pages)
     }
 
     static func sorted(_ urls: [URL]) -> [URL] {

@@ -21,16 +21,19 @@ struct LocalComicCover: View {
             }
         }
         .task(id: (url?.absoluteString ?? "") + (archive?.path ?? "") + ":\(coverPixels)") {
+            image = nil
+            let result: CGImage?
             if let url {
-                image = url.isFileURL
+                result = url.isFileURL
                     ? await ThumbnailCache.shared.thumbnail(for: url, maxPixel: coverPixels)
                     : await RemoteImageCache.shared.image(for: url, maxPixel: coverPixels)
             } else if let archive {
                 let source = await ArchiveCover.make(for: archive)
-                if let source {
-                    image = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: coverPixels)
-                }
-            }
+                guard !Task.isCancelled, let source else { return }
+                result = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: coverPixels)
+            } else { return }
+            guard !Task.isCancelled else { return }
+            image = result
         }
         .onDisappear { image = nil }
     }
