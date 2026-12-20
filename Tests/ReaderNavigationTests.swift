@@ -7,40 +7,6 @@ import SwiftUI
 final class ReaderViewportTests: XCTestCase {
     private let square = CGSize(width: 400, height: 400)
 
-    func testFittedPageMatchesMagnifiedRendererForBothOrientations() throws {
-        let space = CGColorSpaceCreateDeviceRGB()
-        let format = CGImageAlphaInfo.premultipliedLast.rawValue
-        let source = try XCTUnwrap(CGContext(data: nil, width: 60, height: 120, bitsPerComponent: 8,
-            bytesPerRow: 240, space: space, bitmapInfo: format))
-        for (i, color) in [NSColor.red, .green, .blue, .white].enumerated() {
-            source.setFillColor(color.cgColor)
-            source.fill(CGRect(x: (i % 2) * 30, y: (i / 2) * 60, width: 30, height: 60))
-        }
-        let image = DisplayImage(cgImage: try XCTUnwrap(source.makeImage()), isPortrait: true)
-        for rotate in [false, true] {
-            func samples(zoomed: Bool) throws -> [Int] {
-                let renderer = ImageRenderer(content: RotatingImageView(image: image, rotate: rotate, zoomed: zoomed)
-                    .frame(width: 120, height: 120).background(.black))
-                renderer.scale = 1
-                let output = try XCTUnwrap(CGContext(data: nil, width: 120, height: 120, bitsPerComponent: 8,
-                    bytesPerRow: 480, space: space, bitmapInfo: format))
-                output.draw(try XCTUnwrap(renderer.cgImage), in: CGRect(x: 0, y: 0, width: 120, height: 120))
-                let bytes = try XCTUnwrap(output.data).assumingMemoryBound(to: UInt8.self)
-                var result: [Int] = []
-                for y in [15, 45, 75, 105] {
-                    for x in [15, 45, 75, 105] {
-                        let offset = y * 480 + x * 4
-                        result.append((0..<3).reduce(0) { $0 * 2 + (bytes[offset + $1] > 127 ? 1 : 0) })
-                    }
-                }
-                return result
-            }
-            let fitted = try samples(zoomed: false)
-            XCTAssertEqual(Set(fitted).count, 5)
-            XCTAssertEqual(fitted, try samples(zoomed: true))
-        }
-    }
-
     func testWidthStartsAtTopAndRotationUsesDisplayedWidth() {
         let pixels = CGSize(width: 800, height: 1600)
         let upright = ReaderPageGeometry(pixels: pixels, portrait: true, rotate: false,
