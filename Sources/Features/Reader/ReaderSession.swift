@@ -43,7 +43,12 @@ final class ReaderSession {
     }
 
     // Native continuous hosts already load a page beyond each viewport edge.
-    @ObservationIgnored weak var continuousOwner: AnyObject?
+    private let readingLayout: @MainActor () -> ReaderSettings.ReadingLayout
+
+    init(readingLayout: @escaping @MainActor () -> ReaderSettings.ReadingLayout = { .pages }) {
+        self.readingLayout = readingLayout
+    }
+
     var decodedCacheBytes: Int { get async { await cache.estimatedMemoryBytes } }
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
@@ -297,7 +302,7 @@ final class ReaderSession {
 
             guard !Task.isCancelled, token == loadToken else { return }
 
-            guard continuousOwner == nil else { return }
+            guard readingLayout() == .pages else { return }
             let ns = navigation.neighbors()
             await source.prefetch(ns, maxPixel: maxPixel, cache: cache)
         }

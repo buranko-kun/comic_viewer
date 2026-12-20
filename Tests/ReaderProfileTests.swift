@@ -70,7 +70,7 @@ final class ReaderProfileTests: XCTestCase {
         } else {
             archive = try makeArchive(in: root, count: count)
         }
-        let model = AppModel()
+        let model = AppModel(readingLayout: { .continuous })
         let rect = NSRect(x: 0, y: 0, width: 800, height: 900)
         let window = NSWindow(contentRect: rect, styleMask: [.borderless], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false

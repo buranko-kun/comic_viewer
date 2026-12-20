@@ -130,7 +130,6 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             pendingJump = model.index
         }
         func detach() {
-            model.detachContinuousReader(self)
             if let observer { NotificationCenter.default.removeObserver(observer) }
             observer = nil
             scroll = nil
@@ -142,7 +141,6 @@ struct NativeContinuousComicReader: NSViewRepresentable {
         }
 
         func synchronize() {
-            model.attachContinuousReader(self)
             if aspects.count != model.items.count {
                 aspects = Array(aspects.prefix(model.items.count))
                 aspects += Array(repeating: 2.0 / 3.0, count: model.items.count - aspects.count)
