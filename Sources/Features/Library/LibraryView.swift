@@ -1,9 +1,7 @@
 import SwiftUI
 import AppKit
 
-/// The library home screen: configured folders scanned into a grid of comic covers,
-/// grouped into series sections. Clicking a cover opens the reader (via `onOpen`). Rendered
-/// in the reading orientation (portrait by default) to match the reader's overlays.
+/// Coordinates library navigation, local filtering and grid selection.
 struct LibraryView: View {
     let localOnly: Bool
 
@@ -16,32 +14,15 @@ struct LibraryView: View {
 
     private let coverCache = ThumbnailCache.shared
     @State private var keyMonitor = KeyMonitor()
-    @State private var pendingNewCollectionItem: CollectionItem?
-    @State private var pendingDelete: Comic?
-    @State private var metadataComic: Comic?
-    @State private var choosingCover: LibraryGroup?
+    @State private var dialogs = LibraryDialogState()
     @AppStorage("library.hideEmptyFolders") private var hideEmptyFolders = false
-    @AppStorage("grid.coverWidth") private var coverWidth = 200.0
-    @State private var pendingDeleteFolder: LibraryGroup?
-    @State private var folderDeleteError: String?
-    @State private var pendingReset: Comic?
-    @State private var pendingResetFolder: LibraryGroup?
-    // Chapters of the currently opened comic, loaded async (archives need extraction).
-    @State private var chapterRefs: [ChapterRef] = []
-    @State private var loadingChapters = false
-    // Chapter rename dialog (the chapter being renamed + working text).
-    @State private var renamingChapter: ChapterRef?
-    @State private var chapterRenameText = ""
     @State private var historyRefresh = 0
     @State private var organizing = false
     @State private var gridSelection = LibraryGridSelection()
     private var fileActions: LibraryFileActions { LibraryFileActions(library: library) }
-    @State private var showBatchCollectionSheet = false
+
     @AppStorage("library.presentation") private var presentation = "folders"
-    @AppStorage("home.hiddenShelves") private var hiddenShelves = ""
-    @AppStorage("home.shelfOrder") private var shelfOrder = ""
-    @State private var customizingHome = false
-    @Environment(CollectionStore.self) private var collectionsStore
+
     @Environment(DownloadManager.self) private var downloads
     private let cardOrder = LibraryCardOrder.shared
 
@@ -52,15 +33,10 @@ struct LibraryView: View {
     @AppStorage("library.localFilter") private var localFilter: LocalLibraryFilter = .all
     @AppStorage("library.localSort") private var localSort: LocalLibrarySort = .title
     @State private var localResultSet: LocalLibraryResultSet?
-    @State private var pendingTorrentSource: URL?
 
     private struct HomeRequest: Equatable {
         let version: HomeSnapshotVersion
         let active: Bool
-    }
-
-    private var homeSections: [HomeSection] {
-        HomeSection.ordered(shelfOrder).filter { !hiddenShelves.split(separator: ",").contains(Substring($0.rawValue)) }
     }
 
     private var localResultRequest: LocalLibraryResultRequest {
@@ -73,30 +49,12 @@ struct LibraryView: View {
 
     private var isPortrait: Bool { router.libraryPortrait }
 
-    /// Shared cover width and insets keep section headings, cards, and controls on the same guides.
-    private static var cardWidth: CGFloat { GridStyle.shelfWidth }
-    private static let gridHPadding = GridStyle.hPadding
-
-    /// A scrolling, width-filling grid of same-size cards, with an optional header above it
-    /// (used for the home "Continue Reading" shelf).
-    @ViewBuilder
-    private func comicGrid<Content: View>(header: AnyView? = nil, scrollKey: String,
-                                          @ViewBuilder _ content: @escaping () -> Content) -> some View {
-        GeometryReader { geo in
-            let cols = GridStyle.columns(geo.size.width)
-            ScrollView {
-                VStack(spacing: 0) {
-                    if let header { header.padding(.top, 60) }
-                    LazyVGrid(columns: cols, alignment: .leading, spacing: 24) {
-                        content()
-                    }
-                    .padding(.horizontal, Self.gridHPadding)
-                    .padding(.top, header == nil ? 60 : 20)
-                    .padding(.bottom, 24)
-                }
-            }
-            .preservingVerticalScrollPosition(scrollKey)
-        }
+    private func toolbar(folderCounts: (groups: Int, issues: Int)? = nil) -> some View {
+        LibraryToolbar(localOnly: localOnly, dialogs: dialogs, organizing: $organizing,
+                       gridSelection: $gridSelection, presentation: $presentation,
+                       localSort: $localSort, localFilter: $localFilter,
+                       localResultSet: localResultSet, localResultRequest: localResultRequest,
+                       folderCounts: folderCounts)
     }
 
     var body: some View {
@@ -110,70 +68,12 @@ struct LibraryView: View {
                     .clipped()
             }
         }
-        .sheet(isPresented: $customizingHome) { HomeCustomizationView() }
-        .sheet(isPresented: $showBatchCollectionSheet) {
-            NewCollectionSheet(item: nil, additionalItems: selectedLocalItems.map { CollectionItem(library: $0) })
-        }
-        .sheet(item: $pendingNewCollectionItem) { NewCollectionSheet(item: $0) }
-        .sheet(item: $choosingCover) { group in
-            CoverPickerSheet(title: group.name, candidates: [], apply: {
-                try library.setCustomCover($0, for: group.url)
-            }, localFolder: group.url)
-        }
-        .sheet(item: $pendingReset) { comic in
-            ResetReadingSheet(title: comic.title) { removeChapters in
-                library.resetState(comic, removingChapters: removeChapters)
-            }
-        }
-        .sheet(item: $pendingResetFolder) { folder in
-            ResetReadingSheet(title: folder.name, includesFolder: true) { removeChapters in
-                library.resetFolder(folder.url, removingChapters: removeChapters)
-            }
-        }
-        .sheet(item: $metadataComic) { comic in
-            ComicDetailsView(comic: comic).preferredColorScheme(.dark)
-        }
-        .sheet(item: $pendingDelete) { comic in
-            DeleteComicSheet(comic: comic,
-                             onCancel: { pendingDelete = nil },
-                             onDelete: { fromDisk in
-                                 library.delete(comic, fromDisk: fromDisk)
-                                 pendingDelete = nil
-                             })
-        }
-        .sheet(item: $pendingDeleteFolder) { group in
-            DeleteFolderSheet(group: group, onCancel: { pendingDeleteFolder = nil }) {
-                do {
-                    try library.deleteFolder(group.url)
-                    pendingDeleteFolder = nil
-                } catch {
-                    pendingDeleteFolder = nil
-                    folderDeleteError = error.localizedDescription
-                }
-            }
-        }
-        .alert("Couldn't delete folder", isPresented: Binding(
-            get: { folderDeleteError != nil },
-            set: { if !$0 { folderDeleteError = nil } }
-        )) {
-            Button("OK") { folderDeleteError = nil }
-        } message: {
-            Text(folderDeleteError ?? "")
-        }
-        .sheet(isPresented: Binding(
-            get: { pendingTorrentSource != nil },
-            set: { if !$0 { pendingTorrentSource = nil } }
-        )) {
-            if let source = pendingTorrentSource {
-                CreateTorrentSheet(sourceURL: source)
-            }
-        }
+        .modifier(LibraryDialogs(dialogs: dialogs, selection: gridSelection))
         .onAppear {
             keyMonitor.start(key: handleKey)
         }
         .onDisappear { keyMonitor.stop() }
         .onAppear { historyRefresh += 1 }
-        .task(id: router.selectedComic?.id) { await loadChapters() }
         .task(id: HomeRequest(version: library.homeSnapshotID,
                              active: !localOnly && router.currentDir == nil && router.selectedComic == nil)) {
             if !localOnly && router.currentDir == nil && router.selectedComic == nil { await library.refreshHomeSnapshot() }
@@ -228,25 +128,26 @@ struct LibraryView: View {
     }
 
     @ViewBuilder private var content: some View {
-        // Derive once for both the empty-state decision and the shelf content.
         let atHome = !localOnly && router.currentDir == nil && router.selectedComic == nil
-        let homeShelves: [(kind: SmartCollectionKind, comics: [Comic])] = []
         if atHome && library.homeSnapshot == nil {
             ProgressView("Loading library…").frame(maxWidth: .infinity, maxHeight: .infinity)
-                .overlay(alignment: .top) { toolbar }
-        } else if atHome && !library.folders.isEmpty {
-            comicGrid(header: AnyView(homeHeader()), scrollKey: "home:dashboard") {
-                EmptyView()
-            }
-            .overlay(alignment: .top) { toolbar }
+                .overlay(alignment: .top) { toolbar() }
         } else if library.folders.isEmpty {
             emptyState
+        } else if atHome {
+            ScrollView {
+                LibraryHomeShelves(comicMenu: comicMenu)
+                    .padding(.top, 60)
+                    .padding(.bottom, 44)
+            }
+            .preservingVerticalScrollPosition("home:dashboard")
+            .overlay(alignment: .top) { toolbar() }
         } else if let comic = router.selectedComic {
-            chapterGrid(comic: comic)
+            LibraryChapterGrid(comic: comic).id(comic.id)
         } else if localOnly && router.currentDir == nil && (presentation == "all" || presentation == "series" || !localSearchText.isEmpty) {
             localGrid
         } else {
-            folderGrid(smartCollections: homeShelves)
+            folderGrid()
         }
     }
 
@@ -294,7 +195,7 @@ struct LibraryView: View {
                 }
             }
         }
-        .overlay(alignment: .top) { localToolbar }
+        .overlay(alignment: .top) { toolbar() }
         }
     }
 
@@ -334,11 +235,11 @@ struct LibraryView: View {
 
     /// The current folder level: sub-folder groups (series / sub-series) to drill into,
     /// followed by the comics that live directly here. Mirrors the on-disk folder tree.
-    private func folderGrid(smartCollections: [(kind: SmartCollectionKind, comics: [Comic])]) -> some View {
+    private func folderGrid() -> some View {
         let unfiltered = !localOnly || (localFilter == .all && localSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         let entries = library.entries(at: router.currentDir, matching: unfiltered ? nil : filteredLocalComics, hideEmptyFolders: hideEmptyFolders)
         let atRoot = router.currentDir == nil
-        let hasShelves = !smartCollections.isEmpty
+
         let visibleIssues = localOnly && localSort != .title
             ? LocalLibraryResultBuilder.ordered(entries.comics, by: localSort)
             : entries.comics
@@ -352,35 +253,25 @@ struct LibraryView: View {
         let version = "\(library.coverRevision)|\(localResultRequest.token)|\(organizing)|\(hideEmptyFolders)"
         return VStack(spacing: 0) {
             if !atRoot && groups.isEmpty && !issues.isEmpty {
-                seriesHeader(library.entries(at: router.currentDir).comics).padding(.top, 50)
+                seriesHeader(unfiltered ? entries.comics : library.entries(at: router.currentDir).comics).padding(.top, 50)
             }
-            if hasShelves {
-                comicGrid(header: AnyView(homeHeader()), scrollKey: scrollKey) {
-                    ForEach(groups) { folderCard($0) }
-                    ForEach(issues) { issueCard($0, in: visibleIssues, at: scrollKey) }
+
+            RecyclingCoverGrid(ids: groups.map { "folder:" + $0.id } + issues.map { "comic:" + $0.id }, revision: version,
+                topInset: !atRoot && groups.isEmpty && !issues.isEmpty ? 16 : 60) { index in
+                if index < groups.count {
+                    return AnyView(folderCard(groups[index]).environment(library).environment(router).preferredColorScheme(.dark))
                 }
-            } else {
-                RecyclingCoverGrid(ids: groups.map { "folder:" + $0.id } + issues.map { "comic:" + $0.id }, revision: version,
-                    topInset: !atRoot && groups.isEmpty && !issues.isEmpty ? 16 : 60) { index in
-                    if index < groups.count {
-                        return AnyView(folderCard(groups[index]).environment(library).environment(router).preferredColorScheme(.dark))
-                    }
-                    return AnyView(issueCard(issues[index - groups.count], in: visibleIssues, at: scrollKey)
-                        .environment(library).environment(router).preferredColorScheme(.dark))
-                }
-                .preservingVerticalScrollPosition(scrollKey)
+                return AnyView(issueCard(issues[index - groups.count], in: visibleIssues, at: scrollKey)
+                    .environment(library).environment(router).preferredColorScheme(.dark))
             }
+            .preservingVerticalScrollPosition(scrollKey)
         }
         .contextMenu {
             if let folder = router.currentDir { ComicSeriesFormatMenu(folder: folder) }
             Button("New Folder…") { fileActions.newFolder(in: router.currentDir) }
         }
         .overlay(alignment: .top) {
-            if atRoot {
-                localOnly ? AnyView(localToolbar) : AnyView(toolbar)
-            } else {
-                AnyView(folderToolbar)
-            }
+            toolbar(folderCounts: atRoot ? nil : (groups.count, issues.count))
         }
     }
 
@@ -405,11 +296,11 @@ struct LibraryView: View {
             }
             Menu {
                 if let folder = router.currentDir { ComicSeriesFormatMenu(folder: folder) }
-                if let first = ordered.first { Button("Issue Details…") { metadataComic = first } }
+                if let first = ordered.first { Button("Issue Details…") { dialogs.metadataComic = first } }
             } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).help("Series options")
         }
-        .padding(.horizontal, Self.gridHPadding).padding(.vertical, 16)
+        .padding(.horizontal, GridStyle.hPadding).padding(.vertical, 16)
         .background(.white.opacity(0.035))
     }
 
@@ -422,14 +313,14 @@ struct LibraryView: View {
                         return true
                     }
                     .contextMenu {
-                        Button("Choose cover…") { choosingCover = group }
+                        Button("Choose cover…") { dialogs.choosingCover = group }
                         ComicSeriesFormatMenu(folder: group.url)
                         Button("New Subfolder…") { fileActions.newFolder(in: group.url) }
                         Button("Rename…") { fileActions.rename(group.url) }
                         Button("Move to Folder…") { fileActions.moveToFolder(group.url) }
                         Button("Open in Finder") { NSWorkspace.shared.activateFileViewerSelecting([group.url]) }
-                        Button("Reset Reading…") { pendingResetFolder = group }
-                        Button("Delete Folder…", role: .destructive) { pendingDeleteFolder = group }
+                        Button("Reset Reading…") { dialogs.pendingResetFolder = group }
+                        Button("Delete Folder…", role: .destructive) { dialogs.pendingDeleteFolder = group }
                     }
     }
 
@@ -457,369 +348,9 @@ struct LibraryView: View {
                     .contextMenu { comicMenu(comic) }
     }
 
-    private func homeHeader() -> some View {
-        LazyVStack(alignment: .leading, spacing: 26) {
-            ForEach(homeSections) { section in
-                if section == .pinned {
-                    pinnedCollectionsShelf
-                } else if let kind = section.kind,
-                          let shelf = library.homeSnapshot?.shelves.first(where: { $0.kind == kind }) {
-                    readingShelf(kind: kind, comics: shelf.comics)
-                }
-            }
-            HStack {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("Your Library").font(.title3.bold())
-                    Text("\(library.comics.count) comics ready to explore").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Browse Library", systemImage: "books.vertical") { router.showLocalRoot() }
-            }.padding(Self.gridHPadding)
-                .background(.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
-                .padding(.horizontal, Self.gridHPadding)
-        }
-    }
-
-    private func readingShelf(kind: SmartCollectionKind, comics: [Comic]) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(kind.title).font(.title3.bold()).foregroundStyle(.white)
-                Spacer()
-                if kind == .rediscover {
-                    Button("Shuffle", systemImage: "shuffle") { library.reshuffleDiscovery() }
-                        .buttonStyle(.plain).foregroundStyle(.secondary)
-                }
-                Button("See All", systemImage: "chevron.right") { router.showShelf(kind) }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-            }.padding(.horizontal, Self.gridHPadding)
-            let added = kind == .recentlyAdded ? library.homeSnapshot?.recentlyAddedEntries ?? [] : []
-            RecyclingCoverGrid(ids: kind == .recentlyAdded ? added.map(\.id) : comics.map(\.id),
-                revision: "\(library.contentRevision)|\(library.coverRevision)|\(library.homeSnapshotBuildCount)",
-                horizontal: true, topInset: 0) { index in
-                if kind == .recentlyAdded {
-                    return AnyView(RecentlyAddedCard(entry: added[index]) { router.openRecentlyAdded(added[index]) }
-                        .environment(library).environment(router).preferredColorScheme(.dark))
-                }
-                let comic = comics[index]
-                return AnyView(ContinueCard(comic: comic, cache: coverCache) { router.openFromShelf(comic) }
-                    .contextMenu {
-                        comicMenu(comic)
-                        Divider()
-                        Button("Hide from \(kind.title)") { SmartCollectionDismissalStore.shared.hide(comic, from: kind) }
-                    }.environment(library).environment(router).preferredColorScheme(.dark))
-            }.frame(height: Self.cardWidth * 1.5 + 48)
-        }.frame(height: Self.cardWidth * 1.5 + 80, alignment: .topLeading)
-    }
-
-    private var pinnedCollectionsShelf: some View {
-        let pinned = collectionsStore.collections.filter { $0.pinned == true }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Pinned Collections").font(.title3.bold())
-                Spacer()
-                Button("Collections", systemImage: "chevron.right") { router.showCollections() }
-                    .buttonStyle(.plain).foregroundStyle(.secondary)
-            }.padding(.horizontal, Self.gridHPadding)
-            if pinned.isEmpty {
-                Text("Pin a collection from its options menu to keep it here.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .padding(.horizontal, Self.gridHPadding).padding(.vertical, 12)
-            } else {
-                RecyclingCoverGrid(ids: pinned.map(\.id), revision: "\(collectionsStore.revision)",
-                                   horizontal: true, topInset: 0) { index in
-                    let collection = pinned[index]
-                    return AnyView(CollectionFolderCard(collection: collection) {
-                        router.openCollection(collection.id)
-                    }.contextMenu { PinCollectionButton(collection: collection) }
-                        .preferredColorScheme(.dark))
-                }.frame(height: Self.cardWidth * 1.5 + 48)
-            }
-        }
-    }
-
-    /// Third level: the chapters of one comic (only shown when it has chapters). The chapter
-    /// you're currently in (last chapter starting at/before your resume page) is highlighted.
-    private func chapterGrid(comic: Comic) -> some View {
-        let chapters = chapterRefs
-        let state = CentralStore.loadState(forKey: comic.readingKey)
-        let currentIndex = state != nil ? state?.lastIndex : comic.progress.map { $0.page - 1 }
-        let pageCount = state?.pageCount ?? max(comic.pageCount, comic.progress?.count ?? 0)
-        let currentOrdinal = currentIndex.flatMap { ci in
-            chapters.last { $0.index <= ci }?.ordinal
-        }
-        return comicGrid(scrollKey: "library:chapters:\(comic.readingKey)") {
-            ForEach(chapters) { ch in
-                let end = chapters.first { $0.index > ch.index }?.index ?? pageCount
-                ChapterCard(chapter: ch, comicKey: comic.readingKey, progress: ChapterReadingProgress(start: ch.index, end: end, currentIndex: currentIndex),
-                            cache: coverCache) {
-                    router.openChapter(in: comic,
-                                       at: resumeTarget(for: ch, in: chapters, resume: currentIndex))
-                }
-                .contextMenu {
-                    AddToReadingListMenu(entry: ReadingListEntry(title: ch.label, comicPath: comic.url.path, chapterKey: ch.key))
-                    if ch.isManual {
-                        Button("Rename…") { renamingChapter = ch; chapterRenameText = ch.label }
-                        Button("Delete", role: .destructive) {
-                            LibraryModel.deleteChapter(comicKey: comic.readingKey, key: ch.key)
-                            Task { await loadChapters() }
-                        }
-                    }
-                }
-            }
-        }
-        .overlay(alignment: .top) { chapterToolbar(comic, currentOrdinal: currentOrdinal) }
-        .overlay { if loadingChapters { ProgressView().controlSize(.large) } }
-        .alert("Rename chapter", isPresented: Binding(
-            get: { renamingChapter != nil },
-            set: { if !$0 { renamingChapter = nil } })) {
-            TextField("Name", text: $chapterRenameText)
-            Button("Cancel", role: .cancel) { renamingChapter = nil }
-            Button("Save") {
-                if let ch = renamingChapter {
-                    LibraryModel.renameChapter(comicKey: comic.readingKey,
-                                               key: ch.key, to: chapterRenameText)
-                    Task { await loadChapters() }
-                }
-                renamingChapter = nil
-            }
-        } message: {
-            Text("Leave blank to reset to the default name.")
-        }
-    }
-
-    /// Load the selected comic's chapters (extracting the archive off-main if needed).
-    private func loadChapters() async {
-        guard let comic = router.selectedComic else { chapterRefs = []; return }
-        loadingChapters = true
-        let refs = await library.resolveChapters(of: comic)
-        guard router.selectedComic?.id == comic.id else { return }   // still viewing it
-        chapterRefs = refs
-        loadingChapters = false
-        await coverCache.preload(refs.map(\.url), maxPixel: 500)
-    }
-
-    /// Where opening `ch` should land: if your last-read page falls inside this chapter (from
-    /// its start up to the next chapter's start), resume there; otherwise start at the chapter.
-    private func resumeTarget(for ch: ChapterRef, in chapters: [ChapterRef], resume: Int?) -> Int {
-        guard let r = resume, r >= ch.index else { return ch.index }
-        let nextStart = chapters.first { $0.index > ch.index }?.index ?? Int.max
-        return r < nextStart ? r : ch.index
-    }
-
-    /// Right-click menu shared by every library comic cell.
-    @ViewBuilder private func comicMenu(_ comic: Comic) -> some View {
-        Button(comic.progress == nil ? "Read" : "Continue Reading") {
-            router.openComic(comic, origin: localOnly ? .local : router.path.isEmpty ? .home : .library(path: router.path))
-        }
-        Button("Comic Details…") { metadataComic = comic }
-        Divider()
-        AddToCollectionMenu(item: CollectionItem(library: comic), pendingNew: $pendingNewCollectionItem)
-        if !comic.isRemote {
-            AddToReadingListMenu(entry: ReadingListEntry(title: comic.title, comicPath: comic.url.path))
-        }
-        Divider()
-        Menu("Reading") {
-            ComicFormatMenu(comicKey: comic.readingKey)
-            if comic.progress != nil { Button("Reset Reading…") { pendingReset = comic } }
-        }
-        let parent = comic.url.deletingLastPathComponent().standardizedFileURL
-        if comic.url.isFileURL, LibraryIssueNavigation.isSeriesFolder(parent, roots: library.folders) {
-            Menu("Series") { ComicSeriesFormatMenu(folder: parent) }
-        }
-        if !comic.isRemote {
-            Menu("Organize") {
-                Button("Rename…") { fileActions.rename(comic.url) }
-                Button("Move to Folder…") { fileActions.moveToFolder(comic.url) }
-                Button("Create Torrent…") { pendingTorrentSource = comic.url }
-            }
-            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([comic.url]) }
-        }
-        Divider()
-        if let entry = downloads.offlineStore.displayEntry(for: comic.url) {
-            Button("Remove offline copy", role: .destructive) { downloads.removeOffline(entry) }
-        }
-        Button("Delete…", role: .destructive) { pendingDelete = comic }
-    }
-
-
-    private var organizationControls: some View {
-        HStack(spacing: 12) {
-            if organizing { Button("Done") { organizing = false } }
-            Menu {
-                Button("New Folder…") { fileActions.newFolder(in: router.currentDir) }
-                Button(organizing ? "Finish Arranging" : "Arrange Thumbnails") {
-                    organizing.toggle()
-                    if organizing && localOnly { localSort = .manual }
-                }
-            } label: { Image(systemName: "folder.badge.plus") }
-            .menuStyle(.borderlessButton).menuIndicator(.hidden).help("Organize library")
-        }
-    }
-
-    // MARK: Toolbar
-
-    private var toolbar: some View {
-        SectionToolbar {
-            HStack { NavigationHistoryButtons(); Text("Home").font(.headline) }
-        } search: { librarySearchField } actions: {
-            HStack(spacing: 14) {
-                CoverSizeMenu(width: $coverWidth)
-                Button { customizingHome = true } label: { Image(systemName: "slider.horizontal.3") }
-                    .help("Customize Home")
-                if library.isScanning { ProgressView().controlSize(.small) }
-                Button { library.rescan() } label: { Image(systemName: "arrow.clockwise") }
-                    .help("Refresh library").pointingHandCursor()
-            }
-        }
-    }
-
-    private var librarySearchField: some View {
-        NavigationSearchField(prompt: "Search library", text: Binding(get: { localSearchText }, set: { localSearchText = $0 })) {
-            router.showLocalRoot()
-        }
-    }
-
-    /// Toolbar for the explicit Local destination.
-    private var localToolbar: some View {
-        SectionToolbar {
-            HStack { NavigationHistoryButtons(); SectionHeading(title: "Library", detail: localCountLabel) }
-        } search: { librarySearchField } actions: {
-            HStack(spacing: 12) {
-            CoverSizeMenu(width: $coverWidth)
-            if gridSelection.isSelecting {
-                Menu {
-                    ForEach(collectionsStore.collections.filter { $0.readingOrder == nil }.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }) { collection in
-                        Button(collection.name) {
-                            collectionsStore.add(selectedLocalItems.map { CollectionItem(library: $0) }, to: collection.id)
-                        }
-                    }
-                    if !collectionsStore.collections.isEmpty { Divider() }
-                    Button("New Collection…") { showBatchCollectionSheet = true }
-                } label: { Image(systemName: "folder.badge.plus") }
-                    .help("Add selected comics to a collection")
-                    .disabled(gridSelection.ids.isEmpty)
-                Button("Done") { gridSelection.setSelecting(false) }
-            } else if presentation == "all" {
-                Button("Select") { gridSelection.setSelecting(true) }
-                    .help("Select multiple comics")
-            }
-            Menu {
-                Picker("View", selection: $presentation) {
-                    Text("Folders").tag("folders")
-                    Text("All Comics").tag("all")
-                    Text("Series").tag("series")
-                }
-            } label: { Image(systemName: presentation == "series" ? "rectangle.stack" : presentation == "all" ? "square.grid.2x2" : "folder") }
-            .help("Library view")
-            organizationControls
-            Button { library.rescan() } label: { Image(systemName: "arrow.clockwise") }.help("Refresh (⌘R)")
-            Menu {
-                ForEach(LocalLibraryFilter.allCases) { filter in
-                    Button {
-                        localFilter = filter
-                    } label: {
-                        Label(filter.label, systemImage: filter == localFilter ? "checkmark" : filter.systemImage)
-                    }
-                }
-                Divider()
-                Button("Offline Downloads") { router.showShelf(.offline) }
-                Button("Downloaded only") { localFilter = .available }
-                Button("Unavailable only") { localFilter = .missing }
-            } label: {
-                Image(systemName: localFilter == .all ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .help("Filter local comics")
-            .pointingHandCursor()
-
-            Menu {
-                ForEach(LocalLibrarySort.allCases) { sort in
-                    Button {
-                        localSort = sort
-                    } label: {
-                        Label(sort.label, systemImage: sort == localSort ? "checkmark" : sort.systemImage)
-                    }
-                }
-            } label: {
-                Image(systemName: "arrow.up.arrow.down")
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .help("Sort local comics")
-            .pointingHandCursor()
-
-            }
-        }
-    }
-
-    private var localCountLabel: String {
-        let total = library.comics.count
-        let count: String
-        if let results = localResultSet, results.request == localResultRequest {
-            count = results.count == total ? "\(total) comics" : "\(results.count) of \(total)"
-        } else { count = "Updating…" }
-        return gridSelection.isSelecting ? "\(gridSelection.ids.count) selected · \(count)" : count
-    }
-
-    private var selectedLocalItems: [Comic] { library.comics.filter { gridSelection.ids.contains($0.id) } }
-
-
-    /// Toolbar while drilled into a sub-folder: back one level + the folder's name + count.
-    private var folderToolbar: some View {
-        let dir = router.currentDir
-        let unfiltered = !localOnly || (localFilter == .all && localSearchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-        let entries = library.entries(at: dir, matching: unfiltered ? nil : filteredLocalComics, hideEmptyFolders: hideEmptyFolders)
-        let issues = entries.comics.count
-        let subs = entries.groups.count
-        return SectionToolbar {
-            HStack(spacing: 10) {
-                Button { router.escapeBack() } label: { Image(systemName: "chevron.left") }
-                    .help("Back to \(parentLabel)").pointingHandCursor()
-                Menu {
-                    Button(localOnly ? "Library" : "Home") {
-                        if localOnly { router.showLocalRoot() } else { router.showHome() }
-                    }
-                    ForEach(Array(router.path.dropLast().enumerated()), id: \.element) { index, folder in
-                        Button(LibraryModel.displayName(for: folder)) { router.navigateToAncestor(index) }
-                    }
-                } label: {
-                    SectionHeading(title: dir.map { LibraryModel.displayName(for: $0) } ?? "Library",
-                                   detail: countLabel(subs: subs, issues: issues))
-                }.help("Go to a parent folder")
-            }
-        } search: { librarySearchField } actions: {
-            CoverSizeMenu(width: $coverWidth)
-            organizationControls
-            Button { library.rescan() } label: { Image(systemName: "arrow.clockwise") }
-                .help("Refresh library").pointingHandCursor()
-        }
-    }
-
-    /// Name of the level one step up: the parent folder, or "Home" at the first level.
-    private var parentLabel: String {
-        let p = router.path
-        return p.count >= 2 ? LibraryModel.displayName(for: p[p.count - 2]) : (localOnly ? "Library" : "Home")
-    }
-
-    private func countLabel(subs: Int, issues: Int) -> String {
-        if subs > 0 && issues == 0 { return "\(subs) series" }
-        if subs > 0 { return "\(subs) series · \(issues) issues" }
-        return "\(issues) issues"
-    }
-
-    /// Toolbar while viewing one comic's chapters: back + title + where-you-left-off + a
-    /// "Continue" (resume) shortcut.
-    private func chapterToolbar(_ comic: Comic, currentOrdinal: Int?) -> some View {
-        SectionToolbar {
-            HStack(spacing: 10) {
-                Button { router.closeComic() } label: { Image(systemName: "chevron.left") }
-                    .help("Back to issues").pointingHandCursor()
-                SectionHeading(title: comic.title, detail: "\(comic.chapterCount) chapters")
-            }
-        } search: { librarySearchField } actions: {
-            Button(comic.progress == nil ? "Read" : "Continue") { router.openComic(comic, origin: router.selectedComicOrigin) }
-        }
+    private func comicMenu(_ comic: Comic) -> some View {
+        LibraryComicMenu(comic: comic, localOnly: localOnly, library: library,
+                         router: router, downloads: downloads, dialogs: dialogs)
     }
 
     // MARK: Empty states
@@ -840,7 +371,7 @@ struct LibraryView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .overlay(alignment: .top) { localOnly ? AnyView(localToolbar) : AnyView(toolbar) }
+        .overlay(alignment: .top) { toolbar() }
     }
 
     private var defaultComicsFolder: URL? {
