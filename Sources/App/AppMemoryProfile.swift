@@ -5,6 +5,7 @@ import Darwin
 /// Runs in the actual application process without XCTest or a capture bitmap.
 @MainActor
 enum AppMemoryProfile {
+    private static let modelOnly = ProcessInfo.processInfo.environment["COMIC_VIEWER_MEMORY_MODE"] == "model"
     private static let presented = NSHashTable<DisplayImage.Lifetime>.weakObjects()
 
     private static func sample(_ stage: String, model: AppModel) async throws {
@@ -21,7 +22,7 @@ enum AppMemoryProfile {
         }
         guard status == KERN_SUCCESS else { throw CocoaError(.fileReadUnknown) }
         let mib = 1_048_576.0
-        print("APP_MEMORY stage=\(stage) rss_mib=\(Double(info.resident_size) / mib) heap_mib=\(Double(heap.size_in_use) / mib) cache_mib=\(Double(cache) / mib) thumbs_mib=\(Double(thumbs) / mib) live_pages=\(presented.allObjects.count) items=\(model.items.count)")
+        print("APP_MEMORY mode=\(modelOnly ? "model" : "visible") stage=\(stage) rss_mib=\(Double(info.resident_size) / mib) heap_mib=\(Double(heap.size_in_use) / mib) cache_mib=\(Double(cache) / mib) thumbs_mib=\(Double(thumbs) / mib) live_pages=\(presented.allObjects.count) items=\(model.items.count)")
     }
 
     static func run(path: String, router: AppRouter, model: AppModel) async {
@@ -37,7 +38,8 @@ enum AppMemoryProfile {
             try await Task.sleep(for: .seconds(3))
             try await sample("idle", model: model)
             for cycle in 1...5 {
-                router.openExternal([archive])
+                if modelOnly { model.open(urls: [archive]) }
+                else { router.openExternal([archive]) }
                 for page in 0..<20 {
                     let deadline = ContinuousClock.now + .seconds(15)
                     while (model.isOpening || model.items.isEmpty) && ContinuousClock.now < deadline {
@@ -55,7 +57,8 @@ enum AppMemoryProfile {
                     try await Task.sleep(for: .milliseconds(150))
                     if page == 0 || page == 19 { try await sample("read_\(cycle)_\(page + 1)", model: model) }
                 }
-                guard router.escapeBack() else { throw CocoaError(.fileReadUnknown) }
+                if modelOnly { model.closeReader() }
+                else if !router.escapeBack() { throw CocoaError(.fileReadUnknown) }
                 try await Task.sleep(for: .seconds(2))
                 try await sample("closed_\(cycle)", model: model)
                 guard model.current == nil, model.items.isEmpty, model.currentComicKey == nil,
@@ -63,6 +66,7 @@ enum AppMemoryProfile {
             }
             try await Task.sleep(for: .seconds(5))
             try await sample("settled", model: model)
+            guard presented.allObjects.isEmpty else { throw CocoaError(.fileReadUnknown) }
             print("APP_MEMORY_COMPLETE")
         } catch {
             print("APP_MEMORY_FAILED \(error)")

@@ -120,3 +120,16 @@ belongs to that server. Reader, format, cover, chapter, reset and server updates
 use ComicStateFiles.transaction for synchronous changes to a single state file.
 The locks coordinate participating writers in one process. Desktop annotation
 saves preserve newer versioned phone progress until local navigation resumes.
+
+## Standalone app memory
+
+Run `python3 tools/profile-app-memory.py /path/to/ComicViewer.app/Contents/MacOS/ComicViewer`
+on a Mac with a Debug build and a clean test account. The script launches the
+application twice. Each run reads the same generated 20-page PNG archive five
+times. The model run stays on the library screen and the visible run goes
+through normal reader navigation. Both record RSS, malloc bytes in use,
+estimated decoded cache costs, and weakly tracked DisplayImage lifetimes.
+These counters overlap. Do not add them together or equate a live Swift value
+with a framework-owned bitmap. Samples are snapshots, not allocation peaks.
+The workflow checks that the reader drops its pages, key and local cache on
+close and that presented page values are gone after settling.

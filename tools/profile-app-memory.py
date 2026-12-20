@@ -31,10 +31,11 @@ with tempfile.TemporaryDirectory() as directory:
     with zipfile.ZipFile(archive, "w") as book:
         for index in range(20):
             book.writestr(f"{index:03d}.png", page(index))
-    env = dict(os.environ, COMIC_VIEWER_BENCHMARK_START=str(time.time()),
-               COMIC_VIEWER_MEMORY_FIXTURE=str(archive))
-    run = subprocess.run([sys.argv[1]], env=env, stdout=subprocess.PIPE,
-                         text=True, timeout=90, check=True)
-    print(run.stdout)
-    if "APP_MEMORY_COMPLETE" not in run.stdout:
-        raise SystemExit("Incomplete application memory profile")
+    for mode in ("model", "visible"):
+        env = dict(os.environ, COMIC_VIEWER_MEMORY_MODE=mode, COMIC_VIEWER_BENCHMARK_START=str(time.time()),
+                   COMIC_VIEWER_MEMORY_FIXTURE=str(archive))
+        run = subprocess.run([sys.argv[1]], env=env, stdout=subprocess.PIPE,
+                             text=True, timeout=90, check=True)
+        print(run.stdout)
+        if "APP_MEMORY_COMPLETE" not in run.stdout:
+            raise SystemExit("Incomplete application memory profile")
