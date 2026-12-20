@@ -3,6 +3,21 @@ import XCTest
 
 @MainActor
 final class HomePerformanceTests: XCTestCase {
+    @MainActor
+    func testDirectoryListingsAreIsolatedAndInvalidateAfterFolderCreation() async {
+        let root = URL(fileURLWithPath: "/fixture/library", isDirectory: true)
+        let folder = root.appendingPathComponent("New", isDirectory: true)
+        let first = LibraryModel(rootFolders: [root])
+        let second = LibraryModel(rootFolders: [root])
+        await first.prepareDirectoryIndex()
+        XCTAssertTrue(first.entries(at: root).groups.isEmpty)
+        XCTAssertTrue(second.entries(at: root).groups.isEmpty)
+        first.recordCreatedFolder(folder)
+        XCTAssertEqual(first.entries(at: root).groups.map { $0.url.path }, [folder.path])
+        XCTAssertTrue(first.entries(at: root, hideEmptyFolders: true).groups.isEmpty)
+        XCTAssertTrue(second.entries(at: root).groups.isEmpty)
+    }
+
     func testWarmHistoryReflectsNewProgressAndChangedPageResources() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString).standardizedFileURL
         let history = RemoteReadingHistory(fileURL: root.appendingPathComponent("history.json"))
