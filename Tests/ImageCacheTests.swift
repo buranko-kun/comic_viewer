@@ -146,6 +146,21 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertTrue(native.isPortrait && small.isPortrait)
     }
 
+    func testConcurrentVisiblePagesAreReusableInEitherCompletionOrder() async throws {
+        let pages = try (0..<3).map { try makeImage(named: "parallel-\($0)", width: 768, height: 1024) }
+        defer { for page in pages { try? FileManager.default.removeItem(at: page) } }
+        let cache = ImageCache(maxPages: 3)
+        await withTaskGroup(of: Bool.self) { group in
+            for page in pages {
+                group.addTask { await cache.image(for: page, maxPixel: 1024) != nil }
+            }
+            for await loaded in group { XCTAssertTrue(loaded) }
+        }
+        for page in pages { _ = await cache.image(for: page, maxPixel: 1024) }
+        let count = await cache.decodeCount
+        XCTAssertEqual(count, 3)
+    }
+
     func testPageLimitBoundsPrefetchAndRetainsVisiblePage() async throws {
         let pages = try (0..<5).map { try makeImage(named: "limited-\($0)", width: 64, height: 64) }
         defer { for page in pages { try? FileManager.default.removeItem(at: page) } }

@@ -135,7 +135,12 @@ enum ArchiveExtractor {
             var path: String?
             var isDir = false
             var blockType: String?
+            var link = false
             for line in block.split(separator: "\n") {
+                if line.hasPrefix("Symbolic Link = ") || line.hasPrefix("Hard Link = ")
+                    || (line.hasPrefix("Attributes = ") && line.split(separator: " ").contains(where: { $0.hasPrefix("l") })) {
+                    link = true
+                }
                 if line.hasPrefix("Type = ") { blockType = String(line.dropFirst(7)) }
                 else if line.hasPrefix("Path = ") { path = String(line.dropFirst(7)) }
                 else if line.hasPrefix("Folder = ") && line.hasSuffix("+") { isDir = true }
@@ -147,10 +152,6 @@ enum ArchiveExtractor {
             }
             if let p = path {
                 guard safeEntry(p) else { return nil }
-                let link = block.components(separatedBy: "\n").contains {
-                    $0.hasPrefix("Symbolic Link = ") || $0.hasPrefix("Hard Link = ")
-                        || ($0.hasPrefix("Attributes = ") && $0.split(separator: " ").contains(where: { $0.hasPrefix("l") }))
-                }
                 guard !link else { return nil }
                 if !isDir { entries.append(p) }
             }
@@ -274,6 +275,15 @@ enum ArchiveExtractor {
         paths.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
+    // Wait for the process exit notification without spinning the calling thread's
+    // run loop. Capture callers must drain stdout before waiting for termination.
+    private static func launch(_ process: Process) -> DispatchSemaphore? {
+        let exited = DispatchSemaphore(value: 0)
+        process.terminationHandler = { _ in exited.signal() }
+        do { try process.run() } catch { return nil }
+        return exited
+    }
+
     private static func runCapture(_ tool: String, _ args: [String]) -> String? {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: tool)
@@ -281,9 +291,9 @@ enum ArchiveExtractor {
         let pipe = Pipe()
         p.standardOutput = pipe
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return nil }
+        guard let exited = launch(p) else { return nil }
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
-        p.waitUntilExit()
+        exited.wait()
         guard p.terminationStatus == 0 else { return nil }
         return String(data: data, encoding: .utf8)
     }
@@ -295,8 +305,8 @@ enum ArchiveExtractor {
         p.currentDirectoryURL = inDir
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
-        do { try p.run() } catch { return false }
-        p.waitUntilExit()
+        guard let exited = launch(p) else { return false }
+        exited.wait()
         return p.terminationStatus == 0
     }
 

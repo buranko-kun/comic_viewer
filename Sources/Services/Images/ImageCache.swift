@@ -84,8 +84,12 @@ actor ImageCache {
 
         // A foreground request may have joined this decode while the actor was suspended.
         if url != demandedURL {
-            guard let position = neighbors.firstIndex(of: url) else { return img }
-            let protected = Set(neighbors.prefix(position)).union([demandedURL].compactMap { $0 })
+            // Multiple continuous hosts can request visible pages at once. Keep a
+            // completed foreground page even when another host has since asked for one.
+            let rank = neighbors.firstIndex(of: url)
+            guard rank != nil || (!speculative && !Task.isCancelled) else { return img }
+            let protected = Set(neighbors.prefix(rank ?? 0)).union([demandedURL].compactMap { $0 })
+            guard protected.count < maxPages else { return img }
             let reserved = protected.reduce(0) { $0 + (costs[$1] ?? 0) }
             let cost = Self.estimatedCost(of: img)
             guard cost <= maxBytes - reserved else { return img }
