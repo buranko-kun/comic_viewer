@@ -41,7 +41,10 @@ final class AppRouter {
     enum Route: String, Codable { case library, local, onlineSearch, reader, browse, collections }
     var route: Route = .library {
         willSet { if route == .local && newValue != .local { localContext = snapshot } }
-        didSet { persistNavigation() }
+        didSet {
+            if oldValue == .reader && route != .reader { reader.releaseComic() }
+            persistNavigation()
+        }
     }
     var localQuery = "" { didSet { persistNavigation() } }
     private var collectionQueries: [String: String] = [:] {

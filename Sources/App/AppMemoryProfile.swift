@@ -54,7 +54,8 @@ enum AppMemoryProfile {
                 guard router.escapeBack() else { throw CocoaError(.fileReadUnknown) }
                 try await Task.sleep(for: .seconds(2))
                 try await sample("closed_\(cycle)", model: model)
-                guard model.current == nil, await model.decodedCacheBytes == 0 else { throw CocoaError(.fileReadUnknown) }
+                guard model.current == nil, model.items.isEmpty, model.currentComicKey == nil,
+                      await model.decodedCacheBytes == 0 else { throw CocoaError(.fileReadUnknown) }
             }
             print("APP_MEMORY_COMPLETE")
         } catch {

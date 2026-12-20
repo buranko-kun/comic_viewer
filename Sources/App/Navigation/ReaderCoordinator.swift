@@ -56,6 +56,8 @@ final class ReaderCoordinator {
         }
     }
 
+    func releaseComic() { readerComic = nil }
+
     func refreshReader() {
         if let comic = readerComic { open(comic, startIndex: readerModel.index) }
         else { readerModel.refreshPage() }

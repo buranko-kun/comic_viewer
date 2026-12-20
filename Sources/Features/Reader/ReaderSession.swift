@@ -441,12 +441,20 @@ final class ReaderSession {
     /// Cancel work belonging to the current session.
     func cancel() {
         openSeq += 1
-        isOpening = false
+        finishOpening()
         current = nil
         loadTask?.cancel()
         loadTask = nil
         cache = Self.makeCache()
-        stateStore.cancel()
+        stateStore.close()
+        navigation = ReaderNavigation()
+        source = .local(streamer: nil)
+        comicKey = nil
+        comicTitle = nil
+        failedName = nil
+        failedURL = nil
+        transientMessage = nil
+        manualRotate = nil
         isLoadingPage = false
         openStartedAt = nil
     }

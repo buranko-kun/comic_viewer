@@ -172,6 +172,19 @@ final class ReaderStateStore {
 
     func cancel() { flush() }
 
+    func close() {
+        flush()
+        // A failed save still needs its destination and merge context for a retry.
+        guard pendingState == nil else { return }
+        comicKey = nil
+        stateURL = nil
+        legacyStateURLs = []
+        activity = ReadingActivity()
+        lastLocalState = nil
+        previousReadAt = nil
+        previouslyQualified = false
+    }
+
     /// Drop pending progress and restart reading qualification for an explicit reset.
     func resetReading(_ input: ComicState) {
         cancelScheduledSave()

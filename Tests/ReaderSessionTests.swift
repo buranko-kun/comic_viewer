@@ -28,6 +28,32 @@ final class ReaderSessionTests: XCTestCase {
         super.tearDown()
     }
 
+    func testCloseDropsPageStateAndReopensAtSavedPosition() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer {
+            session.cancel()
+            try? FileManager.default.removeItem(at: CentralStore.stateURL(for: folder.path))
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let pages = (0..<4).map { folder.appendingPathComponent("\($0).png") }
+        for page in pages { try makePagePNG().write(to: page) }
+        session.prepareForOpen(name: "Test", remote: false)
+        session.beginComic(items: pages, folder: folder, comicKey: folder.path)
+        session.goTo(index: 2)
+        session.cancel()
+        await Task.yield()
+        XCTAssertTrue(session.items.isEmpty)
+        XCTAssertTrue(session.chapters.isEmpty)
+        XCTAssertNil(session.current)
+        XCTAssertNil(session.currentComicKey)
+        XCTAssertNil(session.comicTitle)
+        XCTAssertFalse(session.isLoadingPage)
+        session.prepareForOpen(name: "Test", remote: false)
+        session.beginComic(items: pages, folder: folder, comicKey: folder.path)
+        XCTAssertEqual(session.index, 2)
+    }
+
     func testColdSeriesDefaultIsResolvedBeforeFirstPageAppears() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let issue = folder.appendingPathComponent("issue")
