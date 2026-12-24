@@ -1,21 +1,38 @@
 import SwiftUI
 import AppKit
 
+/// Draw memory hits on the first frame. Only visible cells retain their own image.
+struct CachedCover<Content: View>: View {
+    let cache: ThumbnailCache
+    let card: ThumbnailCache.Card
+    @ViewBuilder let content: (CGImage?) -> Content
+    @State private var loaded: (ThumbnailCache.Card, CGImage)?
+
+    var body: some View {
+        content(loaded?.0 == card ? loaded?.1 : cache.preview(card))
+            .task(id: card) { [card] in
+                if loaded?.0 != card { loaded = nil }
+                guard let image = await cache.cover(card), !Task.isCancelled else { return }
+                loaded = (card, image)
+            }
+            .onDisappear { loaded = nil }
+    }
+}
+
 /// A uniform 2:3 cover tile. The aspect ratio is fixed by a zero-intrinsic-size `Color`, so the
 /// box is *exactly* the same size for every card regardless of the source image's proportions;
 /// the image fills it (`scaledToFill`) and is cropped by the rounded clip. `bottomOverlay` (e.g.
 /// a progress line) is attached to the visible tile bounds, independent of image cropping.
 private struct CoverBox<Placeholder: View, BottomOverlay: View>: View {
-    let cg: CGImage?
+    let cache: ThumbnailCache
+    let card: ThumbnailCache.Card
     var comicKey: String? = nil
     @ViewBuilder var placeholder: () -> Placeholder
     @ViewBuilder var bottomOverlay: () -> BottomOverlay
 
     var body: some View {
-        // Built on the shared `CoverTile`, so local cards match every other grid. This variant takes
-        // an already-decoded `cg` (its cards handle archive-cover extraction) plus a bottom overlay.
         CoverTile {
-            Group {
+            CachedCover(cache: cache, card: card) { cg in
                 if let cg {
                     CroppedCoverImage(image: cg, comicKey: comicKey)
                 } else {
@@ -40,12 +57,15 @@ struct GroupCard: View {
     let group: LibraryGroup
     let cache: ThumbnailCache
     let action: () -> Void
-    @State private var cg: CGImage?
+    private var card: ThumbnailCache.Card {
+        .init(kind: .folder, source: group.url, cover: group.coverURL,
+              archive: group.coverArchive, revision: library.coverRevision, pixels: coverPixels)
+    }
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: CentralStore.key(for: group.url), placeholder: {
+                CoverBox(cache: cache, card: card, comicKey: CentralStore.key(for: group.url), placeholder: {
                     Image(systemName: "books.vertical").font(.system(size: 40))
                         .foregroundStyle(.secondary)
                 }, bottomOverlay: { EmptyView() })
@@ -54,7 +74,7 @@ struct GroupCard: View {
                     .lineLimit(1).cardCaptionAlignment()
                 Label("\(group.count) \(group.count == 1 ? "issue" : "issues")", systemImage: "square.stack")
                     .font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
-                if let progress = LibrarySeriesStatus.progress(in: library.comics, folder: group.url) {
+                if let progress = library.seriesProgress(in: group.url) {
                     HStack(spacing: 6) {
                         ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total))).tint(.red)
                         Text("\(progress.completed)/\(progress.total) complete").font(.caption2).foregroundStyle(.secondary)
@@ -64,18 +84,6 @@ struct GroupCard: View {
         }
         .buttonStyle(.plain)
         .hoverLift()
-        .task(id: group.id + (group.coverURL?.absoluteString ?? "") + "|\(library.coverRevision)|\(coverPixels)") {
-            cg = nil
-            if let custom = CentralStore.loadState(forKey: CentralStore.key(for: group.url))?.customCover,
-               let image = await cache.thumbnail(for: CoverArtwork.url(for: custom), maxPixel: coverPixels) {
-                cg = image
-                return
-            }
-            var url = group.coverURL
-            if url == nil, let a = group.coverArchive { url = await ArchiveCover.make(for: a) }
-            if let url { cg = await loadLibraryCover(url, local: cache, maxPixel: coverPixels) }
-        }
-        .onDisappear { cg = nil }
     }
 }
 
@@ -90,12 +98,14 @@ struct ChapterCard: View {
     let progress: ChapterReadingProgress
     let cache: ThumbnailCache
     let action: () -> Void
-    @State private var cg: CGImage?
+    private var card: ThumbnailCache.Card {
+        .init(kind: .chapter, source: chapter.url, cover: chapter.url, revision: 0, pixels: coverPixels)
+    }
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: comicKey, placeholder: { ProgressView() }, bottomOverlay: {
+                CoverBox(cache: cache, card: card, comicKey: comicKey, placeholder: { ProgressView() }, bottomOverlay: {
                     ChapterReadingProgressBar(progress: progress)
                 })
 
@@ -106,8 +116,6 @@ struct ChapterCard: View {
         }
         .buttonStyle(.plain)
         .hoverLift()
-        .task(id: chapter.url.absoluteString + "|\(coverPixels)") { cg = await cache.thumbnail(for: chapter.url, maxPixel: coverPixels) }
-        .onDisappear { cg = nil }
     }
 }
 
@@ -145,12 +153,15 @@ struct CoverCell: View {
     var selecting = false
     var selected = false
     var focused = false
-    @State private var cg: CGImage?
+    private var card: ThumbnailCache.Card {
+        .init(kind: .comic, source: comic.url, cover: comic.coverURL,
+              archive: comic.isArchive ? comic.url : nil, revision: library.coverRevision, pixels: coverPixels)
+    }
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: comic.readingKey, placeholder: {
+                CoverBox(cache: cache, card: card, comicKey: comic.readingKey, placeholder: {
                     if comic.isArchive {
                         Image(systemName: "doc.zipper").font(.system(size: 40))
                             .foregroundStyle(.secondary)
@@ -194,12 +205,6 @@ struct CoverCell: View {
         .buttonStyle(.plain)
         .hoverLift()
         .modifier(LibraryComicHoverDetails(comic: comic, focused: focused))
-        .task(id: comic.id + (comic.coverURL?.absoluteString ?? "") + "|\(library.coverRevision)|\(coverPixels)") {
-            var url = comic.coverURL
-            if url == nil, comic.isArchive { url = await ArchiveCover.make(for: comic.url) }
-            if let url { cg = await loadLibraryCover(url, local: cache, maxPixel: coverPixels) }
-        }
-        .onDisappear { cg = nil }
     }
 
     /// A thin red progress line hugging the cover's bottom edge (over a faint track). No text
@@ -227,13 +232,16 @@ struct ContinueCard: View {
     let comic: Comic
     let cache: ThumbnailCache
     let action: () -> Void
-    @State private var cg: CGImage?
+    private var card: ThumbnailCache.Card {
+        .init(kind: .comic, source: comic.url, cover: comic.coverURL,
+              archive: comic.isArchive ? comic.url : nil, revision: library.coverRevision, pixels: coverPixels)
+    }
     private static var width: CGFloat { GridStyle.shelfWidth }
 
     var body: some View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 6) {
-                CoverBox(cg: cg, comicKey: comic.readingKey, placeholder: {
+                CoverBox(cache: cache, card: card, comicKey: comic.readingKey, placeholder: {
                     Image(systemName: comic.isArchive ? "doc.zipper" : "book.closed")
                         .font(.system(size: 30)).foregroundStyle(.secondary)
                 }, bottomOverlay: {
@@ -257,12 +265,6 @@ struct ContinueCard: View {
         .buttonStyle(.plain)
         .hoverLift()
         .modifier(LibraryComicHoverDetails(comic: comic))
-        .task(id: comic.id + (comic.coverURL?.absoluteString ?? "") + "|\(library.coverRevision)|\(coverPixels)") {
-            var url = comic.coverURL
-            if url == nil, comic.isArchive { url = await ArchiveCover.make(for: comic.url) }
-            if let url { cg = await loadLibraryCover(url, local: cache, maxPixel: coverPixels) }
-        }
-        .onDisappear { cg = nil }
     }
 }
 
@@ -416,16 +418,6 @@ private struct HoverLift: ViewModifier {
 
 private extension View {
     func hoverLift() -> some View { modifier(HoverLift()) }
-}
-
-private enum LibrarySeriesStatus {
-    static func progress(in comics: [Comic], folder: URL) -> (completed: Int, total: Int)? {
-        let path = folder.standardizedFileURL.path
-        let members = comics.filter { $0.url.standardizedFileURL.deletingLastPathComponent().path == path }
-        guard members.count > 1 else { return nil }
-        let completed = members.filter { ReadingStatus.of($0.progress) == .completed }.count
-        return (completed, members.count)
-    }
 }
 
 struct LibrarySeriesCard: View {

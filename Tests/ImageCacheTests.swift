@@ -297,15 +297,23 @@ final class ThumbnailVariantTests: XCTestCase {
         XCTAssertEqual(large.width, 400)
         let bytes = await cache.estimatedMemoryBytes
         XCTAssertLessThanOrEqual(bytes, 1_100_000)
-        let warmResult = await cache.thumbnail(for: source, maxPixel: 600)
+        let card = ThumbnailCache.Card(kind: .comic, source: source, cover: source, revision: 0, pixels: 600)
+        let warmResult = await cache.cover(card)
+        XCTAssertTrue(cache.preview(card) === large)
+        let changed = ThumbnailCache.Card(kind: .comic, source: source, cover: source, revision: 1, pixels: 600)
+        XCTAssertNil(cache.preview(changed))
         let warm = try XCTUnwrap(warmResult)
         XCTAssertTrue(warm === large)
-        _ = await cache.thumbnail(for: source, maxPixel: 500)
+        let smaller = ThumbnailCache.Card(kind: .chapter, source: source, cover: source, revision: 0, pixels: 500)
+        _ = await cache.cover(smaller)
+        XCTAssertNil(cache.preview(card))
+        XCTAssertNotNil(cache.preview(smaller))
         let evictedBytes = await cache.estimatedMemoryBytes
         let evictedCount = await cache.imageCount
         XCTAssertLessThanOrEqual(evictedBytes, 1_100_000)
         XCTAssertEqual(evictedCount, 1)
         await cache.invalidate(source)
+        XCTAssertNil(cache.preview(smaller))
         let count = await cache.imageCount
         XCTAssertEqual(count, 0)
         XCTAssertTrue(try FileManager.default.contentsOfDirectory(at: disk, includingPropertiesForKeys: nil).isEmpty)

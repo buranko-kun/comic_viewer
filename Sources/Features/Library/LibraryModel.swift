@@ -146,6 +146,18 @@ final class LibraryModel {
                         matching: candidates, hideEmptyFolders: hideEmptyFolders)
     }
 
+    func seriesProgress(in folder: URL) -> (completed: Int, total: Int)? {
+        // Observe progress updates even when the non-observable index serves this lookup.
+        let allComics = comics
+        let path = folder.standardizedFileURL.path
+        let members = browser.index?.entries(at: folder).comics ?? allComics.filter {
+            $0.url.standardizedFileURL.deletingLastPathComponent().path == path
+        }
+        guard members.count > 1 else { return nil }
+        let completed = members.filter { ReadingStatus.of($0.progress) == .completed }.count
+        return (completed, members.count)
+    }
+
     /// Navigation may skip a folder listing only when its complete contents offer one book.
     /// Use the unfiltered presentation listing so wrapper chains collapse consistently and a
     /// search matching one issue never turns a multi-issue folder into a direct reader link.

@@ -5,12 +5,13 @@ struct LocalComicCover: View {
     let url: URL?
     let archive: URL?
     var comicKey: String? = nil
-    @State private var image: CGImage?
     @Environment(\.displayScale) private var displayScale
     private var coverPixels: Int { GridStyle.coverPixelSize(scale: displayScale) }
 
     var body: some View {
-        Group {
+        let card = ThumbnailCache.Card(kind: .mosaic, source: url ?? archive,
+                                       cover: url, archive: archive, revision: 0, pixels: coverPixels)
+        CachedCover(cache: .shared, card: card) { image in
             if let image {
                 CroppedCoverImage(image: image, comicKey: comicKey)
             } else {
@@ -20,22 +21,6 @@ struct LocalComicCover: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .task(id: (url?.absoluteString ?? "") + (archive?.path ?? "") + ":\(coverPixels)") {
-            image = nil
-            let result: CGImage?
-            if let url {
-                result = url.isFileURL
-                    ? await ThumbnailCache.shared.thumbnail(for: url, maxPixel: coverPixels)
-                    : await RemoteImageCache.shared.image(for: url, maxPixel: coverPixels)
-            } else if let archive {
-                let source = await ArchiveCover.make(for: archive)
-                guard !Task.isCancelled, let source else { return }
-                result = await ThumbnailCache.shared.thumbnail(for: source, maxPixel: coverPixels)
-            } else { return }
-            guard !Task.isCancelled else { return }
-            image = result
-        }
-        .onDisappear { image = nil }
     }
 }
 

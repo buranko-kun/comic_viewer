@@ -1,11 +1,63 @@
 import CoreGraphics
 import ImageIO
+import os
 import Foundation
 
 /// Local cover variants, downsampled before display and retained in bounded decoded memory.
 actor ThumbnailCache {
     static let shared = ThumbnailCache()
     private struct Key: Hashable { let url: URL; let maxPixel: Int }
+    // A card can resolve through an archive or custom artwork. Index the exact
+    // decoded instance for synchronous display, with the same lifetime as store.
+    struct Card: Hashable, Sendable {
+        enum Kind: Hashable, Sendable { case comic, folder, chapter, mosaic }
+        let kind: Kind
+        let source: URL?
+        let cover: URL?
+        var archive: URL? = nil
+        let revision: Int
+        let pixels: Int
+    }
+    private nonisolated let visible = OSAllocatedUnfairLock(initialState: [Card: CGImage]())
+    private var resolved: [Card: Key] = [:]
+    private var cards: [Key: Set<Card>] = [:]
+
+    nonisolated func preview(_ card: Card) -> CGImage? {
+        visible.withLock { $0[card] }
+    }
+
+    func cover(_ card: Card) async -> CGImage? {
+        if let hit = preview(card) {
+            if let key = resolved[card] { touch(key) }
+            return hit
+        }
+        guard !Task.isCancelled else { return nil }
+        if card.kind == .folder, let folder = card.source,
+           let custom = CentralStore.loadState(forKey: CentralStore.key(for: folder))?.customCover,
+           let image = await resolve(CoverArtwork.url(for: custom), for: card) { return image }
+        guard !Task.isCancelled else { return nil }
+        if let url = card.cover { return await resolve(url, for: card) }
+        guard let archive = card.archive, let url = await ArchiveCover.make(for: archive), !Task.isCancelled else { return nil }
+        return await resolve(url, for: card)
+    }
+
+    private func resolve(_ url: URL, for card: Card) async -> CGImage? {
+        guard let image = await thumbnail(for: url, maxPixel: card.pixels) else { return nil }
+        let key = Key(url: url, maxPixel: card.pixels)
+        guard store[key] === image else { return image }
+        // Bound aliases even when artwork is shared or the revision changes repeatedly.
+        if let old = resolved[card] { cards[old]?.remove(card) }
+        if cards[key, default: []].count >= 8, let victim = cards[key]?.first {
+            resolved[victim] = nil
+            cards[key]?.remove(victim)
+            visible.withLock { $0[victim] = nil }
+        }
+        resolved[card] = key
+        cards[key, default: []].insert(card)
+        visible.withLock { $0[card] = image }
+        return image
+    }
+
     private var store: [Key: CGImage] = [:]
     private var order: [Key] = []
     private var inFlight: [Key: Task<CGImage?, Never>] = [:]
@@ -87,6 +139,12 @@ actor ThumbnailCache {
     }
 
     private func remove(_ key: Key) {
+        if let aliases = cards.removeValue(forKey: key) {
+            for card in aliases { resolved[card] = nil }
+            visible.withLock { previews in
+                for card in aliases { previews[card] = nil }
+            }
+        }
         store[key] = nil
         estimatedMemoryBytes -= costs.removeValue(forKey: key) ?? 0
         order.removeAll { $0 == key }
