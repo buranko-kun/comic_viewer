@@ -9,7 +9,14 @@ import Foundation
 actor RemoteImageCache {
     static let shared = RemoteImageCache()
 
-    private var store: [String: CGImage] = [:]
+    private nonisolated let store = ResidentImages<String>()
+
+    nonisolated func preview(key: String) -> CGImage? { store[key] }
+
+    nonisolated func preview(_ url: URL, pixels: Int) -> CGImage? {
+        let request = PluginResourceRegistry.shared.request(for: url)
+        return preview(key: request.cacheKey(maxPixel: pixels))
+    }
     private var order: [String] = []                        // oldest → newest
     private var inFlight: [String: Task<(CGImage?, Bool), Never>] = [:]
     // Bounds resident memory (~0.4 MB per 320px cover → ~130 MB). Large enough to hold the

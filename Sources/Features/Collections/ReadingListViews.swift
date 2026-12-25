@@ -139,8 +139,11 @@ private struct ReadingListEntryCard: View {
     let action: () -> Void
     let edit: () -> Void
     @Environment(LibraryModel.self) private var library
-    @State private var image: CGImage?
-    @State private var loaded = false
+    @State private var loaded: (ThumbnailCache.Card, CGImage?)?
+    private var card: ThumbnailCache.Card {
+        .init(kind: .story, source: entry.comicPath.map { URL(fileURLWithPath: $0) },
+              cover: nil, revision: library.coverRevision, pixels: 500, pageKey: entry.chapterKey)
+    }
     @AppStorage("cards.showChapterPageCount") private var showPageCount = true
 
     private var progress: Double? {
@@ -153,12 +156,12 @@ private struct ReadingListEntryCard: View {
         VStack(alignment: .leading, spacing: 6) {
             Button(action: action) {
                 CoverTile {
-                    if let image {
+                    if let image = loaded?.0 == card ? loaded?.1 : ThumbnailCache.shared.preview(card) {
                         CroppedCoverImage(image: image, comicKey: entry.comicPath.map { CentralStore.key(for: URL(fileURLWithPath: $0)) })
                     } else {
                         ZStack {
                             Color.white.opacity(entry.comicPath == nil ? 0.14 : 0.03)
-                            if !loaded && entry.comicPath != nil { ProgressView().controlSize(.small) }
+                            if loaded?.0 != card && entry.comicPath != nil { ProgressView().controlSize(.small) }
                             else {
                                 Image(systemName: entry.comicPath == nil ? "bookmark.slash" : "book.closed")
                                     .font(.system(size: 36)).foregroundStyle(.secondary)
@@ -189,31 +192,12 @@ private struct ReadingListEntryCard: View {
         }
         .pointingHandCursor()
         .help(entry.comicPath == nil ? "Needs chapter" : entry.title)
-        .task(id: (entry.comicPath ?? "") + "|" + (entry.chapterKey ?? "") + "|\(library.coverRevision)") {
-            image = nil
-            loaded = false
-            guard let path = entry.comicPath else { loaded = true; return }
-            let source = URL(fileURLWithPath: path)
-            let url: URL?
-            if ArchiveExtractor.isArchive(source) {
-                if let key = entry.chapterKey {
-                    url = await ArchiveCover.chapterThumbnail(for: source, entry: key)
-                } else { url = await ArchiveCover.make(for: source) }
-            } else if let key = entry.chapterKey {
-                let pages = await FileScanner.coverPages(in: source)
-                url = ReadingListSupport.pageIndex(for: key, in: pages).map { pages[$0] }
-            } else {
-                url = await FileScanner.coverPages(in: source).first
-            }
+        .task(id: card) { [card] in
+            let image = await ThumbnailCache.shared.cover(card)
             guard !Task.isCancelled else { return }
-            if let url {
-                let result = await ThumbnailCache.shared.thumbnail(for: url, maxPixel: 500)
-                guard !Task.isCancelled else { return }
-                image = result
-            }
-            guard !Task.isCancelled else { return }
-            loaded = true
+            loaded = (card, image)
         }
+        .onDisappear { loaded = nil }
     }
 }
 

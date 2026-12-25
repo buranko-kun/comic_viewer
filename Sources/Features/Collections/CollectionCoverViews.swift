@@ -8,7 +8,6 @@ import UniformTypeIdentifiers
 struct CollectionCover: View {
     @Environment(LibraryModel.self) private var library
     let item: CollectionItem
-    @State private var cg: CGImage?
 
     private var placeholderIcon: String {
         switch item.kind {
@@ -30,34 +29,15 @@ struct CollectionCover: View {
     }
 
     @ViewBuilder private var legacyCover: some View {
-        let offlineCover = item.remoteComic.flatMap { OfflineComicStore.shared.displayEntry(for: $0) }
-            .flatMap { OfflineComicStore.shared.coverURL(for: $0) }
-        Group {
+        let source = item.kind == .library ? item.path.map { URL(fileURLWithPath: $0) } : nil
+        let card = ThumbnailCache.Card(kind: .collection, source: source,
+                                       cover: item.cover.flatMap(URL.init(string:)),
+                                       revision: library.coverRevision, pixels: 320)
+        CachedCover(cache: .shared, card: card) { cg in
             if let cg {
                 CroppedCoverImage(image: cg, comicKey: item.comicReadingKey)
             } else {
                 Image(systemName: placeholderIcon).font(.largeTitle).foregroundStyle(.white.opacity(0.4))
-            }
-        }
-        .task(id: item.id + (item.path ?? "") + "|\(library.coverRevision)" + (offlineCover?.absoluteString ?? "")) {
-            cg = nil
-            if let offlineCover {
-                cg = await ThumbnailCache.shared.thumbnail(for: offlineCover, maxPixel: 320)
-                return
-            }
-            // Prefer a stored cover URL (online https, or a resolved library image path).
-            if let s = item.cover, let u = URL(string: s) {
-                cg = u.isFileURL ? await ThumbnailCache.shared.thumbnail(for: u, maxPixel: 320)
-                                 : await RemoteImageCache.shared.image(for: u, maxPixel: 320)
-                if cg != nil { return }
-            }
-            // A library item with no stored image (e.g. a downloaded archive): resolve it now.
-            if item.kind == .library, let p = item.path {
-                let url = URL(fileURLWithPath: p)
-                var src: URL?
-                if ArchiveExtractor.isArchive(url) { src = await ArchiveCover.make(for: url) }
-                else { src = FileScanner.scan(url).first }
-                if let src { cg = await ThumbnailCache.shared.thumbnail(for: src, maxPixel: 320) }
             }
         }
     }
@@ -111,20 +91,21 @@ struct CustomCoverImage<Fallback: View>: View {
     let filename: String
     var comicKey: String? = nil
     @ViewBuilder var fallback: () -> Fallback
-    @State private var image: CGImage?
-    @State private var loaded = false
+    @State private var result: (String, CGImage?)?
     var body: some View {
+        let url = CoverArtwork.url(for: filename)
         Group {
-            if let image { CroppedCoverImage(image: image, comicKey: comicKey) }
-            else if loaded { fallback() }
+            if let image = result?.0 == filename ? result?.1 : ThumbnailCache.shared.preview(url, pixels: 500) {
+                CroppedCoverImage(image: image, comicKey: comicKey)
+            } else if result?.0 == filename { fallback() }
             else { Color.clear }
         }
         .task(id: filename) {
-            loaded = false; image = nil
-            let result = await ThumbnailCache.shared.thumbnail(for: CoverArtwork.url(for: filename), maxPixel: 500)
+            let image = await ThumbnailCache.shared.thumbnail(for: url, maxPixel: 500)
             guard !Task.isCancelled else { return }
-            image = result; loaded = true
+            result = (filename, image)
         }
+        .onDisappear { result = nil }
     }
 }
 
@@ -202,21 +183,39 @@ struct CoverPickerCandidate: Identifiable, Hashable {
         }
     }
 
-    @MainActor func image() async -> CGImage? {
-        if let path = item.path {
-            let comic = URL(fileURLWithPath: path)
-            let imageURL: URL?
-            if let pageKey {
-                if ArchiveExtractor.isArchive(comic) { imageURL = await ArchiveCover.chapterThumbnail(for: comic, entry: pageKey) }
-                else {
-                    let page = comic.appendingPathComponent(pageKey).standardizedFileURL
-                    imageURL = page.path.hasPrefix(comic.standardizedFileURL.path + "/") ? page : nil
-                }
-            } else if ArchiveExtractor.isArchive(comic) { imageURL = await ArchiveCover.make(for: comic) }
-            else { imageURL = await FileScanner.coverPages(in: comic).first }
-            guard !Task.isCancelled else { return nil }
-            if let imageURL { return await ThumbnailCache.shared.thumbnail(for: imageURL, maxPixel: 500) }
+    private var localCard: ThumbnailCache.Card? {
+        guard let path = item.path else { return nil }
+        return ThumbnailCache.Card(kind: .picker, source: URL(fileURLWithPath: path),
+                                   cover: nil, revision: 0, pixels: 500, pageKey: pageKey)
+    }
+
+    @MainActor var preview: CGImage? {
+        if let localCard { return ThumbnailCache.shared.preview(localCard) }
+        if let remote = item.remoteComic {
+            if let entry = OfflineComicStore.shared.entry(for: remote),
+               let url = OfflineComicStore.shared.coverURL(for: entry) {
+                return ThumbnailCache.shared.preview(url, pixels: 500)
+            }
+            if remote.canRead, let id = remote.sourceID,
+               let plugin = SourcePluginStore.shared.plugin(id: id), plugin.enabled,
+               plugin.capabilities?.contains("first-page-covers") == true {
+                guard let url = remote.pageURL,
+                      let request = PluginIssueCoverCache.shared.remembered(key: PluginIssueCoverCache.key(plugin: plugin, url: url))
+                else { return nil }
+                return RemoteImageCache.shared.preview(key: request.cacheKey(maxPixel: 500))
+            }
+            if let request = remote.coverRequest {
+                return RemoteImageCache.shared.preview(key: request.cacheKey(maxPixel: 500))
+            }
         }
+        guard let url = item.cover.flatMap(URL.init(string:)) else { return nil }
+        return url.isFileURL ? ThumbnailCache.shared.preview(url, pixels: 500)
+                             : RemoteImageCache.shared.preview(url, pixels: 500)
+    }
+
+    @MainActor func image() async -> CGImage? {
+        if let localCard, let image = await ThumbnailCache.shared.cover(localCard) { return image }
+        guard !Task.isCancelled else { return nil }
         if let remote = item.remoteComic, let entry = OfflineComicStore.shared.entry(for: remote),
            let cover = OfflineComicStore.shared.coverURL(for: entry) {
             return await ThumbnailCache.shared.thumbnail(for: cover, maxPixel: 500)
@@ -239,21 +238,22 @@ struct CoverPickerCandidate: Identifiable, Hashable {
 
 private struct CoverPickerThumbnail: View {
     let candidate: CoverPickerCandidate
-    @State private var image: CGImage?
+    @State private var loaded: (String, CGImage)?
     var body: some View {
         CoverTile {
-            if let image { CroppedCoverImage(image: image, comicKey: candidate.item.comicReadingKey) }
+            if let image = loaded?.0 == candidate.id ? loaded?.1 : candidate.preview { CroppedCoverImage(image: image, comicKey: candidate.item.comicReadingKey) }
             else { Image(systemName: "book.closed").font(.largeTitle).foregroundStyle(.secondary) }
         }
         .task(id: candidate.id) {
-            image = nil
-            do { try await Task.sleep(for: .milliseconds(200)) }
-            catch { return }
+            if candidate.preview == nil {
+                do { try await Task.sleep(for: .milliseconds(200)) }
+                catch { return }
+            }
             let result = await candidate.image()
             guard !Task.isCancelled else { return }
-            image = result
+            if let result { loaded = (candidate.id, result) }
         }
-        .onDisappear { image = nil }
+        .onDisappear { loaded = nil }
     }
 }
 

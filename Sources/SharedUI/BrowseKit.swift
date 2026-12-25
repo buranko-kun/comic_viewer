@@ -284,12 +284,14 @@ struct CoverImage<Placeholder: View>: View {
     var resource: PluginResourceRequest? = nil
     @ViewBuilder var placeholder: () -> Placeholder
 
-    @State private var cg: CGImage?
+    @State private var loaded: (String?, CGImage)?
     @State private var gaveUp = false
 
     var body: some View {
+        let key = (resource ?? url.map { PluginResourceRegistry.shared.request(for: $0) })?.cacheKey(maxPixel: requestedPixelSize)
+        let resident = preview(key: key)
         Group {
-            if let cg {
+            if let cg = loaded?.0 == key ? loaded?.1 ?? resident : resident {
                 CroppedCoverImage(image: cg, comicKey: comicKey)
             } else if url != nil && !gaveUp {
                 ZStack {
@@ -300,31 +302,40 @@ struct CoverImage<Placeholder: View>: View {
                 placeholder()
             }
         }
-        .task(id: (resource ?? url.map { PluginResourceRegistry.shared.request(for: $0) })?.cacheKey(maxPixel: requestedPixelSize)) {
-            cg = nil; gaveUp = false
+        .task(id: key) {
+            if loaded?.0 != key { loaded = nil }
+            gaveUp = false
             if let comicKey { await ComicFormatStore.shared.load(comicKey) }
             // Covers can transiently fail — a burst (e.g. a whole issue grid at once) gets the CDN
             // rate-limiting (429). Retry with capped backoff + jitter so the burst desynchronizes
             // and later attempts outlast the throttle window, rather than giving up early.
-            if let url, await tryLoad(url) { return }
+            if let url, await tryLoad(url, key: key) { return }
             if Task.isCancelled { return }
             // Primary exhausted (or absent) — resolve the real URL as a last resort, then load it.
             if let resolveFallback, let real = await resolveFallback(), real != url,
-               await tryLoad(real) { return }
-            gaveUp = true
+               await tryLoad(real, key: key) { return }
+            if !Task.isCancelled { gaveUp = true }
         }
-        .onDisappear { cg = nil }
+        .onDisappear { loaded = nil }
+    }
+
+    private func preview(key: String?) -> CGImage? {
+        if resource == nil, let url, url.isFileURL {
+            return ThumbnailCache.shared.preview(url, pixels: requestedPixelSize)
+        }
+        guard let key else { return nil }
+        return RemoteImageCache.shared.preview(key: key)
     }
 
     /// Try to load `url`, retrying with capped backoff + jitter; sets `cg` and returns true on
     /// success. Returns false without retrying on a **definitive 404** (a wrong/guessed URL will
     /// never load, so the caller should fall back at once) or on cancellation.
-    private func tryLoad(_ url: URL) async -> Bool {
+    private func tryLoad(_ url: URL, key: String?) async -> Bool {
         for attempt in 0...max(0, retries) {
             guard !Task.isCancelled else { return false }
             let r = await loadResource(url)
             guard !Task.isCancelled else { return false }
-            if let cg = r.image { self.cg = cg; return true }
+            if let cg = r.image { loaded = (key, cg); return true }
             if r.notFound || Task.isCancelled { return false }   // don't retry a definitive miss
             if attempt < retries {
                 let base = min(1500, 300 * (attempt + 1))

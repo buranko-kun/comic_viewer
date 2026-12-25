@@ -275,6 +275,23 @@ final class ImageCacheTests: XCTestCase {
 }
 
 final class ThumbnailVariantTests: XCTestCase {
+    func testResidentPreviewUsesFullResourceIdentityAndReleasesEvictedImages() throws {
+        let images = ResidentImages<String>()
+        let url = URL(string: "https://example.org/cover.jpg")!
+        let first = PluginResourceRequest(url: url, pluginID: "first")
+        let second = PluginResourceRequest(url: url, pluginID: "second")
+        let key = first.cacheKey(maxPixel: 320)
+        let context = try XCTUnwrap(CGContext(data: nil, width: 2, height: 2, bitsPerComponent: 8,
+            bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = try XCTUnwrap(context.makeImage())
+        images[key] = image
+        XCTAssertTrue(images[key] === image)
+        XCTAssertNil(images[second.cacheKey(maxPixel: 320)])
+        XCTAssertNil(images[first.cacheKey(maxPixel: 500)])
+        images[key] = nil
+        XCTAssertNil(images[key])
+    }
+
     func testDifferentSizesDoNotReuseAnUndersizedImageAndStayWithinMemoryBudget() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -300,6 +317,15 @@ final class ThumbnailVariantTests: XCTestCase {
         let card = ThumbnailCache.Card(kind: .comic, source: source, cover: source, revision: 0, pixels: 600)
         let warmResult = await cache.cover(card)
         XCTAssertTrue(cache.preview(card) === large)
+        XCTAssertTrue(cache.preview(source, pixels: 600) === large)
+        let story = ThumbnailCache.Card(kind: .story, source: root, cover: nil, revision: 0,
+                                        pixels: 600, pageKey: "cover.png")
+        let resolved = await cache.cover(story)
+        XCTAssertTrue(resolved === large)
+        XCTAssertTrue(cache.preview(story) === large)
+        var other = story
+        other.pageKey = "another.png"
+        XCTAssertNil(cache.preview(other))
         let changed = ThumbnailCache.Card(kind: .comic, source: source, cover: source, revision: 1, pixels: 600)
         XCTAssertNil(cache.preview(changed))
         let warm = try XCTUnwrap(warmResult)
@@ -307,6 +333,7 @@ final class ThumbnailVariantTests: XCTestCase {
         let smaller = ThumbnailCache.Card(kind: .chapter, source: source, cover: source, revision: 0, pixels: 500)
         _ = await cache.cover(smaller)
         XCTAssertNil(cache.preview(card))
+        XCTAssertNil(cache.preview(story))
         XCTAssertNotNil(cache.preview(smaller))
         let evictedBytes = await cache.estimatedMemoryBytes
         let evictedCount = await cache.imageCount

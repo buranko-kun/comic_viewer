@@ -3,6 +3,17 @@ import ImageIO
 import os
 import Foundation
 
+/// Only the cache actors write. Views can read resident images without waiting for
+/// actor scheduling. There is one dictionary, with eviction and cost owned by its actor.
+final class ResidentImages<Key: Hashable & Sendable>: Sendable {
+    private let images = OSAllocatedUnfairLock(initialState: [Key: CGImage]())
+    var count: Int { images.withLock { $0.count } }
+    subscript(key: Key) -> CGImage? {
+        get { images.withLock { $0[key] } }
+        set { images.withLock { $0[key] = newValue } }
+    }
+}
+
 /// Local cover variants, downsampled before display and retained in bounded decoded memory.
 actor ThumbnailCache {
     static let shared = ThumbnailCache()
@@ -10,24 +21,28 @@ actor ThumbnailCache {
     // A card can resolve through an archive or custom artwork. Index the exact
     // decoded instance for synchronous display, with the same lifetime as store.
     struct Card: Hashable, Sendable {
-        enum Kind: Hashable, Sendable { case comic, folder, chapter, mosaic }
+        enum Kind: Hashable, Sendable { case comic, folder, chapter, mosaic, story, collection, picker }
         let kind: Kind
         let source: URL?
         let cover: URL?
         var archive: URL? = nil
         let revision: Int
         let pixels: Int
+        var pageKey: String? = nil
     }
     private nonisolated let visible = OSAllocatedUnfairLock(initialState: [Card: CGImage]())
     private var resolved: [Card: Key] = [:]
     private var cards: [Key: Set<Card>] = [:]
 
     nonisolated func preview(_ card: Card) -> CGImage? {
-        visible.withLock { $0[card] }
+        if let hit = visible.withLock({ $0[card] }) { return hit }
+        guard [.chapter, .collection, .mosaic].contains(card.kind), let url = card.cover else { return nil }
+        return url.isFileURL ? preview(url, pixels: card.pixels)
+            : RemoteImageCache.shared.preview(url, pixels: card.pixels)
     }
 
     func cover(_ card: Card) async -> CGImage? {
-        if let hit = preview(card) {
+        if let hit = visible.withLock({ $0[card] }) {
             if let key = resolved[card] { touch(key) }
             return hit
         }
@@ -36,7 +51,27 @@ actor ThumbnailCache {
            let custom = CentralStore.loadState(forKey: CentralStore.key(for: folder))?.customCover,
            let image = await resolve(CoverArtwork.url(for: custom), for: card) { return image }
         guard !Task.isCancelled else { return nil }
-        if let url = card.cover { return await resolve(url, for: card) }
+        if let url = card.cover {
+            if let result = await resolve(url, for: card) { return result }
+            guard card.kind == .collection, !Task.isCancelled else { return nil }
+        }
+        if let source = card.source, [.story, .collection, .picker].contains(card.kind) {
+            let page: URL?
+            if ArchiveExtractor.isArchive(source) {
+                if let key = card.pageKey { page = await ArchiveCover.chapterThumbnail(for: source, entry: key) }
+                else { page = await ArchiveCover.make(for: source) }
+            } else if card.kind == .picker, let key = card.pageKey {
+                let url = source.appendingPathComponent(key).standardizedFileURL
+                page = url.path.hasPrefix(source.standardizedFileURL.path + "/") ? url : nil
+            } else {
+                let pages = await FileScanner.coverPages(in: source)
+                if let key = card.pageKey {
+                    page = ReadingListSupport.pageIndex(for: key, in: pages).map { pages[$0] }
+                } else { page = pages.first }
+            }
+            guard !Task.isCancelled, let page else { return nil }
+            return await resolve(page, for: card)
+        }
         guard let archive = card.archive, let url = await ArchiveCover.make(for: archive), !Task.isCancelled else { return nil }
         return await resolve(url, for: card)
     }
@@ -58,7 +93,11 @@ actor ThumbnailCache {
         return image
     }
 
-    private var store: [Key: CGImage] = [:]
+    private nonisolated let store = ResidentImages<Key>()
+
+    nonisolated func preview(_ url: URL, pixels: Int) -> CGImage? {
+        store[Key(url: url, maxPixel: max(1, pixels))]
+    }
     private var order: [Key] = []
     private var inFlight: [Key: Task<CGImage?, Never>] = [:]
     private var costs: [Key: Int] = [:]
