@@ -48,8 +48,10 @@ private struct CoverBox<Placeholder: View, BottomOverlay: View>: View {
     }
 }
 
-/// One sub-folder group (series / sub-series): representative cover + folder name + a badge
-/// with how many comics it contains. Tapping drills into it.
+// Set to true to restore issue counts and completion below folder and series titles.
+private let showSeriesStatistics = false
+
+/// A folder or series that opens its contents when selected.
 struct GroupCard: View {
     @Environment(\.displayScale) private var displayScale
     private var coverPixels: Int { GridStyle.coverPixelSize(scale: displayScale) }
@@ -72,12 +74,14 @@ struct GroupCard: View {
 
                 Text(group.name).font(.callout.weight(.semibold))
                     .lineLimit(1).cardCaptionAlignment()
-                Label("\(group.count) \(group.count == 1 ? "issue" : "issues")", systemImage: "square.stack")
-                    .font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
-                if let progress = library.seriesProgress(in: group.url) {
-                    HStack(spacing: 6) {
-                        ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total))).tint(.red)
-                        Text("\(progress.completed)/\(progress.total) complete").font(.caption2).foregroundStyle(.secondary)
+                if showSeriesStatistics {
+                    Label("\(group.count) \(group.count == 1 ? "issue" : "issues")", systemImage: "square.stack")
+                        .font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
+                    if let progress = library.seriesProgress(in: group.url) {
+                        HStack(spacing: 6) {
+                            ProgressView(value: Double(progress.completed), total: Double(max(1, progress.total))).tint(.red)
+                            Text("\(progress.completed)/\(progress.total) complete").font(.caption2).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -437,8 +441,10 @@ struct LibrarySeriesCard: View {
                     } else { Image(systemName: "books.vertical").font(.largeTitle).foregroundStyle(.secondary) }
                 }
                 Text(name).font(.callout.weight(.semibold)).lineLimit(1).cardCaptionAlignment()
-                Text("\(issues.count) issues · \(completed) read").font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
-                ProgressView(value: Double(completed), total: Double(max(1, issues.count))).tint(.red)
+                if showSeriesStatistics {
+                    Text("\(issues.count) issues · \(completed) read").font(.caption).foregroundStyle(.secondary).cardCaptionAlignment()
+                    ProgressView(value: Double(completed), total: Double(max(1, issues.count))).tint(.red)
+                }
             }
         }.buttonStyle(.plain).help("Show issues in \(name)")
     }
