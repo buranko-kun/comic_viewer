@@ -2,6 +2,14 @@ import XCTest
 @testable import ComicViewer
 
 final class ContinuousReaderLayoutTests: XCTestCase {
+    func testCoverLookaheadReversesAndStopsAtGridEdges() {
+        XCTAssertEqual(CoverLookahead.targets(visible: 2...5, previous: 1, count: 10, limit: 2), [6, 7])
+        XCTAssertEqual(CoverLookahead.targets(visible: 2...5, previous: 3, count: 10, limit: 4), [1, 0])
+        XCTAssertEqual(CoverLookahead.targets(visible: 0...2, previous: 1, count: 10, limit: 2), [])
+        XCTAssertEqual(CoverLookahead.targets(visible: 7...9, previous: nil, count: 10, limit: 2), [])
+        XCTAssertEqual(CoverLookahead.targets(visible: 0...2, previous: nil, count: 0, limit: 2), [])
+    }
+
     func testIncrementalLayoutMatchesFullRebuildAfterResizeAndPageChanges() {
         var aspects: [CGFloat] = [1, 0.5, 2, 1]
         var layout = ContinuousReaderPageMetrics(aspects: aspects, width: 600)

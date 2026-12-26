@@ -61,15 +61,15 @@ actor RemoteImageCache {
 
     // MARK: - Look-ahead prefetch
 
-    private var prefetchQueue: [URL] = []
+    private var prefetchQueue: [PluginResourceRequest] = []
     private var pumping = false
 
     /// Set the covers we want warmed next (e.g. the rows just ahead of the viewport). Replaces
     /// any previous target so stale ranges are dropped, and runs the fetch on the actor's own
     /// task — decoupled from the caller, so scrolling can update the target without cancelling
     /// in-flight downloads. The result: a few rows stay decoded ahead of where you're looking.
-    func setPrefetchTarget(_ urls: [URL], maxPixel: Int) {
-        var seen = Set<URL>()
+    func setPrefetchTarget(_ urls: [PluginResourceRequest], maxPixel: Int) {
+        var seen = Set<PluginResourceRequest>()
         prefetchQueue = urls.filter { seen.insert($0).inserted }
         guard !pumping, !prefetchQueue.isEmpty else { return }
         pumping = true
@@ -78,7 +78,7 @@ actor RemoteImageCache {
 
     private func pump(maxPixel: Int) async {
         while true {
-            var batch: [URL] = []
+            var batch: [PluginResourceRequest] = []
             while batch.count < 2, !prefetchQueue.isEmpty {
                 let u = prefetchQueue.removeFirst()
                 batch.append(u)

@@ -222,15 +222,23 @@ struct NativeContinuousComicReader: NSViewRepresentable {
         }
         private func load(_ index: Int) {
             guard tasks[index] == nil, let host = hosts[index] else { return }
-            host.showLoading()
+            // Present a resident page before AppKit draws the recycled host. Apply
+            // aspect changes after this layout pass to avoid re-entering updateHosts.
+            let resident = model.residentContinuousPage(at: index)
+            if let resident {
+                host.show(resident.cgImage)
+                if aspects[index] == resident.pixelSize.width / resident.pixelSize.height { return }
+            } else { host.showLoading() }
             let pixels = min(4096, Int(max(1, contentWidth) * (scroll?.window?.backingScaleFactor ?? 2) * 2))
             tasks[index] = Task { @MainActor [weak self, model] in
                 guard !Task.isCancelled else { return }
-                let image = await model.continuousPage(at: index, maxPixel: pixels)
+                let image: DisplayImage?
+                if let resident { image = resident }
+                else { image = await model.continuousPage(at: index, maxPixel: pixels) }
                 guard !Task.isCancelled, let self, let host = self.hosts[index] else { return }
                 tasks[index] = nil
                 if let image {
-                    host.show(image.cgImage)
+                    if resident == nil { host.show(image.cgImage) }
                     let aspect = CGFloat(image.cgImage.width) / CGFloat(image.cgImage.height)
                     if aspects[index] != aspect {
                         aspects[index] = aspect

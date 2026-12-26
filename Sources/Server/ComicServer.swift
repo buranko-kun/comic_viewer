@@ -387,7 +387,7 @@ final class SharingSecrets: @unchecked Sendable {
             kSecAttrService as String: "ComicViewer.Sharing.v1",
             kSecAttrAccount as String: key,
             kSecReturnData as String: true,
-            kSecUseAuthenticationUI as String: kSecUseAuthenticationUIFail
+            kSecUseAuthenticationContext as String: NotionKeychainVault.authenticationContext(allowPrompt: false)
         ]
         var result: CFTypeRef?
         let status = try NotionKeychainVault.withInteractionPolicy(allowPrompt: false) { SecItemCopyMatching(query as CFDictionary, &result) }

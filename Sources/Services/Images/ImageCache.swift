@@ -4,7 +4,13 @@ import Foundation
 /// instant and decoding never blocks the main thread. Keyed by URL (single display
 /// size per session). Small capacity keeps memory bounded.
 actor ImageCache {
-    private var store: [URL: DisplayImage] = [:]
+    private nonisolated let store = ResidentStore<URL, DisplayImage>()
+
+    /// Read-only fast path for recycled continuous page hosts. No I/O or additional ownership.
+    nonisolated func residentPage(for url: URL) -> DisplayImage? { store[url] }
+    func markDisplayed(_ url: URL) {
+        if store[url] != nil { touch(url) }
+    }
     private var order: [URL] = []          // oldest → newest
     private var costs: [URL: Int] = [:]
     private var totalBytes = 0
@@ -193,7 +199,7 @@ actor ImageCache {
     }
 
     private func remove(_ url: URL) {
-        store.removeValue(forKey: url)
+        store[url] = nil
         if let cost = costs.removeValue(forKey: url) {
             totalBytes -= cost
         }

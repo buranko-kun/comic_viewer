@@ -5,14 +5,16 @@ import Foundation
 
 /// Only the cache actors write. Views can read resident images without waiting for
 /// actor scheduling. There is one dictionary, with eviction and cost owned by its actor.
-final class ResidentImages<Key: Hashable & Sendable>: Sendable {
-    private let images = OSAllocatedUnfairLock(initialState: [Key: CGImage]())
+final class ResidentStore<Key: Hashable & Sendable, Value: Sendable>: Sendable {
+    private let images = OSAllocatedUnfairLock(initialState: [Key: Value]())
     var count: Int { images.withLock { $0.count } }
-    subscript(key: Key) -> CGImage? {
+    subscript(key: Key) -> Value? {
         get { images.withLock { $0[key] } }
         set { images.withLock { $0[key] = newValue } }
     }
 }
+
+typealias ResidentImages<Key: Hashable & Sendable> = ResidentStore<Key, CGImage>
 
 /// Local cover variants, downsampled before display and retained in bounded decoded memory.
 actor ThumbnailCache {

@@ -18,6 +18,7 @@ struct BrowseView: View {
     /// change, so anything that must survive that can't be plain `@State`.
     @State private var browseState = BrowseState.shared
     @AppStorage("grid.coverWidth") private var coverWidth = 200.0
+    @State private var previousTop: Int?
     @State private var loadingChild = false
     @State private var childError: String?
     @State private var choosingCover: CollectionItem?
@@ -181,7 +182,11 @@ struct BrowseView: View {
             keyMonitor.start(key: handleKey)
             if !aggregator.loadedOnce { Task { await aggregator.loadRoots() } }
         }
-        .onDisappear { keyMonitor.stop(); cancelChild(); sessionRecovery.cancel() }
+        .onDisappear {
+            keyMonitor.stop(); cancelChild(); sessionRecovery.cancel()
+            previousTop = nil
+            Task { await RemoteImageCache.shared.setPrefetchTarget([], maxPixel: 320) }
+        }
         .onChange(of: catalogOptions.map(\.id)) { _, _ in
             if browseState.selectedSourceKey != selectedCatalog?.id { selectCatalog(selectedCatalog?.id) }
         }
@@ -274,17 +279,15 @@ struct BrowseView: View {
             showRail: !selecting,
             restoreID: shuffling ? nil : browseState.anchorID,
             onActiveIndex: { idx in
-                // Remember the top-visible comic (so returning to Online lands here) and warm the
-                // next ~12 rows of covers ahead. In shuffle mode the order is random, so skip the
-                // A–Z anchor and just prefetch.
-                if !shuffling, d.comics.indices.contains(idx) { browseState.anchorID = d.comics[idx].id }
-                let base = max(0, idx - 8), end = min(items.count, idx + 60)
-                guard base < end, idx >= 0, idx < end else { return }
-                let ordered = Array(items[idx..<end]) + Array(items[base..<idx])
-                let urls = Array(ordered.compactMap { $0.coverRequest.map { PluginResourceRegistry.shared.boundURL(for: $0) } })
-                Task { await RemoteImageCache.shared.setPrefetchTarget(urls, maxPixel: 320) }
+                guard items.indices.contains(idx), previousTop != idx else { return }
+                if !shuffling { browseState.anchorID = items[idx].id }
+                let ahead = CoverLookahead.targets(visible: idx...idx, previous: previousTop,
+                                                    count: items.count, limit: 40)
+                previousTop = idx
+                let requests = ahead.compactMap { items[$0].coverRequest }
+                Task { await RemoteImageCache.shared.setPrefetchTarget(requests, maxPixel: 320) }
             },
-            onReset: { browseState.anchorID = nil },
+            onReset: { previousTop = nil; browseState.anchorID = nil },
             shuffleActive: shuffling,
             onShuffle: canShuffle
                 ? { browseState.toggleShuffle() } : nil,

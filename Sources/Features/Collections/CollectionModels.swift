@@ -172,8 +172,8 @@ struct CollectionItem: Identifiable, Codable, Hashable {
     func matchesSavedReference(_ other: CollectionItem) -> Bool {
         if id == other.id { return true }
         guard kind == .online, other.kind == .online,
-              let left = page.flatMap { SourcePluginContract.httpURL($0) },
-              let right = other.page.flatMap { SourcePluginContract.httpURL($0) }, left == right,
+              let left = page.flatMap({ SourcePluginContract.httpURL($0) }),
+              let right = other.page.flatMap({ SourcePluginContract.httpURL($0) }), left == right,
               let action = other.remoteComic, action.canRead || action.opensCatalog,
               let owner = action.sourceID else { return false }
         if let remoteComic, remoteComic.id != action.id { return false }

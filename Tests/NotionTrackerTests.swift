@@ -1,11 +1,20 @@
 import XCTest
 import AppKit
 import Security
+import LocalAuthentication
 @testable import ComicViewer
 
 final class NotionSyncQueueTests: XCTestCase {
     private let event = NotionReadingEvent(comicKey: "old", title: "Issue", series: nil,
                                            dataSourceID: "source", finishedAt: nil)
+
+    func testBackgroundKeychainContextNeverAllowsInteraction() {
+        let background = NotionKeychainVault.authenticationContext(allowPrompt: false)
+        let explicit = NotionKeychainVault.authenticationContext(allowPrompt: true)
+        XCTAssertTrue(background.interactionNotAllowed)
+        XCTAssertFalse(explicit.interactionNotAllowed)
+        XCTAssertFalse(background === explicit)
+    }
 
     func testLateAcknowledgementDoesNotDiscardNewerCompletion() {
         var queue = NotionSyncQueue()

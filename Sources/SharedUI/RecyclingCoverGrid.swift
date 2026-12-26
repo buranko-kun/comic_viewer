@@ -1,6 +1,17 @@
 import SwiftUI
 import AppKit
 
+/// Nearest unseen items first. A reversal immediately replaces the previous target.
+enum CoverLookahead {
+    static func targets(visible: ClosedRange<Int>, previous: Int?, count: Int, limit: Int) -> [Int] {
+        guard limit > 0, visible.lowerBound >= 0, visible.upperBound < count else { return [] }
+        if let previous, previous > visible.lowerBound {
+            return Array(stride(from: visible.lowerBound - 1, through: 0, by: -1).prefix(limit))
+        }
+        return Array(((visible.upperBound + 1)..<count).prefix(limit))
+    }
+}
+
 /// Native item recycling for cover-heavy grids and shelves. Only visible cells host SwiftUI;
 /// reusing a cell discards its old root so thumbnail tasks and view-held images are released.
 struct RecyclingCoverGrid: NSViewRepresentable {
@@ -10,6 +21,7 @@ struct RecyclingCoverGrid: NSViewRepresentable {
     var topInset: CGFloat = 60
     var tileWidth: CGFloat = GridStyle.tileTarget
     var scrollToIndex: Int? = nil
+    var prefetchCard: ((Int) -> ThumbnailCache.Card?)? = nil
     let card: (Int) -> AnyView
 
     // Each AppKit cell creates a new SwiftUI tree. Forward the surrounding stores
@@ -58,6 +70,11 @@ struct RecyclingCoverGrid: NSViewRepresentable {
         context.coordinator.collection = collection
         return scroll
     }
+    static func dismantleNSView(_ view: NSScrollView, coordinator: Coordinator) {
+        coordinator.resetPrefetch()
+        coordinator.collection = nil
+    }
+
     func updateNSView(_ scroll: NSScrollView, context: Context) {
         let coordinator = context.coordinator
         let changedIDs = coordinator.parent.ids != ids
@@ -66,6 +83,7 @@ struct RecyclingCoverGrid: NSViewRepresentable {
         let focusMoved = coordinator.parent.scrollToIndex != scrollToIndex
         coordinator.parent = self
         guard let collection = coordinator.collection else { return }
+        if changedIDs || resized || changedContent { coordinator.resetPrefetch() }
         if !coordinator.loaded || changedIDs || resized {
             coordinator.loaded = true
             if horizontal, let layout = collection.collectionViewLayout as? NSCollectionViewFlowLayout {
@@ -96,6 +114,40 @@ struct RecyclingCoverGrid: NSViewRepresentable {
         var parent: RecyclingCoverGrid
         weak var collection: NSCollectionView?
         var loaded = false
+        private var previous: Int?
+        private var pending = false
+        private var warming: Task<Void, Never>?
+
+        func resetPrefetch() {
+            warming?.cancel()
+            warming = nil
+            previous = nil
+        }
+
+        private func schedulePrefetch() {
+            guard parent.prefetchCard != nil, !pending else { return }
+            pending = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.pending = false
+                guard let collection = self.collection, collection.window != nil,
+                      let makeCard = self.parent.prefetchCard else { return }
+                let indices = collection.visibleItems().compactMap { collection.indexPath(for: $0)?.item }
+                guard let first = indices.min(), let last = indices.max(), self.previous != first else { return }
+                let targets = CoverLookahead.targets(visible: first...last, previous: self.previous,
+                                                      count: self.parent.ids.count, limit: 8)
+                self.previous = first
+                self.warming?.cancel()
+                let cards = targets.compactMap(makeCard)
+                self.warming = Task(priority: .utility) {
+                    do { try await Task.sleep(for: .milliseconds(45)) } catch { return }
+                    for card in cards {
+                        guard !Task.isCancelled else { return }
+                        if ThumbnailCache.shared.preview(card) == nil { _ = await ThumbnailCache.shared.cover(card) }
+                    }
+                }
+            }
+        }
         init(parent: RecyclingCoverGrid) { self.parent = parent }
         func collectionView(_ collectionView: NSCollectionView, numberOfItemsInSection section: Int) -> Int { parent.ids.count }
         func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
@@ -106,6 +158,7 @@ struct RecyclingCoverGrid: NSViewRepresentable {
             return item
         }
         func collectionView(_ collectionView: NSCollectionView, willDisplay item: NSCollectionViewItem, forRepresentedObjectAt indexPath: IndexPath) {
+            schedulePrefetch()
             guard let cell = item as? Cell, parent.ids.indices.contains(indexPath.item),
                   cell.identity != parent.ids[indexPath.item] || cell.revision != parent.revision else { return }
             cell.configure(parent.hostedCard(indexPath.item), identity: parent.ids[indexPath.item], revision: parent.revision)

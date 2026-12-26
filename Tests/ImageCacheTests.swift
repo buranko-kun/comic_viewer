@@ -146,6 +146,19 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertTrue(native.isPortrait && small.isPortrait)
     }
 
+    func testContinuousPageHitSharesBitmapAndRespectsEviction() async throws {
+        let pages = try (0..<2).map { try makeImage(named: "resident-\($0)", width: 64, height: 64) }
+        defer { for page in pages { try? FileManager.default.removeItem(at: page) } }
+        let cache = ImageCache(maxPages: 1)
+        XCTAssertNil(cache.residentPage(for: pages[0]))
+        let first = await cache.image(for: pages[0], maxPixel: 64)
+        let hit = try XCTUnwrap(cache.residentPage(for: pages[0]))
+        XCTAssertTrue(hit.cgImage === first?.cgImage)
+        _ = await cache.image(for: pages[1], maxPixel: 64)
+        XCTAssertNil(cache.residentPage(for: pages[0]))
+        XCTAssertNotNil(cache.residentPage(for: pages[1]))
+    }
+
     func testConcurrentVisiblePagesAreReusableInEitherCompletionOrder() async throws {
         let pages = try (0..<3).map { try makeImage(named: "parallel-\($0)", width: 768, height: 1024) }
         defer { for page in pages { try? FileManager.default.removeItem(at: page) } }

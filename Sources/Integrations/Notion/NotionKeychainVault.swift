@@ -1,5 +1,6 @@
 import Foundation
 import Security
+import LocalAuthentication
 
 protocol NotionTrackerVault {
     func read() throws -> String?
@@ -22,7 +23,13 @@ extension NotionTrackerVault {
 struct NotionKeychainVault: NotionTrackerVault, Sendable {
     private static let interactionLock = NSLock()
 
-    /// kSecUseAuthenticationUIFail handles the data-protection backend. The existing saved
+    static func authenticationContext(allowPrompt: Bool) -> LAContext {
+        let context = LAContext()
+        context.interactionNotAllowed = !allowPrompt
+        return context
+    }
+
+    /// LAContext handles the data-protection backend. The existing saved
     /// credential lives in the legacy login keychain, whose UI must also be disabled explicitly.
     /// Serialize all vault operations because the legacy interaction setting is process-wide.
     static func withInteractionPolicy<T>(allowPrompt: Bool, _ operation: () throws -> T) throws -> T {
@@ -54,7 +61,7 @@ struct NotionKeychainVault: NotionTrackerVault, Sendable {
     }
     private func read(allowPrompt: Bool) throws -> String? {
         var query = query; query[kSecReturnData as String] = true; query[kSecMatchLimit as String] = kSecMatchLimitOne
-        query[kSecUseAuthenticationUI as String] = allowPrompt ? kSecUseAuthenticationUIAllow : kSecUseAuthenticationUIFail
+        query[kSecUseAuthenticationContext as String] = Self.authenticationContext(allowPrompt: allowPrompt)
         var result: CFTypeRef?
         let status = try Self.withInteractionPolicy(allowPrompt: allowPrompt) {
             SecItemCopyMatching(query as CFDictionary, &result)

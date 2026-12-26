@@ -223,6 +223,14 @@ final class ReaderSession {
         return image
     }
 
+    func residentContinuousPage(at page: Int) -> DisplayImage? {
+        guard items.indices.contains(page), !source.isRemote,
+              let url = source.localURL(for: items[page]),
+              let image = cache.residentPage(for: url) else { return nil }
+        Task { [cache] in await cache.markDisplayed(url) }
+        return image
+    }
+
     func retryPage() {
         guard canRetryPage else { return }
         reload()

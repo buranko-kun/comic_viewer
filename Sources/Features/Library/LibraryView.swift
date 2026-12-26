@@ -12,6 +12,14 @@ struct LibraryView: View {
     @Environment(LibraryModel.self) private var library
     @Environment(AppRouter.self) private var router
 
+    @Environment(\.displayScale) private var displayScale
+    private func prefetchCard(_ comic: Comic) -> ThumbnailCache.Card? {
+        guard comic.coverURL?.isFileURL != false, comic.url.isFileURL else { return nil }
+        return .init(kind: .comic, source: comic.url, cover: comic.coverURL,
+                     archive: comic.isArchive ? comic.url : nil, revision: library.coverRevision,
+                     pixels: GridStyle.coverPixelSize(scale: displayScale))
+    }
+
     private let coverCache = ThumbnailCache.shared
     @State private var keyMonitor = KeyMonitor()
     @State private var dialogs = LibraryDialogState()
@@ -160,7 +168,8 @@ struct LibraryView: View {
         let comics = localResultSet?.comics ?? []
         RecyclingCoverGrid(ids: localResultSet?.ids ?? [],
             revision: "\(library.coverRevision)|\(localResultSet?.request.token ?? "")|select:\(gridSelection.revision)|focus:\(gridSelection.focusedID ?? "")",
-            scrollToIndex: gridSelection.focusedIndex(in: localResultSet)) { index in
+            scrollToIndex: gridSelection.focusedIndex(in: localResultSet),
+            prefetchCard: { prefetchCard(comics[$0]) }) { index in
                 let comic = comics[index]
                 return AnyView(CoverCell(comic: comic, cache: coverCache, action: {
                     activate(comic)
@@ -257,7 +266,15 @@ struct LibraryView: View {
             }
 
             RecyclingCoverGrid(ids: groups.map { "folder:" + $0.id } + issues.map { "comic:" + $0.id }, revision: version,
-                topInset: !atRoot && groups.isEmpty && !issues.isEmpty ? 16 : 60) { index in
+                topInset: !atRoot && groups.isEmpty && !issues.isEmpty ? 16 : 60,
+                prefetchCard: { index in
+                    if index >= groups.count { return prefetchCard(issues[index - groups.count]) }
+                    let group = groups[index]
+                    guard group.coverURL?.isFileURL != false else { return nil }
+                    return .init(kind: .folder, source: group.url, cover: group.coverURL,
+                                 archive: group.coverArchive, revision: library.coverRevision,
+                                 pixels: GridStyle.coverPixelSize(scale: displayScale))
+                }) { index in
                 if index < groups.count {
                     return AnyView(folderCard(groups[index]).environment(library).environment(router).preferredColorScheme(.dark))
                 }
