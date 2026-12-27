@@ -98,6 +98,7 @@ enum CatalogIssueDate {
     private static let reverseNamed = try! NSRegularExpression(pattern: #"(?i)(?<![0-9])((?:19|20)[0-9]{2})[ ._-]+(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)\b"#)
 
     static func key(for comic: RemoteComic) -> Int? {
+        if comic.database != nil { return comic.indexedDate }
         let metadata = Dictionary(comic.metadata.map { ($0.key.lowercased().filter { $0.isLetter }, $0.value) }, uniquingKeysWith: { first, _ in first })
         for field in ["publicationdate", "releasedate", "datepublished", "issued", "date"] {
             if let value = metadata[field], let date = parse(value) { return date }

@@ -63,6 +63,7 @@
 		24A5C4E14B4D064F109AD611 /* BonjourBrowser.swift in Sources */ = {isa = PBXBuildFile; fileRef = 765973BD68B2CE1415233350 /* BonjourBrowser.swift */; };
 		24CFEBDEBE52D2D84D18AD43 /* OPDSModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01EE9067F38F9D83C152C082 /* OPDSModels.swift */; };
 		25D0CBCB0D6A1DB87BB420D7 /* RemoteCatalog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FFFCCEFC1E24986A29519AA4 /* RemoteCatalog.swift */; };
+		80F45366F027E6411DB3549C /* CatalogDatabase.swift in Sources */ = {isa = PBXBuildFile; fileRef = 996AC7CDA6891E6412B08998 /* CatalogDatabase.swift */; };
 		25D37C8902BF98F0534C9565 /* TorrentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = BB03D3A6C7AD9CC9FE3064B2 /* TorrentsView.swift */; };
 		2623E9A8E877DDD8A9C7EB16 /* ChapterTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = D51A54FCC7298BD85AD8B3C6 /* ChapterTest.swift */; };
 		26D6B407C29F90B1D767E7F9 /* TorrentCreatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F252F64B174548AA23A8EAE5 /* TorrentCreatorTests.swift */; };
@@ -509,6 +510,7 @@
 		FE0E769CFCA2A4C339E4317A /* Comic.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Comic.swift; sourceTree = "<group>"; };
 		FE65BD1C80A73396EFB314F1 /* SettingsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsView.swift; sourceTree = "<group>"; };
 		FFFCCEFC1E24986A29519AA4 /* RemoteCatalog.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteCatalog.swift; sourceTree = "<group>"; };
+		996AC7CDA6891E6412B08998 /* CatalogDatabase.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CatalogDatabase.swift; sourceTree = "<group>"; };
 		"TEMP_5FCDAC5F-AC5D-4799-B922-6F9AA891DB6F" /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -736,6 +738,7 @@
 				3F27463F662C89A999734E98 /* OnlineSearchView.swift */,
 				0C51FCB325CE2A53E1C26031 /* RandomShelf.swift */,
 				FFFCCEFC1E24986A29519AA4 /* RemoteCatalog.swift */,
+				996AC7CDA6891E6412B08998 /* CatalogDatabase.swift */,
 				E972DBD815E711F95EF73482 /* SourceOpener.swift */,
 			);
 			path = Browse;
@@ -1340,6 +1343,7 @@
 				F4E6D016FB1F78C20CA0A6A1 /* ReadingStateBackup.swift in Sources */,
 				6E1068980D7F204815E5473F /* ReadingStatus.swift in Sources */,
 				25D0CBCB0D6A1DB87BB420D7 /* RemoteCatalog.swift in Sources */,
+				80F45366F027E6411DB3549C /* CatalogDatabase.swift in Sources */,
 				F4ADA47FDB0C6E6B7AF2F3F5 /* RemoteImageCache.swift in Sources */,
 				32210CF931E64DEF8FE5463C /* RemoteOpener.swift in Sources */,
 				A03E0F0077AD4EB3BA472203 /* RemotePageProber.swift in Sources */,

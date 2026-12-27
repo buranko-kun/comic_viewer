@@ -193,7 +193,7 @@ struct CollectionItem: Identifiable, Codable, Hashable {
         cover = c.coverURL?.absoluteString; page = c.pageURL?.absoluteString
         path = nil; source = c.sourceName
         mirrors = c.mirrors.map(\.absoluteString); mustRead = c.mustRead
-        remoteComic = c
+        remoteComic = c.standalone
     }
 
     init(library c: Comic) {

@@ -232,7 +232,7 @@ struct CatalogJSONFraming {
                         if entries.isMultiple(of: 1024) { try Task.checkCancellation() }
                         try value()
                         entries += 1
-                        if ends.count < 4096 { ends.append(i) }
+                        ends.append(i)
                         whitespace()
                         guard i < bytes.count else { throw invalid() }
                         if bytes[i] == 93 { break }
@@ -257,6 +257,22 @@ struct CatalogJSONFraming {
             return framed
         }
         (bodyStart, arrayEnd, entryEnds) = result
+    }
+
+    var count: Int { entryEnds.count }
+
+    func batch(_ range: Range<Int>, from data: Data) -> Data {
+        var result = Data(data[..<bodyStart])
+        var start = bodyStart
+        if range.lowerBound > 0 {
+            // Framing already validated the separator between these two entries.
+            start = entryEnds[range.lowerBound - 1]
+            while data[start] != 44 { start += 1 }
+            start += 1
+        }
+        result.append(data[start..<entryEnds[range.upperBound - 1]])
+        result.append(data[arrayEnd...])
+        return result
     }
 
     func prefix(_ count: Int, from data: Data) -> Data {

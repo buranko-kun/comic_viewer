@@ -225,6 +225,31 @@ final class CatalogTests: XCTestCase {
 
 @MainActor
 final class ProgressiveCatalogTests: XCTestCase {
+    func testLargeManifestKeepsStableIDsAndLoadsDetailsOnDemand() throws {
+        let url = URL(string: "https://example.org/catalog.json")!
+        let catalog = try JSONCatalogProvider.parse(fixture(5001), sourceURL: url)
+        let db = try XCTUnwrap(catalog.comics.first?.database)
+        XCTAssertEqual(catalog.comics.count, 5001)
+        XCTAssertEqual(catalog.childCatalogs.first?.name, "Folder")
+        XCTAssertEqual(Set(catalog.comics.map { $0.id }).count, 5001)
+        XCTAssertEqual(db.metrics.reads, 0)
+        for index in [511, 512, 4096, 5000] {
+            let comic = catalog.comics[index]
+            XCTAssertTrue(comic.id.hasSuffix("#" + String(index)))
+            XCTAssertEqual(comic.metadata["year"], "2026")
+            XCTAssertEqual(comic.coverURL?.lastPathComponent, "cover" + String(index) + ".jpg")
+            XCTAssertEqual(comic.pageURL?.lastPathComponent, "book" + String(index))
+            XCTAssertEqual(comic.mirrors.first?.lastPathComponent, String(index) + ".cbz")
+            let saved = try JSONDecoder().decode(RemoteComic.self, from: JSONEncoder().encode(comic))
+            XCTAssertNil(saved.database)
+            XCTAssertEqual(saved, comic)
+            XCTAssertNil(comic.standalone.database)
+        }
+        XCTAssertEqual(db.metrics.reads, 4)
+        for comic in catalog.comics.prefix(256) { XCTAssertFalse(comic.mirrors.isEmpty) }
+        XCTAssertEqual(db.metrics.cached, CatalogDatabase.capacity)
+    }
+
     private func fixture(_ count: Int = 4500, titlePrefix: String = "Book") throws -> Data {
         // Metadata deliberately follows the large array. Escaped strings and nested mirrors
         // exercise framing without assuming a particular source's formatting or field order.

@@ -103,6 +103,12 @@ Leave the library idle for 30 seconds, read the large comic, return to the libra
 for 30 seconds, then repeat with a smaller book. Choose **Help → Stop Memory
 Recording and Show File** to reveal the CSV in Finder.
 
+Remote page caches close when the reader session ends. Large catalogs (5,000+
+entries) use temporary SQLite storage with up to 128 decoded records per database.
+The original manifest or saved snapshot remains the source for future launches.
+The CSV reports live SQLite rows and cached records across databases, plus cumulative
+record reads since launch. These counts exclude the title summaries retained for browsing.
+
 Recording is off by default. Samples are written locally every two seconds for
 up to 900 samples in `~/Library/Logs/ComicViewer/`. Files remain until you delete
 them. They include section names, page numbers, dimensions and counts, without

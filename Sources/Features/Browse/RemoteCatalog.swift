@@ -7,7 +7,7 @@ struct CatalogSource: Identifiable, Hashable, Codable {
     var id: String { url.absoluteString }
 }
 
-struct RemoteComic: Identifiable, Hashable, Codable, Sendable {
+struct RemoteComicRecord: Identifiable, Hashable, Codable, Sendable {
     let id: String
     let title: String
     let description: String?
@@ -28,6 +28,120 @@ struct RemoteComic: Identifiable, Hashable, Codable, Sendable {
     /// Plugin sources can resolve the card into page image URLs and open it directly in the reader.
     var canRead: Bool = false
     var coverResource: PluginResourceRequest? = nil
+
+}
+
+/// The list and search index retain summaries. Only a visible card, detail action,
+/// metadata search or export needs the original record.
+struct RemoteComic: Identifiable, Hashable, Codable, Sendable {
+    private final class Box: Sendable {
+        let value: RemoteComicRecord
+        init(_ value: RemoteComicRecord) { self.value = value }
+    }
+    private enum Storage: Sendable {
+        case memory(Box)
+        case indexed(CatalogDatabase, Int64)
+    }
+    private var storage: Storage
+    let id: String
+    let title: String
+    let series: String?
+    let sourceName: String
+    var sourceID: String?
+    var hasMirrors: Bool
+    var mustRead: Bool
+    var opensCatalog: Bool
+    var canRead: Bool
+    let hasSearchDetails: Bool
+    private(set) var indexedDate: Int?
+    var database: CatalogDatabase? {
+        if case .indexed(let db, _) = storage { return db }
+        return nil
+    }
+
+    init(id: String, title: String, description: String?, coverString: String?, series: String?,
+         mirrors: [URL], hasMirrors: Bool = false, format: String?, metadata: [String: String],
+         sourceName: String, sourceID: String? = nil, pageString: String? = nil, mustRead: Bool = false,
+         mustReadTitle: String? = nil, size: String? = nil, opensCatalog: Bool = false,
+         canRead: Bool = false, coverResource: PluginResourceRequest? = nil) {
+        self.init(RemoteComicRecord(id: id, title: title, description: description, coverString: coverString,
+            series: series, mirrors: mirrors, hasMirrors: hasMirrors, format: format, metadata: metadata,
+            sourceName: sourceName, sourceID: sourceID, pageString: pageString, mustRead: mustRead,
+            mustReadTitle: mustReadTitle, size: size, opensCatalog: opensCatalog, canRead: canRead,
+            coverResource: coverResource))
+    }
+
+    private init(_ value: RemoteComicRecord) {
+        storage = .memory(Box(value))
+        id = value.id
+        title = value.title
+        series = value.series
+        sourceName = value.sourceName
+        sourceID = value.sourceID
+        hasMirrors = value.hasMirrors
+        mustRead = value.mustRead
+        opensCatalog = value.opensCatalog
+        canRead = value.canRead
+        hasSearchDetails = value.description != nil || !value.metadata.isEmpty
+    }
+
+    func indexed(in database: CatalogDatabase) throws -> Self {
+        guard let record = materialized else { throw CatalogDatabase.Failure.storage }
+        var copy = self
+        copy.indexedDate = CatalogIssueDate.key(for: self)
+        copy.storage = .indexed(database, try database.append(record))
+        return copy
+    }
+
+    private var record: RemoteComicRecord? {
+        switch storage {
+        case .memory(let box): return box.value
+        case .indexed(let database, let row): return database.record(row)
+        }
+    }
+
+    private var materialized: RemoteComicRecord? {
+        guard var value = record else { return nil }
+        value.sourceID = sourceID
+        value.hasMirrors = hasMirrors
+        value.mustRead = mustRead
+        value.opensCatalog = opensCatalog
+        value.canRead = canRead
+        return value
+    }
+
+    /// A saved favorite should not keep the source database alive.
+    var standalone: Self {
+        guard database != nil, let value = materialized else { return self }
+        return Self(value)
+    }
+
+    var description: String? { record?.description }
+    var coverString: String? { record?.coverString }
+    var mirrors: [URL] { record?.mirrors ?? [] }
+    var format: String? { record?.format }
+    var metadata: [String: String] { record?.metadata ?? [:] }
+    var mustReadTitle: String? { record?.mustReadTitle }
+    var size: String? { record?.size }
+    var coverResource: PluginResourceRequest? { record?.coverResource }
+    var pageString: String? {
+        get { record?.pageString }
+        set {
+            guard var value = materialized else { return }
+            value.pageString = newValue
+            self = Self(value)
+        }
+    }
+
+    init(from decoder: Decoder) throws { self.init(try RemoteComicRecord(from: decoder)) }
+    func encode(to encoder: Encoder) throws {
+        guard let value = materialized else { throw CatalogDatabase.Failure.storage }
+        try value.encode(to: encoder)
+    }
+    func hash(into hasher: inout Hasher) { hasher.combine(id) }
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.id == rhs.id && lhs.materialized == rhs.materialized
+    }
 
     var onlineIdentity: OnlineIssueIdentity? {
         sourceID.map { OnlineIssueIdentity(sourceID: $0, issueID: id) }
@@ -61,7 +175,7 @@ struct RemoteCatalog: Codable {
     let name: String
     let sourceURL: URL
     var sourceID: String? = nil
-    let comics: [RemoteComic]
+    var comics: [RemoteComic]
     let childCatalogs: [ChildCatalog]
     /// Additional batches loaded automatically, rather than displayed as folders.
     var continuationURL: URL? = nil
@@ -70,6 +184,23 @@ struct RemoteCatalog: Codable {
     /// First successful observation time for each comic ID in this catalog.
     /// Optional so snapshots saved by older app versions continue to decode.
     var firstSeenAt: [String: Double]? = nil
+
+    func indexedForBrowsing() async throws -> Self {
+        guard comics.count >= CatalogDatabase.threshold,
+              comics.contains(where: { $0.database == nil }) else { return self }
+        do {
+            let database = try CatalogDatabase()
+            var result = self
+            result.comics = try comics.map { comic in
+                try Task.checkCancellation()
+                return try comic.indexed(in: database)
+            }
+            try database.finish()
+            return result
+        } catch CatalogDatabase.Failure.storage {
+            return self
+        }
+    }
 
     func merging(_ batch: RemoteCatalog) -> RemoteCatalog {
         var mergedComics = comics
@@ -184,7 +315,7 @@ struct CatalogSearchIndex: Sendable {
                 guard titleMatches || seriesMatches else { continue }
                 score = titleMatches ? titleScore : 20
             case .browse:
-                let extraMatches = !titleMatches && !seriesMatches && (
+                let extraMatches = !titleMatches && !seriesMatches && comic.hasSearchDetails && (
                     comic.description?.range(of: query, options: .caseInsensitive) != nil
                         || comic.metadata.values.contains { $0.range(of: query, options: .caseInsensitive) != nil })
                 guard titleMatches || seriesMatches || extraMatches else { continue }

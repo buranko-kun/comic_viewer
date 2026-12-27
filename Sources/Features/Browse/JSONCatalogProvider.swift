@@ -6,6 +6,39 @@ import Foundation
 /// `cover`/`mirrors`/`catalogs` URLs may be relative to the manifest URL.
 enum JSONCatalogProvider {
     static func parse(_ data: Data, sourceURL: URL) throws -> RemoteCatalog {
+        if data.startIndex == 0, data.count >= CatalogDatabase.threshold * 2,
+           let framing = try? CatalogJSONFraming(data: data), framing.count >= CatalogDatabase.threshold {
+            do {
+                let database = try CatalogDatabase()
+                var seen = Set<String>()
+                var comics = [RemoteComic]()
+                comics.reserveCapacity(framing.count)
+                var name = ""
+                var children = [RemoteCatalog.ChildCatalog]()
+                for start in stride(from: 0, to: framing.count, by: 512) {
+                    try Task.checkCancellation()
+                    try autoreleasepool {
+                        let range = start..<min(start + 512, framing.count)
+                        let batch = try parseBatch(framing.batch(range, from: data), sourceURL: sourceURL,
+                                                   offset: start, seenIDs: &seen)
+                        name = batch.name
+                        children = batch.childCatalogs
+                        for comic in batch.comics { comics.append(try comic.indexed(in: database)) }
+                    }
+                }
+                try database.finish()
+                return RemoteCatalog(name: name, sourceURL: sourceURL, comics: comics, childCatalogs: children)
+            } catch CatalogDatabase.Failure.storage {
+                // Temporary storage unavailable. Keep the original in-memory path usable.
+            }
+        }
+        try Task.checkCancellation()
+        var seen = Set<String>()
+        return try parseBatch(data, sourceURL: sourceURL, offset: 0, seenIDs: &seen)
+    }
+
+    private static func parseBatch(_ data: Data, sourceURL: URL, offset: Int,
+                                   seenIDs: inout Set<String>) throws -> RemoteCatalog {
         let root = try JSONDecoder().decode(Manifest.self, from: data)
         let sourceName = nonEmpty(root.name) ?? sourceURL.host ?? "Catalog"
         let src = sourceURL.absoluteString + "#"
@@ -24,8 +57,9 @@ enum JSONCatalogProvider {
         // Derive a stable identity per comic. Manifests often omit `id` and can carry entries
         // with identical titles (e.g. two "52 Vol. 1 – 4" editions); those would collide into
         // one ID and leave a blank cell in the grid, so collisions are disambiguated by index.
-        var seenIDs = Set<String>()
-        let comics: [RemoteComic] = (root.comics ?? []).enumerated().map { index, c in
+
+        let comics: [RemoteComic] = (root.comics ?? []).enumerated().map { localIndex, c in
+            let index = offset + localIndex
             let mirrorStrings = (c.mirrors ?? []) + [c.url, c.download].compactMap { $0 }
             let mirrors = mirrorStrings.compactMap { URL(string: $0, relativeTo: sourceURL)?.absoluteURL }
             let base = nonEmpty(c.id) ?? nonEmpty(c.title) ?? mirrors.first?.absoluteString ?? "comic"

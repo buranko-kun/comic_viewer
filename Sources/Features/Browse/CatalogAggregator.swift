@@ -238,6 +238,10 @@ final class CatalogAggregator {
                 while true {
                     guard !Task.isCancelled, self.generations[key] == generation else { return }
                     if result.continuationURL == nil, result.lastSyncedAt == nil { result.lastSyncedAt = Date().timeIntervalSince1970 }
+                    if result.continuationURL == nil {
+                        result = try await result.indexedForBrowsing()
+                        guard !Task.isCancelled, self.generations[key] == generation else { return }
+                    }
                     self.setCatalog(result, for: key)
                     self.previewSources.remove(key)
                     self.failures[key] = nil
@@ -348,16 +352,17 @@ actor CatalogSnapshotCache {
         "plugin:" + plugin.id + ":" + (plugin.scriptHash ?? plugin.version) + ":" + CentralStore.sha256(settings)
     }
     private func file(_ key: String) -> URL { directory.appendingPathComponent(CentralStore.sha256(key) + ".json") }
-    func load(key: String, allowStale: Bool = false) -> RemoteCatalog? {
+    func load(key: String, allowStale: Bool = false) async -> RemoteCatalog? {
         let url = file(key)
         guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size <= 20_000_000,
               let data = try? Data(contentsOf: url), let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
               allowStale || Date().timeIntervalSince(snapshot.saved) < 7 * 24 * 3600 else { return nil }
         var catalog = snapshot.catalog
         if catalog.lastSyncedAt == nil { catalog.lastSyncedAt = snapshot.saved.timeIntervalSince1970 }
-        return catalog
+        return try? await catalog.indexedForBrowsing()
     }
     func save(_ catalog: RemoteCatalog, key: String) {
+        if catalog.sourceURL.isFileURL, catalog.comics.first?.database != nil { return }
         // Large local manifests already persist on disk. Avoid encoding another potentially
         // larger copy just to discard it at the snapshot limit. Keep recovery for small files.
         if catalog.sourceURL.isFileURL,
