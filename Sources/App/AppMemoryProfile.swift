@@ -121,8 +121,7 @@ actor MemoryTraceFile {
         }
     }
 
-    func append(_ state: ReaderState, pageBytes: Int) async throws {
-        let remote = await RemotePageCache.shared.estimatedMemoryBytes
+    func append(_ state: ReaderState, pageBytes: Int, remote: Int = 0) async throws {
         let localCovers = await ThumbnailCache.shared.estimatedMemoryBytes
         let coverCount = await ThumbnailCache.shared.imageCount
         let remoteCovers = await RemoteImageCache.shared.estimatedMemoryBytes
@@ -177,8 +176,9 @@ final class MemoryRecorder {
                 for _ in 0..<900 {
                     let state = MemoryTraceFile.ReaderState(model: model, section: router.route, catalogs: catalogs)
                     let bytes = await model.decodedCacheBytes
+                    let remote = await model.remoteCacheBytes
                     if state.generation == model.openGeneration, state.section == router.route {
-                        try await file.append(state, pageBytes: bytes)
+                        try await file.append(state, pageBytes: bytes, remote: remote)
                     }
                     if Task.isCancelled { break }
                     do { try await Task.sleep(for: .seconds(2)) } catch { break }

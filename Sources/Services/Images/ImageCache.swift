@@ -4,6 +4,7 @@ import Foundation
 /// instant and decoding never blocks the main thread. Keyed by URL (single display
 /// size per session). Small capacity keeps memory bounded.
 actor ImageCache {
+    nonisolated let remotePages = RemotePageCache()
     private nonisolated let store = ResidentStore<URL, DisplayImage>()
 
     /// Read-only fast path for recycled continuous page hosts. No I/O or additional ownership.
@@ -261,7 +262,23 @@ struct RemotePageStore {
 /// memory only (nothing is written to disk, matching the "streamed, not stored" intent). Small LRU;
 /// duplicate in-flight requests for the same page are coalesced.
 actor RemotePageCache {
-    static let shared = RemotePageCache()
+    private var closed = false
+    private let fetch: @Sendable (PluginResourceRequest) async throws -> Data
+
+    init(fetch: @escaping @Sendable (PluginResourceRequest) async throws -> Data = {
+        try await PluginResourceTransport.data(for: $0)
+    }) {
+        self.fetch = fetch
+    }
+
+    /// A cache belongs to exactly one reader generation. A new book gets a fresh one.
+    func close() async {
+        closed = true
+        pages = RemotePageStore(maxBytes: pages.maxBytes)
+        for task in inFlight.values { task.cancel() }
+        inFlight.removeAll()
+        await prefetchScheduler.cancel()
+    }
 
     var estimatedMemoryBytes: Int { pages.bytes }
     private var pages = RemotePageStore(maxBytes: 128 * 1024 * 1024)
@@ -286,6 +303,7 @@ actor RemotePageCache {
     }
 
     private func load(_ request: PluginResourceRequest, maxPixel: Int, speculative: Bool) async -> DisplayImage? {
+        guard !closed, !Task.isCancelled else { return nil }
         let key = request.cacheKey(maxPixel: maxPixel)
         if !speculative { pages.demand(key) }
         if let hit = pages.image(for: key) {
@@ -294,15 +312,18 @@ actor RemotePageCache {
         }
         if let running = inFlight[key] {
             ReaderPerformance.event("remote_page_cache coalesced")
-            return await running.value
+            let result = await running.value
+            return closed ? nil : result
         }
         ReaderPerformance.event("remote_page_cache miss")
         let startedAt = ReaderPerformance.now()
+        let fetch = self.fetch
         let task = Task<DisplayImage?, Never>.detached(priority: speculative ? .utility : .userInitiated) {
             for attempt in 0..<Self.maxAttempts {
                 if Task.isCancelled { return nil }
                 do {
-                    let data = try await PluginResourceTransport.data(for: request)
+                    let data = try await fetch(request)
+                    try Task.checkCancellation()
                     if let image = autoreleasepool(invoking: { ImageLoader.decodeDisplay(data: data, maxPixel: maxPixel) }) { return image }
                 } catch let error as PluginResourceError {
                     if !error.retryable { return nil }
@@ -322,11 +343,13 @@ actor RemotePageCache {
             milliseconds: ReaderPerformance.milliseconds(since: startedAt)
         )
         inFlight[key] = nil
+        guard !closed else { return nil }
         if let img { pages.insert(key, img) }
         return img
     }
 
     func prefetch(_ urls: [URL], maxPixel: Int) async {
+        guard !closed, !Task.isCancelled else { return }
         let targets = urls.prefix(pages.prefetchLimit).filter {
             let key = PluginResourceRegistry.shared.request(for: $0).cacheKey(maxPixel: maxPixel)
             return !pages.contains(key) && inFlight[key] == nil

@@ -52,6 +52,13 @@ final class ReaderSession {
             return await (active.decodeCount, active.firstDecodeMS)
         }
     }
+    private func replacePageCache() {
+        let previous = cache.remotePages
+        cache = Self.makeCache()
+        if source.isRemote { Task { await previous.close() } }
+    }
+
+    var remoteCacheBytes: Int { get async { await cache.remotePages.estimatedMemoryBytes } }
     var decodedCacheBytes: Int { get async { await cache.estimatedMemoryBytes } }
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
@@ -83,7 +90,7 @@ final class ReaderSession {
     func prepareForOpen(name: String, remote: Bool) -> Int {
         loadTask?.cancel()
         loadTask = nil
-        cache = Self.makeCache()
+        replacePageCache()
         stateStore.cancel()
 
         current = nil
@@ -453,7 +460,7 @@ final class ReaderSession {
         current = nil
         loadTask?.cancel()
         loadTask = nil
-        cache = Self.makeCache()
+        replacePageCache()
         stateStore.close()
         navigation = ReaderNavigation()
         source = .local(streamer: nil)

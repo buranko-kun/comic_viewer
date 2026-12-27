@@ -27,7 +27,7 @@ enum ReaderPageSource: Sendable {
     ) async -> DisplayImage? {
         switch self {
         case .remote:
-            return await RemotePageCache.shared.image(for: primary, maxPixel: maxPixel)
+            return await cache.remotePages.image(for: primary, maxPixel: maxPixel)
 
         case .offline(let pages):
             guard let local = pages[primary] else { return nil }
@@ -50,7 +50,7 @@ enum ReaderPageSource: Sendable {
     ) async {
         switch self {
         case .remote:
-            await RemotePageCache.shared.prefetch(urls, maxPixel: maxPixel)
+            await cache.remotePages.prefetch(urls, maxPixel: maxPixel)
 
         case .offline(let pages):
             await cache.prefetch(urls.compactMap { pages[$0] }, maxPixel: maxPixel)
@@ -70,12 +70,6 @@ enum ReaderPageSource: Sendable {
                     }
                 }
             }
-        }
-    }
-
-    func cancelPrefetch() async {
-        if isRemote {
-            await RemotePageCache.shared.cancelPrefetch()
         }
     }
 

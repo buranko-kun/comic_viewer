@@ -31,6 +31,7 @@ final class AppModel {
     var isLocalSource: Bool { reader.isLocalSource }
     var index: Int { reader.index }
     var decodeStats: (count: Int, firstMS: Double?) { get async { await reader.decodeStats } }
+    var remoteCacheBytes: Int { get async { await reader.remoteCacheBytes } }
     var decodedCacheBytes: Int { get async { await reader.decodedCacheBytes } }
     var current: DisplayImage? { reader.current }
     var renderTick: Int { reader.renderTick }

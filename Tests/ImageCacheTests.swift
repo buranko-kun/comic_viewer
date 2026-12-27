@@ -26,6 +26,26 @@ final class ImageCacheTests: XCTestCase {
         }
     }
 
+    func testClosedRemoteCacheReleasesPagesAndRejectsLaterRequests() async throws {
+        let file = try makeImage(named: "remote-session", width: 128, height: 192)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let data = try Data(contentsOf: file)
+        let page = URL(string: "https://fixture.invalid/1.jpg")!
+        let cache = RemotePageCache { _ in data }
+        let first = await cache.image(for: page, maxPixel: 192)
+        XCTAssertNotNil(first)
+        let bytes = await cache.estimatedMemoryBytes
+        XCTAssertGreaterThan(bytes, 0)
+        await cache.close()
+        let after = await cache.estimatedMemoryBytes
+        XCTAssertEqual(after, 0)
+        let stale = await cache.image(for: page, maxPixel: 192)
+        XCTAssertNil(stale)
+        let next = RemotePageCache { _ in data }
+        let reopened = await next.image(for: page, maxPixel: 192)
+        XCTAssertNotNil(reopened)
+    }
+
     func testRemoteBudgetProtectsDemandAndLimitsPrefetch() throws {
         let file = try makeImage(named: "remote", width: 128, height: 192)
         defer { try? FileManager.default.removeItem(at: file) }
