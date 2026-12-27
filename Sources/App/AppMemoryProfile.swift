@@ -82,7 +82,7 @@ enum AppMemoryProfile {
 actor MemoryTraceFile {
     static let header = "elapsed_s,section,generation,opening,loading,page,page_count,width_px,height_px,footprint_mib,resident_mib,heap_mib,local_pages_mib,remote_pages_mib,local_covers_mib,remote_covers_mib,local_cover_count,archive_sessions,archive_entries,current_bitmap_mib"
     private let handle: FileHandle
-    let url: URL
+    nonisolated let url: URL
     private let start = ProcessInfo.processInfo.systemUptime
 
     init(directory: URL) throws {
