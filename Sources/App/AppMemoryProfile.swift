@@ -1,6 +1,8 @@
-#if DEBUG
 import AppKit
 import Darwin
+import Observation
+
+#if DEBUG
 
 /// Runs in the actual application process without XCTest or a capture bitmap.
 @MainActor
@@ -74,3 +76,109 @@ enum AppMemoryProfile {
     }
 }
 #endif
+
+
+/// A bounded, opt-in trace. Only numeric measurements and fixed route names enter the file.
+actor MemoryTraceFile {
+    static let header = "elapsed_s,section,generation,opening,loading,page,page_count,width_px,height_px,footprint_mib,resident_mib,heap_mib,local_pages_mib,remote_pages_mib,local_covers_mib,remote_covers_mib,local_cover_count,archive_sessions,archive_entries,current_bitmap_mib"
+    private let handle: FileHandle
+    let url: URL
+    private let start = ProcessInfo.processInfo.systemUptime
+
+    init(directory: URL) throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        url = directory.appendingPathComponent("ComicViewer-memory-" + UUID().uuidString + ".csv")
+        try Data((Self.header + "\n").utf8).write(to: url, options: .withoutOverwriting)
+        handle = try FileHandle(forWritingTo: url)
+        try handle.seekToEnd()
+    }
+
+    func close() throws { try handle.close() }
+
+    struct ReaderState: Sendable {
+        let section: AppRouter.Route
+        let generation, opening, loading, page, count, width, height, bitmap: Int
+
+        @MainActor init(model: AppModel, section: AppRouter.Route) {
+            self.section = section
+            generation = model.openGeneration
+            opening = model.isOpening ? 1 : 0
+            loading = model.isLoadingPage ? 1 : 0
+            count = model.items.count
+            page = count == 0 ? 0 : model.index + 1
+            let image = model.current?.cgImage
+            width = image?.width ?? 0
+            height = image?.height ?? 0
+            bitmap = (image?.bytesPerRow ?? 0) * height
+        }
+    }
+
+    func append(_ state: ReaderState, pageBytes: Int) async throws {
+        let remote = await RemotePageCache.shared.estimatedMemoryBytes
+        let localCovers = await ThumbnailCache.shared.estimatedMemoryBytes
+        let coverCount = await ThumbnailCache.shared.imageCount
+        let remoteCovers = await RemoteImageCache.shared.estimatedMemoryBytes
+        let archives = await ArchiveSessionManager.shared.memoryStats
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
+        let status = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
+            }
+        }
+        var heap = malloc_statistics_t()
+        malloc_zone_statistics(nil, &heap)
+        func decimal(_ value: Double) -> String {
+            String(format: "%.2f", locale: Locale(identifier: "en_US_POSIX"), value)
+        }
+        func mib(_ bytes: Int) -> String { decimal(Double(bytes) / 1_048_576) }
+        var fields = [decimal(ProcessInfo.processInfo.systemUptime - start), state.section.rawValue]
+        fields += [state.generation, state.opening, state.loading, state.page, state.count, state.width, state.height].map(String.init)
+        fields += [status == KERN_SUCCESS ? mib(Int(info.phys_footprint)) : "",
+                   status == KERN_SUCCESS ? mib(Int(info.resident_size)) : "", mib(Int(heap.size_in_use))]
+        fields += [pageBytes, remote, localCovers, remoteCovers].map(mib)
+        fields += [String(coverCount), String(archives.sessions), String(archives.entries), mib(state.bitmap)]
+        try handle.write(contentsOf: Data((fields.joined(separator: ",") + "\n").utf8))
+    }
+}
+
+@MainActor @Observable
+final class MemoryRecorder {
+    static let shared = MemoryRecorder()
+    private(set) var recording = false
+    private(set) var lastReport: URL?
+    @ObservationIgnored private var loop: Task<Void, Never>?
+
+    func start(model: AppModel, router: AppRouter) {
+        guard loop == nil else { return }
+        recording = true
+        loop = Task {
+            defer { recording = false; loop = nil }
+            do {
+                let directory = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent("Library/Logs/ComicViewer", isDirectory: true)
+                let file = try MemoryTraceFile(directory: directory)
+                lastReport = file.url
+                // At most 900 rows (roughly 30 minutes). Write each row as we go.
+                for _ in 0..<900 {
+                    let state = MemoryTraceFile.ReaderState(model: model, section: router.route)
+                    let bytes = await model.decodedCacheBytes
+                    if state.generation == model.openGeneration, state.section == router.route {
+                        try await file.append(state, pageBytes: bytes)
+                    }
+                    if Task.isCancelled { break }
+                    do { try await Task.sleep(for: .seconds(2)) } catch { break }
+                }
+                try await file.close()
+                if Task.isCancelled { reveal() }
+            } catch {
+                NSAlert(error: error).runModal()
+            }
+        }
+    }
+
+    func stop() { loop?.cancel() }
+    func reveal() {
+        if let lastReport { NSWorkspace.shared.activateFileViewerSelecting([lastReport]) }
+    }
+}

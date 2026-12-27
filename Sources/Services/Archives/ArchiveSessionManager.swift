@@ -48,6 +48,9 @@ actor ArchiveSessionManager {
     private var order: [String] = []
     private var currentKey: String?
     private var registrationTokens: [String: Int] = [:]
+    var memoryStats: (sessions: Int, entries: Int) {
+        (sessions.count, sessions.values.reduce(0) { $0 + $1.items.count })
+    }
     private let maxCachedSessions = 4
 
     /// Return an existing session and mark it as recently used.

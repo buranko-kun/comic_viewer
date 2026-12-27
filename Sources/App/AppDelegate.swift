@@ -20,6 +20,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 Task { @MainActor in await SourcePluginTest.runIfRequested() }
                 return
             }
+            if ProcessInfo.processInfo.arguments.contains("--memory-log") {
+                let app = AppDependencies.shared
+                MemoryRecorder.shared.start(model: app.model, router: app.router)
+            }
             ComicServer.shared.startIfEnabled()   // resume Wi-Fi sharing if left on
             Task.detached(priority: .utility) { TemporaryWorkStore.shared.removeAbandoned() }
             NotionTracker.shared.start()

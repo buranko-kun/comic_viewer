@@ -6,6 +6,26 @@ import SwiftUI
 @testable import ComicViewer
 
 final class ImageCacheTests: XCTestCase {
+    @MainActor
+    func testMemoryTraceWritesBoundedNumericFieldsWithoutPaths() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let trace = try MemoryTraceFile(directory: folder)
+        let state = MemoryTraceFile.ReaderState(model: AppModel(), section: .library)
+        try await trace.append(state, pageBytes: 1_572_864)
+        try await trace.close()
+        let lines = try String(contentsOf: trace.url, encoding: .utf8).split(separator: "\n")
+        XCTAssertEqual(lines.count, 2)
+        let row = try XCTUnwrap(lines.last).split(separator: ",", omittingEmptySubsequences: false)
+        XCTAssertEqual(row.count, MemoryTraceFile.header.split(separator: ",").count)
+        XCTAssertEqual(row[1], "library")
+        XCTAssertEqual(row[12], "1.50")
+        XCTAssertGreaterThan(try XCTUnwrap(Double(row[9])), 0)
+        for (index, value) in row.enumerated() where index != 1 {
+            XCTAssertNotNil(Double(value))
+        }
+    }
+
     func testRemoteBudgetProtectsDemandAndLimitsPrefetch() throws {
         let file = try makeImage(named: "remote", width: 128, height: 192)
         defer { try? FileManager.default.removeItem(at: file) }

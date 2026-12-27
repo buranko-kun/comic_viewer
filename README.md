@@ -95,6 +95,24 @@ library scans. Standard 200 × 300 point cards request 400 × 600 pixel covers o
 new disk thumbnails use JPEG quality 0.78. Original comic images are unchanged. Decoded cover caches
 have separate 96 MiB local and 64 MiB remote budgets; these are cache limits, not total app memory.
 
+## Recording memory on macOS
+
+Choose **Help → Start Memory Recording** in a Debug or Release build. To include
+launch, quit the app first and run `open ~/Applications/ComicViewer.app --args --memory-log`.
+Leave the library idle for 30 seconds, read the large comic, return to the library
+for 30 seconds, then repeat with a smaller book. Choose **Help → Stop Memory
+Recording and Show File** to reveal the CSV in Finder.
+
+Recording is off by default. Samples are written locally every two seconds for
+up to 900 samples in `~/Library/Logs/ComicViewer/`. Files remain until you delete
+them. They include section names, page numbers, dimensions and counts, without
+comic names, paths, URLs or credentials. Nothing is uploaded.
+
+Compare changes in `footprint_mib` with the heap and individual cache columns.
+These measurements overlap. The current bitmap may also be in the page cache.
+Archive entries count indexed pages, not bytes of extracted files. Short spikes
+between samples and individual owners of graphics allocations require Instruments.
+
 ## Build
 
 The Xcode project is generated with [XcodeGen](https://github.com/yonasstephen/xcodegen) from

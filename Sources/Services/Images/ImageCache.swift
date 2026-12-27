@@ -263,6 +263,7 @@ struct RemotePageStore {
 actor RemotePageCache {
     static let shared = RemotePageCache()
 
+    var estimatedMemoryBytes: Int { pages.bytes }
     private var pages = RemotePageStore(maxBytes: 128 * 1024 * 1024)
     private var inFlight: [String: Task<DisplayImage?, Never>] = [:]
     private lazy var prefetchScheduler = RemotePrefetchScheduler { [weak self] url, maxPixel in

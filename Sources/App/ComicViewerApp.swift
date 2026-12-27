@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 @main
 struct ComicViewerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var memoryLog = MemoryRecorder.shared
     @State private var dependencies = AppDependencies.shared
     @FocusedValue(\.sectionRefresh) private var sectionRefresh
 
@@ -57,6 +58,13 @@ struct ComicViewerApp: App {
                     .keyboardShortcut("k", modifiers: .command)
             }
             CommandGroup(replacing: .help) {
+                Button(memoryLog.recording ? "Stop Memory Recording and Show File" : "Start Memory Recording") {
+                    if memoryLog.recording { memoryLog.stop() }
+                    else { memoryLog.start(model: model, router: router) }
+                }
+                Button("Show Memory Recording in Finder") { memoryLog.reveal() }
+                    .disabled(memoryLog.lastReport == nil)
+                Divider()
                 Button("Keyboard Shortcuts") { router.showShortcuts.toggle() }
                     .keyboardShortcut("/", modifiers: .command)
             }
