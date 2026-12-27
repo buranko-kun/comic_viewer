@@ -140,6 +140,11 @@ private struct ThumbCell: View {
             }
         }
         .buttonStyle(.plain)
-        .task(id: entry.url) { cg = await cache.thumbnail(for: entry.url, maxPixel: 500) }
+        .task(id: entry.url) {
+            cg = cache.preview(entry.url, pixels: 500)
+            let result = await cache.thumbnail(for: entry.url, maxPixel: 500)
+            guard !Task.isCancelled else { return }
+            cg = result
+        }
     }
 }

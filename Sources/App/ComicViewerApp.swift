@@ -60,7 +60,7 @@ struct ComicViewerApp: App {
             CommandGroup(replacing: .help) {
                 Button(memoryLog.recording ? "Stop Memory Recording and Show File" : "Start Memory Recording") {
                     if memoryLog.recording { memoryLog.stop() }
-                    else { memoryLog.start(model: model, router: router) }
+                    else { memoryLog.start(model: model, router: router, catalogs: dependencies.catalogs) }
                 }
                 Button("Show Memory Recording in Finder") { memoryLog.reveal() }
                     .disabled(memoryLog.lastReport == nil)

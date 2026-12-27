@@ -25,10 +25,22 @@ actor ArchiveStreamer {
     private var backgroundGeneration = 0
 
     private let backgroundBatchSize = 16
+    let demandOnly: Bool
+    private var stopped = false
+    private var extractedOnDemand = 0
+    private var backgroundProcessed = 0
+    var activity: (busy: Bool, requested: Int, background: Int) {
+        (backgroundTask != nil || interactiveTask != nil, extractedOnDemand, backgroundProcessed)
+    }
+
+    static func needsDemandLoading(bytes: Int, pages: Int) -> Bool {
+        bytes >= 512 * 1024 * 1024 || pages >= 500
+    }
 
     init(archive: URL, dir: URL, pages: [(url: URL, entry: String)],
          checked: ArchiveExtractor.CheckedListing? = nil) {
         self.checked = checked
+        self.demandOnly = Self.needsDemandLoading(bytes: ArchiveExtractor.fileSize(archive), pages: pages.count)
         self.archive = archive
         self.dir = dir
         self.entryForURL = Dictionary(
@@ -48,7 +60,7 @@ actor ArchiveStreamer {
         guard let entry = entryForURL[url], ArchiveExtractor.containedURL(entry, under: dir) == url.standardizedFileURL.resolvingSymlinksInPath() else { return false }
 
         while true {
-            guard !Task.isCancelled else { return false }
+            guard !stopped, !Task.isCancelled else { return false }
             if ArchiveExtractor.containedURL(entry, under: dir, requireFile: true) != nil && ArchiveExtractor.fileSize(url) > 0 {
                 return true
             }
@@ -85,6 +97,7 @@ actor ArchiveStreamer {
             interactiveEntry = entry
             interactiveTask = task
             let ok = await task.value
+            if ok { extractedOnDemand += 1 }
             if generation == interactiveGeneration {
                 interactiveTask = nil
                 interactiveEntry = nil
@@ -104,7 +117,12 @@ actor ArchiveStreamer {
     /// Start filling the temp dir with the archive's remaining pages in small, restartable batches.
     /// Idempotent while a background worker is already active.
     func startBackgroundFill() {
-        guard backgroundTask == nil, backgroundIndex < backgroundEntries.count else { return }
+        guard !demandOnly else { return }
+        beginFill()
+    }
+
+    private func beginFill() {
+        guard !stopped, interactiveTask == nil, backgroundTask == nil, backgroundIndex < backgroundEntries.count else { return }
 
         backgroundGeneration += 1
         let generation = backgroundGeneration
@@ -116,29 +134,38 @@ actor ArchiveStreamer {
     /// Wait until the current background batch sequence has completed.
     /// The library uses this when it needs a complete page set, such as chapter resolution.
     func finishBackgroundFill() async {
-        guard let backgroundTask else { return }
-        await backgroundTask.value
+        // A page jump can interrupt a batch. Resume until all batches have
+        // finished before the chapter resolver scans the directory.
+        while !stopped && !Task.isCancelled {
+            if let task = interactiveTask {
+                _ = await task.value
+                await Task.yield()
+            } else if let task = backgroundTask {
+                await task.value
+                await Task.yield()
+            } else if backgroundIndex < backgroundEntries.count {
+                beginFill()
+            } else { return }
+        }
     }
 
     private func runBackgroundFill(generation: Int) async {
         while backgroundIndex < backgroundEntries.count {
-            guard !Task.isCancelled else { return }
+            guard !stopped, !Task.isCancelled else { break }
 
             let end = min(
                 backgroundIndex + backgroundBatchSize,
                 backgroundEntries.count
             )
             let batch = Array(backgroundEntries[backgroundIndex..<end])
-            backgroundIndex = end
 
             let ok = await Task.detached(priority: .utility) { [archive, dir, checked] in
-                ArchiveExtractor.extractEntries(
-                    archive,
-                    batch,
-                    into: dir,
-                    checked: checked
-                )
+                autoreleasepool {
+                    ArchiveExtractor.extractEntries(archive, batch, into: dir, checked: checked)
+                }
             }.value
+            backgroundIndex = end
+            backgroundProcessed += batch.count
 
             ReaderPerformance.event(
                 "archive_stream background_batch=\(batch.count) ok=\(ok)"
@@ -156,6 +183,7 @@ actor ArchiveStreamer {
     /// Session eviction calls this before deleting the backing directory so no detached task can
     /// continue writing into a temp directory that no longer belongs to a live session.
     func cancel() async {
+        stopped = true
         let background = backgroundTask
         let interactive = interactiveTask
 

@@ -14,6 +14,8 @@ final class CatalogSourceStore {
 
     private static var fileURL: URL { CentralStore.baseDir.appendingPathComponent("catalogs.json") }
 
+    init(sources: [CatalogSource]) { self.sources = sources }
+
     init() {
         if let data = try? Data(contentsOf: Self.fileURL),
            let saved = try? JSONDecoder().decode([CatalogSource].self, from: data) {

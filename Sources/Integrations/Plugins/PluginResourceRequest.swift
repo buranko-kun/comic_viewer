@@ -45,6 +45,7 @@ final class PluginResourceRegistry: @unchecked Sendable {
     static let shared = PluginResourceRegistry()
     private let lock = NSLock()
     private var resources: [URL: PluginResourceRequest] = [:]
+    var registeredCount: Int { lock.lock(); defer { lock.unlock() }; return resources.count }
     private var epoch = UUID().uuidString
     private var revisions: [String: String] = [:]
     func revision(for pluginID: String?) -> String {

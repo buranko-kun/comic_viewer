@@ -22,6 +22,7 @@ final class SourcePluginRuntimeTests: XCTestCase {
                 XCTAssertEqual(target, next)
                 XCTAssertEqual(aggregator.catalog(forSourceKey: "fixture")?.comics.count, 1)
                 XCTAssertTrue(aggregator.isLoadingSource("fixture"))
+                XCTAssertFalse(aggregator.releaseIdleCatalogs())
                 if fails { throw SourcePluginFixtureRunner.Failure("Later page unavailable") }
                 return second
             }) { first }.value

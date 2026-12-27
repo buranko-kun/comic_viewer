@@ -528,6 +528,31 @@ final class ArchiveTests: XCTestCase {
 
     // MARK: - ArchiveStreamer (on-demand page extraction)
 
+    func testLargeStreamStaysSparseUntilFullListingRequired() async throws {
+        XCTAssertTrue(ArchiveStreamer.needsDemandLoading(bytes: 512 * 1024 * 1024, pages: 12))
+        XCTAssertFalse(ArchiveStreamer.needsDemandLoading(bytes: 1024, pages: 499))
+        let src = tmp.appendingPathComponent("many")
+        let names = (0..<500).map { String(format: "%04d.jpg", $0) }
+        _ = try writePages(src, names: names)
+        let archive = tmp.appendingPathComponent("large.cbz")
+        makeArchive(from: src, out: archive, type: "zip")
+        let dir = tmp.appendingPathComponent("sparse")
+        let pages = names.map { (url: dir.appendingPathComponent($0), entry: $0) }
+        let stream = ArchiveStreamer(archive: archive, dir: dir, pages: pages,
+                                     checked: ArchiveExtractor.CheckedListing(archive))
+        await stream.startBackgroundFill()
+        let ready = await stream.ensure(pages[317].url)
+        XCTAssertTrue(ready)
+        let activity = await stream.activity
+        XCTAssertFalse(activity.busy)
+        XCTAssertEqual(activity.background, 0)
+        XCTAssertEqual(activity.requested, 1)
+        XCTAssertEqual(FileScanner.scanRecursive(dir).count, 1)
+        await stream.finishBackgroundFill()
+        XCTAssertEqual(FileScanner.scanRecursive(dir).count, names.count)
+        await stream.cancel()
+    }
+
     func testStreamerEnsureExtractsPageOnDemand() async throws {
         let src = tmp.appendingPathComponent("src")
         let original = try writePages(src, names: ["001.jpg", "002.jpg"])

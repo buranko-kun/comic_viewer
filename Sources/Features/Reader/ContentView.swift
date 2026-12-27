@@ -62,9 +62,7 @@ struct ContentView: View {
             .onChange(of: model.transientMessage) { _, message in
                 handleTransientMessage(message)
             }
-            .task(id: model.chapterEntries.map(\.url)) {
-                await thumbCache.preload(model.chapterEntries.map(\.url), maxPixel: 500)
-            }
+            // ChapterGridOverlay requests its six visible thumbnails on demand.
     }
 
     private var readerEvents: some View {

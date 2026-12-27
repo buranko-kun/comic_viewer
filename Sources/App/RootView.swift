@@ -28,6 +28,7 @@ private struct ComicWindowTitle: NSViewRepresentable {
 
 /// Switches between the Library grid and the Reader.
 struct RootView: View {
+    @Environment(CatalogAggregator.self) private var catalogs
     @Environment(AppModel.self) private var model
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
@@ -105,6 +106,21 @@ struct RootView: View {
             case .reader: router.refreshReader()
             default: break // Online screens refresh their current level themselves.
             }
+        }
+        .task(id: router.route == .browse || router.route == .onlineSearch) {
+            guard router.route != .browse, router.route != .onlineSearch else { return }
+            // A quick round trip to the reader keeps the warm catalog.
+            repeat {
+                do { try await Task.sleep(for: .seconds(10)) } catch { return }
+                guard !Task.isCancelled, router.route != .browse, router.route != .onlineSearch else { return }
+            } while !catalogs.releaseIdleCatalogs()
+            BrowseState.shared.searchResults = nil
+            BrowseState.shared.resultsToken = ""
+            OnlineSearchState.shared.results = []
+            OnlineSearchState.shared.resultsToken = ""
+            await CatalogSearchCache.shared.releaseIndexes()
+            guard !Task.isCancelled else { return }
+            await RemoteImageCache.shared.trim(to: 16 * 1024 * 1024)
         }
         .background(ComicWindowTitle(title: router.route == .reader ? model.comicTitle : nil))
         .onAppear {

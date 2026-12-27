@@ -220,6 +220,7 @@ actor CatalogSearchCache {
     private let capacity: Int
     private(set) var buildCount = 0
     var cachedCatalogCount: Int { indexes.count }
+    func releaseIndexes() { indexes.removeAll(); order.removeAll() }
 
     init(capacity: Int = 3) { self.capacity = max(1, capacity) }
 

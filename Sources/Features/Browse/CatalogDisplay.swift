@@ -30,6 +30,20 @@ struct DisplayResult {
         return cached
     }
 
+    /// The shuffled grid only needs the rail. Sort offsets instead of retaining
+    /// a second full array of RemoteComic values for an invisible sorted grid.
+    static func shuffleLetters(base: [RemoteComic], sort: SortMode) async -> [AZLetter] {
+        guard sort == .title, !Task.isCancelled else { return [] }
+        let work = Task.detached(priority: .utility) {
+            let indices = base.indices.sorted {
+                base[$0].title.localizedStandardCompare(base[$1].title) == .orderedAscending
+            }
+            guard !Task.isCancelled else { return [AZLetter]() }
+            return AZLetter.index(indices, id: { base[$0].id }, title: { base[$0].title })
+        }
+        return await withTaskCancellationHandler { await work.value } onCancel: { work.cancel() }
+    }
+
     /// Populate the same cache used by letter jumps without delaying the random landing grid.
     func prepare(base: [RemoteComic], sort: SortMode, token: String) async -> DisplayResult {
         let k = "\(token)|\(sort.rawValue)|\(base.count)"

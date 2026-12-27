@@ -48,8 +48,20 @@ actor ArchiveSessionManager {
     private var order: [String] = []
     private var currentKey: String?
     private var registrationTokens: [String: Int] = [:]
-    var memoryStats: (sessions: Int, entries: Int) {
-        (sessions.count, sessions.values.reduce(0) { $0 + $1.items.count })
+    var memoryStats: (sessions: Int, entries: Int, demandOnly: Int, busy: Int, requested: Int, background: Int) {
+        get async {
+            let snapshot = Array(sessions.values)
+            var demand = 0, busy = 0, requested = 0, background = 0
+            for session in snapshot {
+                guard let stream = session.streamer else { continue }
+                if stream.demandOnly { demand += 1 }
+                let stats = await stream.activity
+                if stats.busy { busy += 1 }
+                requested += stats.requested
+                background += stats.background
+            }
+            return (snapshot.count, snapshot.reduce(0) { $0 + $1.items.count }, demand, busy, requested, background)
+        }
     }
     private let maxCachedSessions = 4
 
@@ -175,6 +187,7 @@ actor ArchiveSessionManager {
         if let existing = await session(for: archive) {
             if let streamer = existing.streamer {
                 await streamer.finishBackgroundFill()
+                guard !Task.isCancelled, sessions[CentralStore.key(for: archive)]?.dir == existing.dir else { return nil }
                 let items = Self.scanImages(in: existing.dir)
                 guard !items.isEmpty else { return existing }
 

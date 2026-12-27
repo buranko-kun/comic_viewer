@@ -101,7 +101,11 @@ actor RemoteImageCache {
         estimatedMemoryBytes += cost
         store[url] = cg
         touch(url)
-        while order.count > capacity || estimatedMemoryBytes > maxBytes {
+        trim(to: maxBytes)
+    }
+
+    func trim(to bytes: Int) {
+        while !order.isEmpty && (order.count > capacity || estimatedMemoryBytes > max(0, bytes)) {
             let victim = order.removeFirst()
             store[victim] = nil
             estimatedMemoryBytes -= costs.removeValue(forKey: victim) ?? 0

@@ -22,7 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             if ProcessInfo.processInfo.arguments.contains("--memory-log") {
                 let app = AppDependencies.shared
-                MemoryRecorder.shared.start(model: app.model, router: app.router)
+                MemoryRecorder.shared.start(model: app.model, router: app.router, catalogs: app.catalogs)
             }
             ComicServer.shared.startIfEnabled()   // resume Wi-Fi sharing if left on
             Task.detached(priority: .utility) { TemporaryWorkStore.shared.removeAbandoned() }

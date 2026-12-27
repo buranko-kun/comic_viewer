@@ -80,7 +80,7 @@ enum AppMemoryProfile {
 
 /// A bounded, opt-in trace. Only numeric measurements and fixed route names enter the file.
 actor MemoryTraceFile {
-    static let header = "elapsed_s,section,generation,opening,loading,page,page_count,width_px,height_px,footprint_mib,resident_mib,heap_mib,local_pages_mib,remote_pages_mib,local_covers_mib,remote_covers_mib,local_cover_count,archive_sessions,archive_entries,current_bitmap_mib"
+    static let header = "elapsed_s,section,generation,opening,loading,page,page_count,width_px,height_px,footprint_mib,resident_mib,heap_mib,local_pages_mib,remote_pages_mib,local_covers_mib,remote_covers_mib,local_cover_count,archive_sessions,archive_entries,current_bitmap_mib,catalog_sources,catalog_entries,merged_entries,catalog_tasks,browse_stack_entries,search_results,search_indexes,registered_resources,demand_archives,busy_streams,on_demand_extractions,background_entries_processed,live_display_images,live_display_mib,compressed_mib"
     private let handle: FileHandle
     nonisolated let url: URL
     private let start = ProcessInfo.processInfo.systemUptime
@@ -99,7 +99,15 @@ actor MemoryTraceFile {
         let section: AppRouter.Route
         let generation, opening, loading, page, count, width, height, bitmap: Int
 
-        @MainActor init(model: AppModel, section: AppRouter.Route) {
+        let online: [Int]
+
+        @MainActor init(model: AppModel, section: AppRouter.Route, catalogs: CatalogAggregator? = nil) {
+            let stats = catalogs?.memoryStats
+            let browse = BrowseState.shared
+            let stackCount = browse.stack.reduce(0) { $0 + $1.comics.count }
+            let resultCount = (browse.searchResults?.count ?? 0) + OnlineSearchState.shared.results.count
+            online = [stats?.sources ?? 0, stats?.entries ?? 0, stats?.merged ?? 0,
+                      stats?.pending ?? 0, stackCount, resultCount]
             self.section = section
             generation = model.openGeneration
             opening = model.isOpening ? 1 : 0
@@ -119,6 +127,8 @@ actor MemoryTraceFile {
         let coverCount = await ThumbnailCache.shared.imageCount
         let remoteCovers = await RemoteImageCache.shared.estimatedMemoryBytes
         let archives = await ArchiveSessionManager.shared.memoryStats
+        let indexes = await CatalogSearchCache.shared.cachedCatalogCount
+        let live = DisplayImage.Lifetime.snapshot
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout.size(ofValue: info) / MemoryLayout<integer_t>.size)
         let status = withUnsafeMutablePointer(to: &info) { pointer in
@@ -138,6 +148,10 @@ actor MemoryTraceFile {
                    status == KERN_SUCCESS ? mib(Int(info.resident_size)) : "", mib(Int(heap.size_in_use))]
         fields += [pageBytes, remote, localCovers, remoteCovers].map(mib)
         fields += [String(coverCount), String(archives.sessions), String(archives.entries), mib(state.bitmap)]
+        fields += state.online.map(String.init)
+        fields += [indexes, PluginResourceRegistry.shared.registeredCount, archives.demandOnly,
+                   archives.busy, archives.requested, archives.background, live.count].map(String.init)
+        fields += [mib(live.bytes), status == KERN_SUCCESS ? mib(Int(info.compressed)) : ""]
         try handle.write(contentsOf: Data((fields.joined(separator: ",") + "\n").utf8))
     }
 }
@@ -149,7 +163,7 @@ final class MemoryRecorder {
     private(set) var lastReport: URL?
     @ObservationIgnored private var loop: Task<Void, Never>?
 
-    func start(model: AppModel, router: AppRouter) {
+    func start(model: AppModel, router: AppRouter, catalogs: CatalogAggregator) {
         guard loop == nil else { return }
         recording = true
         loop = Task {
@@ -161,7 +175,7 @@ final class MemoryRecorder {
                 lastReport = file.url
                 // At most 900 rows (roughly 30 minutes). Write each row as we go.
                 for _ in 0..<900 {
-                    let state = MemoryTraceFile.ReaderState(model: model, section: router.route)
+                    let state = MemoryTraceFile.ReaderState(model: model, section: router.route, catalogs: catalogs)
                     let bytes = await model.decodedCacheBytes
                     if state.generation == model.openGeneration, state.section == router.route {
                         try await file.append(state, pageBytes: bytes)

@@ -246,6 +246,31 @@ final class ProgressiveCatalogTests: XCTestCase {
         return url
     }
 
+    @MainActor
+    func testSelectedSourceAvoidsOtherRootsAndCanReloadAfterRelease() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let one = CatalogSource(name: "One", url: dir.appendingPathComponent("one.json"))
+        let two = CatalogSource(name: "Two", url: dir.appendingPathComponent("two.json"))
+        try fixture(3).write(to: one.url)
+        try fixture(5, titlePrefix: "Other").write(to: two.url)
+        let aggregator = CatalogAggregator(cacheDirectory: dir.appendingPathComponent("cache"),
+            sourceStore: CatalogSourceStore(sources: [one, two]), pluginStore: SourcePluginStore(baseDirectory: dir))
+        await aggregator.loadSelected(two.id)
+        XCTAssertNil(aggregator.catalog(forSourceKey: one.id))
+        XCTAssertEqual(aggregator.comics.count, 5)
+        XCTAssertFalse(aggregator.loadedOnce)
+        await aggregator.loadSelected(one.id)
+        XCTAssertEqual(aggregator.memoryStats.merged, 0)
+        XCTAssertEqual(aggregator.comics.count, 8)
+        XCTAssertEqual(aggregator.memoryStats.merged, 8)
+        XCTAssertTrue(aggregator.releaseIdleCatalogs())
+        XCTAssertEqual(aggregator.memoryStats.entries, 0)
+        XCTAssertEqual(aggregator.memoryStats.merged, 0)
+        await aggregator.loadSelected(two.id)
+        XCTAssertEqual(aggregator.comics.count, 5)
+    }
+
     func testFramingPreservesMetadataAfterArrayAndDuplicateIdentities() throws {
         let data = try fixture(300)
         let source = URL(fileURLWithPath: "/tmp/catalog-fixture.json")
@@ -727,6 +752,8 @@ final class CatalogOrderingTests: XCTestCase {
         let ordered = cache.compute(base: items, sort: .title, token: "fixture")
         XCTAssertEqual(prepared.comics, ordered.comics)
         XCTAssertEqual(prepared.letters, ordered.letters)
+        let compact = await DisplayCache.shuffleLetters(base: items, sort: .title)
+        XCTAssertEqual(compact, ordered.letters)
         for letter in prepared.letters {
             XCTAssertEqual(ordered.comics[letter.index].id, letter.id)
         }
@@ -1091,6 +1118,9 @@ final class PreparedCatalogSearchTests: XCTestCase {
         }
         let count = await cache.cachedCatalogCount
         XCTAssertEqual(count, 2)
+        await cache.releaseIndexes()
+        let remaining = await cache.cachedCatalogCount
+        XCTAssertEqual(remaining, 0)
     }
 
     func testCancelledSearchDoesNotBuildOrPublishAnIndex() async throws {

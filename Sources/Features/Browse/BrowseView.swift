@@ -162,9 +162,9 @@ struct BrowseView: View {
             let token = displayToken
             let base = levelComics
             let sort = browseState.sortMode
-            let prepared = await displayCache.prepare(base: base, sort: sort, token: token)
+            let letters = await DisplayCache.shuffleLetters(base: base, sort: sort)
             guard !Task.isCancelled else { return }
-            randomLetters = prepared.letters
+            randomLetters = letters
             randomLettersToken = token
         }
         .sheet(item: $recoveryPlugin, onDismiss: { sessionRecovery.browserClosed() }) {
@@ -180,7 +180,9 @@ struct BrowseView: View {
             if browseState.selectedSourceKey == nil { browseState.selectedSourceKey = selectedCatalog?.id }
             else if browseState.selectedSourceKey != selectedCatalog?.id { selectCatalog(selectedCatalog?.id) }
             keyMonitor.start(key: handleKey)
-            if !aggregator.loadedOnce { Task { await aggregator.loadRoots() } }
+        }
+        .task(id: selectedCatalog?.id) {
+            if let id = selectedCatalog?.id { await aggregator.loadSelected(id) }
         }
         .onDisappear {
             keyMonitor.stop(); cancelChild(); sessionRecovery.cancel()

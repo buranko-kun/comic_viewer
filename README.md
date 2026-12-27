@@ -113,6 +113,20 @@ These measurements overlap. The current bitmap may also be in the page cache.
 Archive entries count indexed pages, not bytes of extracted files. Short spikes
 between samples and individual owners of graphics allocations require Instruments.
 
+The extra CSV columns track catalog rows, merged rows, pending loads, retained
+search indexes and registered plugin resources. Archive counters report activity
+across currently cached sessions, so they can decrease after eviction. Live image
+bytes estimate bitmaps referenced by DisplayImage values, including cached images.
+They exclude graphics surfaces and other owners of the same bitmap. Compressed
+memory is part of process accounting. Do not add it to the footprint.
+
+To compare runs, spend at least 30 seconds each in Home, Online, Home again,
+the large CBZ and Home after closing it. Record which Online source you used
+separately. Browse loads the selected source, while unified search loads all.
+After 10 seconds away from Online, idle catalog data and search indexes can
+be released. Streamed ZIP comics of at least 512 MiB or 500 pages load on
+demand unless a feature explicitly requests the whole archive.
+
 ## Build
 
 The Xcode project is generated with [XcodeGen](https://github.com/yonasstephen/xcodegen) from

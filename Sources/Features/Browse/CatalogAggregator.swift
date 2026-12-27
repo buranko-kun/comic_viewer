@@ -9,7 +9,43 @@ final class CatalogAggregator {
     static let shared = CatalogAggregator()
 
     private(set) var loading = false
-    private(set) var comics: [RemoteComic] = []
+    // Browsing reads a single source. Only unified search and legacy lookups need a merge.
+    @ObservationIgnored private var merged: [RemoteComic]?
+    @ObservationIgnored private var rootLoads = 0
+    var comics: [RemoteComic] {
+        _ = revision
+        if let merged { return merged }
+        let arrays = orderedKeys.compactMap { results[$0]?.comics }
+        guard arrays.count > 1 else { return arrays.first ?? [] }
+        let value = arrays.flatMap { $0 }
+        merged = value
+        return value
+    }
+    private var orderedKeys: [String] {
+        sourceStore.sources.map(\.id) + pluginStore.enabledPlugins.map { "plugin:" + $0.id }
+    }
+    var memoryStats: (sources: Int, entries: Int, merged: Int, pending: Int) {
+        (results.count, results.values.reduce(0) { $0 + $1.comics.count }, merged?.count ?? 0, tasks.count)
+    }
+
+    /// Keep navigation and disk snapshots. Never interrupt a refresh or a continuation.
+    @discardableResult
+    func releaseIdleCatalogs() -> Bool {
+        guard rootLoads == 0, tasks.isEmpty else { return false }
+        for task in coverWarmups.values { task.cancel() }
+        coverWarmups.removeAll()
+        for key in Array(results.keys) where failures[key] == nil {
+            setCatalog(nil, for: key)
+            hydrated.remove(key)
+            cachedSources.remove(key)
+            previewSources.remove(key)
+            startupShelves[key] = nil
+        }
+        loadedOnce = false
+        publish()
+        return true
+    }
+
     private(set) var folders: [RemoteCatalog.ChildCatalog] = []
     private(set) var errors: [String] = []
     private(set) var loadedOnce = false
@@ -39,10 +75,17 @@ final class CatalogAggregator {
     }
 
     /// Refresh sources independently, keeping successful results visible during refresh.
-    func loadRoots(refresh: Bool = false) async {
-        let sources = sourceStore.sources
-        let plugins = pluginStore.enabledPlugins
-        let active = Set(sources.map(\.id) + plugins.map { "plugin:" + $0.id })
+    func loadSelected(_ key: String) async {
+        guard results[key] == nil, tasks[key] == nil, !hydrated.contains(key) else { return }
+        await loadRoots(only: key)
+    }
+
+    func loadRoots(refresh: Bool = false, only selected: String? = nil) async {
+        rootLoads += 1
+        defer { rootLoads -= 1 }
+        let active = Set(orderedKeys)
+        let sources = sourceStore.sources.filter { selected == nil || selected == $0.id }
+        let plugins = pluginStore.enabledPlugins.filter { selected == nil || selected == "plugin:" + $0.id }
         cachedSources.formIntersection(active)
         previewSources.formIntersection(active)
         startupShelves = startupShelves.filter { active.contains($0.key) }
@@ -71,7 +114,7 @@ final class CatalogAggregator {
             let key = "plugin:" + plugin.id
             if hydrated.insert(key).inserted, let cached = await diskCache.load(key: cacheKey(plugin), allowStale: plugin.capabilities?.contains("incremental-catalog") == true) {
                 setCatalog(cached, for: key); cachedSources.insert(key)
-                for comic in cached.comics { if let resource = comic.coverResource { PluginResourceRegistry.shared.register(resource) } }
+                // Each cached comic already carries its contextual coverRequest.
             }
         }
         publish()
@@ -91,9 +134,9 @@ final class CatalogAggregator {
             })
         }
         for task in pending { await task.value }
-        loadedOnce = true
+        if selected == nil { loadedOnce = true }
         publish()
-        writeSkippedLog(for: comics)
+        if selected == nil { writeSkippedLog(for: comics) }
     }
 
     func invalidatePlugin(_ id: String) {
@@ -234,9 +277,8 @@ final class CatalogAggregator {
     }
 
     private func publish() {
-        let keys = sourceStore.sources.map(\.id)
-            + pluginStore.enabledPlugins.map { "plugin:" + $0.id }
-        comics = keys.flatMap { results[$0]?.comics ?? [] }
+        let keys = orderedKeys
+        merged = nil
         folders = keys.flatMap { results[$0]?.childCatalogs ?? [] }
         errors = keys.compactMap { failures[$0].map { "\($0.name): \($0.detail)" } }
         loading = !tasks.isEmpty
@@ -253,7 +295,7 @@ final class CatalogAggregator {
     /// Writes a report of entries that have no download links (still shown in the grid) so the
     /// user can fix them at the source later.
     private func writeSkippedLog(for comics: [RemoteComic]) {
-        let broken = comics.filter { !$0.hasMirrors && !$0.opensCatalog && !$0.canRead }
+        let broken = comics.lazy.filter { !$0.hasMirrors && !$0.opensCatalog && !$0.canRead }
         var lines = [
             "Catalog entries with no download links",
             "Generated: \(ISO8601DateFormatter().string(from: Date()))",
