@@ -11,7 +11,7 @@ build:
 	mkdir -p $@
 
 $(TARGET).elf: source/main.cpp source/menu.hpp Makefile | build
-	$(CXX) $(FLAGS) -std=c++17 -O2 -Wall -Wextra -Werror -I$(NX)/include -specs=$(NX)/switch.specs $< -L$(NX)/lib -lnx -o $@
+	$(CXX) $(FLAGS) -std=c++17 -O2 -Wall -Wextra -Werror -isystem $(NX)/include -specs=$(NX)/switch.specs $< -L$(NX)/lib -lnx -o $@
 
 $(TARGET).nacp: Makefile | build
 	$(TOOLS)/nacptool --create "Comic Viewer" "buranko-kun" "0.1.0" $@
