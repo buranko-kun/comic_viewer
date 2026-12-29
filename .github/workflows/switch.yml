@@ -12,7 +12,7 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Check controller navigation
         working-directory: Switch
         run: |
@@ -21,11 +21,11 @@ jobs:
       - name: Build homebrew executable
         working-directory: Switch
         run: |
-          docker run --rm -v "$PWD:/src" -w /src devkitpro/devkita64 make
+          docker run --rm -v "$PWD:/src" -w /src devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 make
           test "$(dd if=build/ComicViewer.nro bs=1 skip=16 count=4 status=none)" = NRO0
           mkdir -p package/switch/ComicViewer
           cp build/ComicViewer.nro package/switch/ComicViewer/
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ComicViewer-Switch
           path: Switch/package/

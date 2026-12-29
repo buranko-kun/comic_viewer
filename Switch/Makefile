@@ -1,5 +1,6 @@
 TARGET := build/ComicViewer
 NX := $(DEVKITPRO)/libnx
+DEVKITA64 ?= $(DEVKITPRO)/devkitA64
 CXX := $(DEVKITA64)/bin/aarch64-none-elf-g++
 TOOLS := $(DEVKITPRO)/tools/bin
 FLAGS := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE -D__SWITCH__
