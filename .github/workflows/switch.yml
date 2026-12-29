@@ -18,6 +18,13 @@ jobs:
         run: |
           g++ -std=c++17 -Wall -Wextra -Werror -Isource tests/menu.cpp -o /tmp/menu
           /tmp/menu
+      - name: Test pairing against a temporary HTTPS server
+        working-directory: Switch
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libmbedtls-dev libjson-c-dev
+          g++ -std=c++17 -Wall -Wextra -Werror -Isource tests/client.cpp source/client.cpp -ljson-c -lmbedtls -lmbedx509 -lmbedcrypto -o /tmp/client
+          python3 tests/server.py
       - name: Build homebrew executable
         working-directory: Switch
         run: |
