@@ -7,10 +7,15 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <strings.h>
 #include <memory>
 #include <json-c/json.h>
 #include <mbedtls/ssl.h>
 #include <mbedtls/md.h>
+#if defined(MBEDTLS_USE_PSA_CRYPTO) || defined(MBEDTLS_SSL_PROTO_TLS1_3)
+#include <psa/crypto.h>
+#endif
 #ifdef __SWITCH__
 #include <switch.h>
 #else
@@ -87,6 +92,9 @@ struct Connection {
         return r < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) ? MBEDTLS_ERR_SSL_WANT_READ : r;
     }
     std::string start(sockaddr_in dst) {
+#if defined(MBEDTLS_USE_PSA_CRYPTO) || defined(MBEDTLS_SSL_PROTO_TLS1_3)
+        if (psa_crypto_init() != PSA_SUCCESS) return {};
+#endif
         fd = socket(AF_INET, SOCK_STREAM, 0);
         if (fd < 0 || fcntl(fd, F_SETFL, O_NONBLOCK) < 0) return {};
         if (connect(fd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) != 0) {
@@ -146,7 +154,19 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
         int n = conn->perform([&]{ return mbedtls_ssl_read(&conn->tls, buf, sizeof buf); });
         if (n <= 0) break;
         reply.append(reinterpret_cast<char*>(buf), n);
-        if (op == Request::library && reply.find("\r\n\r\n") != std::string::npos) break;
+        auto header = reply.find("\r\n\r\n");
+        if (header == std::string::npos) continue;
+        if (op == Request::library) break;
+        // Swifter sends a fixed length. Avoid waiting for the proxy to close.
+        bool complete = false;
+        for (size_t line = 0; line < header; line = reply.find("\r\n", line) + 2) {
+            if (strncasecmp(reply.c_str() + line, "Content-Length:", 15) != 0) continue;
+            auto length = std::strtoul(reply.c_str() + line + 15, nullptr, 10);
+            if (length > 16384) return "Response too large.";
+            complete = reply.size() - header - 4 >= length;
+            break;
+        }
+        if (complete) break;
     }
     auto split = reply.find("\r\n\r\n");
     int status = 0;
