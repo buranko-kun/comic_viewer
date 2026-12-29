@@ -1,4 +1,5 @@
 #include "client.hpp"
+#include "library.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -22,6 +23,29 @@ int main(int argc, char** argv) {
     assert(!mac.valid());
     assert(mac.pair("012345").empty() && mac.valid());
     assert(mac.reconnect().empty());
+    Shelf shelf;
+    std::string data;
+    assert(mac.fetch("", false, data).empty() && shelf.parse(data));
+    assert(shelf.scanning && shelf.size()==1 && shelf.books[0].folder);
+    assert(mac.fetch(shelf.books[0].id, false, data).empty() && shelf.parse(data));
+    assert(shelf.size()==512 && !shelf.books[0].folder && !shelf.scanning);
+    assert(shelf.books[0].title=="Café 0" && shelf.books[0].count==32);
+    shelf.move(Shelf::page);
+    assert(shelf.first()==12);
+    shelf.move(-Shelf::columns);
+    assert(shelf.cursor==6 && shelf.first()==0);
+    shelf.move(1000);
+    assert(shelf.cursor==511 && shelf.first()==504);
+    shelf.move(-1000);
+    assert(shelf.cursor==0);
+    assert(!shelf.parse("{}") && shelf.size()==512);
+    assert(!mac.fetch("../invalid", true, data).empty());
+    assert(mac.fetch(shelf.books[0].id, true, data).empty());
+    Cover cover;
+    assert(!cover.decode("broken"));
+    assert(cover.decode(data) && cover.pixels.size()==174*216);
+    assert((cover.pixels[108*174+87] & 255)>240);
+    assert(shelf.parse(R"({"groups":[],"comics":[]})") && shelf.size()==0);
     mac.fingerprint = std::string(64, '0');
     assert(mac.reconnect().find("Certificate changed") == 0);
     mac.fingerprint = trusted;

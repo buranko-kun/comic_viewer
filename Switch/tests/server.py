@@ -5,6 +5,8 @@ import ssl
 import subprocess
 import tempfile
 import threading
+from PIL import Image
+from io import BytesIO
 from pathlib import Path
 
 requests = []
@@ -23,9 +25,23 @@ class Mac(http.server.BaseHTTPRequestHandler):
         if self.path == "/api/ping":
             assert "X-Comic-Auth" not in self.headers
             self.respond(200, {"name": "Comic Viewer", "version": "1"})
+        elif self.headers.get("X-Comic-Auth") != "A"*64:
+            self.respond(401, {})
+        elif self.path == "/api/library?dir=folder_1":
+            self.respond(200, {"groups": [], "comics": [
+                {"id": "book-" + str(i), "title": "Café " + str(i), "pageCount": 32}
+                for i in range(512)]})
+        elif self.path == "/api/comic/book-0/thumb":
+            stream = BytesIO()
+            Image.new("RGB", (400, 600), (255, 0, 0)).save(stream, "JPEG")
+            self.send_response(200)
+            self.send_header("Content-Length", str(stream.tell()))
+            self.end_headers()
+            self.wfile.write(stream.getvalue())
         else:
             assert self.path == "/api/library"
-            self.respond(200 if self.headers.get("X-Comic-Auth") == "A"*64 else 401, {})
+            self.respond(200, {"groups": [{"id":"folder_1","name":"Series","count":512}],
+                               "comics": [], "scanning": True})
 
     def do_POST(self):
         requests.append(self.path)
@@ -52,4 +68,5 @@ with tempfile.TemporaryDirectory() as folder:
         subprocess.run(["/tmp/client", f"127.0.0.1:{server.server_port}", pin],
                        check=True, timeout=30)
         server.shutdown()
-        assert requests == ["/api/ping"] + ["/api/pair"]*4 + ["/api/library"]*2
+        assert requests == ["/api/ping"] + ["/api/pair"]*4 + ["/api/library"]*2 + [
+            "/api/library?dir=folder_1", "/api/comic/book-0/thumb", "/api/library"]

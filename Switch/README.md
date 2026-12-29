@@ -1,6 +1,6 @@
 # Comic Viewer for Switch
 
-S2 pairs with Comic Viewer on macOS. Library browsing comes in S3.
+S3 browses the Mac library and shows covers. Page reading comes in S4.
 
 Download ComicViewer-Switch from a successful Switch Actions run. Extract the zip
 to the microSD root so the app is at `/switch/ComicViewer/ComicViewer.nro`.
@@ -22,6 +22,18 @@ Launch Comic Viewer from the Homebrew Menu.
    Y removes the local pairing. Revoke the corresponding device on the Mac
    as well, including after temporary sessions or if the card is lost.
 
+## Browse
+
+After connecting, press B and select Library. The directional buttons or
+stick move between cards. L and R jump by 12 items. A opens a folder or
+comic details. B returns to the prior selection. X refreshes the current
+folder and clears cached covers. Plus exits. If the Mac is still scanning,
+try X after it finishes.
+
+The client keeps at most 36 decoded tiles and one listing on screen. It
+accepts up to 4 MiB per folder listing and 1 MiB per JPEG. Folders have
+icons, since the server provides thumbnails only for comics.
+
 ## Hardware smoke test
 
 - Move up from Connect to Mac to wrap to About. Move down to return.
@@ -32,7 +44,8 @@ Launch Comic Viewer from the Homebrew Menu.
 
 ## Build
 
-With devkitPro's switch-dev, switch-mbedtls and switch-json-c installed and DEVKITPRO set, run
+With devkitPro's switch-dev and the Switch ports for mbedTLS, json-c,
+libjpeg-turbo, FreeType, HarfBuzz, PNG, bzip2 and zlib installed and DEVKITPRO set, run
 `make -C Switch` from the repository root. Output goes to
 `Switch/build/ComicViewer.nro`. CI uses a pinned devkitA64 container.
 The menu test also runs on a host with a C++17 compiler using
