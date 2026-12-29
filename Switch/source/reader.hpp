@@ -49,6 +49,7 @@ struct Reader {
     Page current, pending;
     Viewport view;
     int count=0, target=0, shown=-1, loading=-1, cached=-1, failedPrefetch=-1;
+    int direction=1;
     bool dirty=true, hud=true;
     std::string error, result;
     Worker worker;
@@ -98,8 +99,9 @@ struct Reader {
             dirty=true;
         }
         // Hold the displayed page and at most one adjacent page.
-        if (target==shown && (cached>=0 || target+1>=count || target+1==failedPrefetch)) return;
-        loading=target==shown?target+1:target;
+        int adjacent=shown+direction;
+        if (target==shown && (cached==adjacent || adjacent<0 || adjacent>=count || adjacent==failedPrefetch)) return;
+        loading=target==shown?adjacent:target;
         cached=-1;
         if (!worker.start([this]{
             std::string bytes;
@@ -116,7 +118,11 @@ struct Reader {
         int next=target;
         if (down & (HidNpadButton_R|HidNpadButton_Right)) ++next;
         if (down & (HidNpadButton_L|HidNpadButton_Left)) --next;
-        if (next>=0 && next<count && next!=target) { target=next; error.clear(); }
+        if (next>=0 && next<count && next!=target) {
+            direction=next>target?1:-1;
+            target=next;
+            error.clear();
+        }
         if (down & HidNpadButton_Y) { view.rotation=(view.rotation+1)%4; view.reset(); }
         if (down & HidNpadButton_ZR) view.zoom=std::min(6,view.zoom+1);
         if (down & HidNpadButton_ZL) view.zoom=std::max(0,view.zoom-1);

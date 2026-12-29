@@ -150,12 +150,12 @@ struct Browser {
             }
             svcSleepThread(16000000);
         }
-        if (offline && file.count>0 && done==file.count) {
+        if (offline && outcome.empty()) {
             cache.clear();
             path.back().cursor=shelf.cursor;
             reset();
         }
-        status=outcome;
+        status=outcome.empty()?"Saved to Downloads.":outcome;
         return true;
     }
     bool action(PadState& pad,u64 down) {

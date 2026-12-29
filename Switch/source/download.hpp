@@ -71,7 +71,7 @@ struct Download {
         }
         if (!store.bookmark().sequence && !store.save({1,resume,0,0,false})) return "Cannot save bookmark.";
         if (!writeFile(store.path+"/complete",info)) return "Cannot finish download.";
-        return "Saved to Downloads.";
+        return {};
     }
     bool removePages() const {
         if (store.path.empty() || count<=0) return false;
