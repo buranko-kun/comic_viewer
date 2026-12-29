@@ -150,7 +150,8 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
         offset += n;
     }
     std::string reply;
-    const size_t limit = op == Request::data ? (code.find("/thumb") != std::string::npos ? 1024*1024 : 4*1024*1024) : 16384;
+    const size_t limit = op == Request::data ? (code.find("/page/") != std::string::npos ?
+        8*1024*1024 : code.find("/thumb") != std::string::npos ? 1024*1024 : 4*1024*1024) : 16384;
     size_t expected = 0;
     while (reply.size() < limit + 16384) {
         unsigned char buf[1024];
@@ -230,10 +231,34 @@ std::string Mac::reconnect() const {
     return request(*this, Request::library, "", unused);
 }
 
+static bool safeID(const std::string& id) {
+    return !id.empty() && id.size() <= 8192 &&
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == std::string::npos;
+}
+
+std::string Mac::pages(const std::string& id, int& count, int& index) const {
+    if (!valid() || !safeID(id)) return "Invalid comic or connection.";
+    std::string data;
+    auto error=request(*this,Request::data,"/api/comic/"+id+"/pages",data);
+    if (!error.empty()) return error;
+    std::unique_ptr<json_object, decltype(&json_object_put)> root(json_tokener_parse(data.c_str()),json_object_put);
+    if (!json_object_is_type(root.get(),json_type_object)) return "Invalid comic metadata.";
+    count=json_object_get_int(json_object_object_get(root.get(),"count"));
+    if (count<=0 || count>100000) return "Invalid page count.";
+    auto progress=json_object_object_get(root.get(),"progress");
+    index=progress ? json_object_get_int(json_object_object_get(progress,"index")) : 0;
+    if (index<0 || index>=count) index=0;
+    return {};
+}
+
+std::string Mac::page(const std::string& id, int index, std::string& bytes) const {
+    if (!valid() || !safeID(id) || index<0 || index>=100000) return "Invalid page.";
+    return request(*this,Request::data,"/api/comic/"+id+"/page/"+std::to_string(index)+"?w=1600",bytes);
+}
+
 std::string Mac::fetch(const std::string& id, bool cover, std::string& data) const {
     if (!valid()) return "Connect to Mac first.";
-    if ((cover && id.empty()) || id.size() > 8192 ||
-        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
+    if ((cover || !id.empty()) && !safeID(id))
         return "Invalid library identifier.";
     std::string path = cover ? "/api/comic/" + id + "/thumb" :
         (id.empty() ? "/api/library" : "/api/library?dir=" + id);
