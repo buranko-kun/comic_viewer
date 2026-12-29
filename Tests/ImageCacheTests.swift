@@ -2,6 +2,7 @@ import XCTest
 import CoreGraphics
 import ImageIO
 import SwiftUI
+import Swifter
 
 @testable import ComicViewer
 
@@ -69,6 +70,56 @@ final class ImageCacheTests: XCTestCase {
         XCTAssertEqual(full?.cgImage.height, 1536)
         let hit = await cache.image(for: url, maxPixel: 2048) { _ in XCTFail("Preview on cache hit") }
         XCTAssertEqual(hit?.id, full?.id)
+    }
+
+    func testRemoteJumpCancelsDistantPageAndLoadsNewTarget() async throws {
+        let (data, _) = twoScanJPEG()
+        let old = URL(string: "https://fixture.invalid/old.jpg")!
+        let next = URL(string: "https://fixture.invalid/next.jpg")!
+        let (events, started) = AsyncStream<Void>.makeStream()
+        let cache = RemotePageCache { request in
+            if request.url == old {
+                started.yield(())
+                try await Task.sleep(for: .seconds(3))
+            }
+            return data
+        }
+        let task = Task { await cache.image(for: old, maxPixel: 768) }
+        for await _ in events { break }
+        await cache.focus(on: [next], maxPixel: 768)
+        let cancelled = await task.value
+        XCTAssertNil(cancelled)
+        let image = await cache.image(for: next, maxPixel: 768)
+        XCTAssertNotNil(image)
+    }
+
+    func testNetworkPreviewArrivesBeforeServerReleasesFinalScan() async throws {
+        let (bytes, split) = twoScanJPEG()
+        let server = HttpServer()
+        let gate = DispatchSemaphore(value: 0)
+        let received = expectation(description: "Display first scan before finishing download")
+        server["/image"] = { request in
+            guard request.headers["referer"]?.contains("/issue") == true else {
+                return .raw(403, "Forbidden", [:], nil)
+            }
+            return .raw(200, "OK", ["Content-Type": "image/jpeg", "Content-Length": String(bytes.count)]) { writer in
+                try writer.write(Data(bytes.prefix(split + 2)))
+                guard gate.wait(timeout: .now() + 5) == .success else { return }
+                try writer.write(Data(bytes.dropFirst(split + 2)))
+            }
+        }
+        try server.start(0, forceIPv4: true)
+        defer { server.stop() }
+        let base = "http://127.0.0.1:\(try server.port())"
+        let request = PluginResourceRequest(url: URL(string: base + "/image")!,
+            referrer: URL(string: base + "/issue"), pluginID: "fixture")
+        let downloaded = try await PluginResourceTransport.pageData(for: request, maxPixel: 2048) { image in
+            XCTAssertEqual(image.cgImage.height, 768)
+            received.fulfill()
+            gate.signal()
+        }
+        await fulfillment(of: [received], timeout: 1)
+        XCTAssertEqual(downloaded, bytes)
     }
 
     @MainActor

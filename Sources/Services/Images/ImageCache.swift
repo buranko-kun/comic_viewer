@@ -298,6 +298,19 @@ actor RemotePageCache {
     }
 
     var estimatedMemoryBytes: Int { pages.bytes }
+    /// Paged navigation has one visible target. Continuous scrolling has multiple
+    /// visible hosts and must never cancel another host's request this way.
+    func focus(on urls: [URL], maxPixel: Int) async {
+        guard !closed, !Task.isCancelled else { return }
+        let keep = Set(urls.map {
+            PluginResourceRegistry.shared.request(for: $0).cacheKey(maxPixel: maxPixel)
+        })
+        for key in Array(inFlight.keys) where !keep.contains(key) {
+            deliveries[key] = nil
+            inFlight.removeValue(forKey: key)?.cancel()
+        }
+        await prefetchScheduler.cancel()
+    }
     private var pages = RemotePageStore(maxBytes: 128 * 1024 * 1024)
     private var inFlight: [String: Task<DisplayImage?, Never>] = [:]
     private lazy var prefetchScheduler = RemotePrefetchScheduler { [weak self] url, maxPixel in
@@ -367,6 +380,8 @@ actor RemotePageCache {
         }
         inFlight[key] = task
         let img = await task.value
+        // A fast jump away and back may have started a newer transfer for this key.
+        guard deliveries[key]?.id == id else { return nil }
         ReaderPerformance.metric(
             "remote_page_load",
             milliseconds: ReaderPerformance.milliseconds(since: startedAt)

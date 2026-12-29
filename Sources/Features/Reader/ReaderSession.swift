@@ -271,6 +271,10 @@ final class ReaderSession {
 
             // Decode while resolving inherited settings. Publish only when both are ready.
             guard !Task.isCancelled, token == loadToken else { return }
+            if source.isRemote, readingLayout() == .pages {
+                await cache.remotePages.focus(on: [url] + navigation.neighbors(), maxPixel: maxPixel)
+                guard !Task.isCancelled, token == loadToken else { return }
+            }
             async let decoded = source.loadVisiblePage(
                 primary: url,
                 maxPixel: maxPixel,
