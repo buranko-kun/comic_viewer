@@ -122,7 +122,7 @@ struct Connection {
     }
 };
 
-enum class Request { discover, pair, library };
+enum class Request { discover, pair, library, data };
 
 std::string request(const Mac& mac, Request op, const std::string& code, std::string& output) {
     sockaddr_in dst{};
@@ -134,9 +134,10 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
         return "Certificate changed. No credentials sent. Check your Mac.";
     std::string msg;
     if (op == Request::pair) msg = "POST /api/pair";
+    else if (op == Request::data) msg = "GET " + code;
     else msg = op == Request::library ? "GET /api/library" : "GET /api/ping";
     msg += " HTTP/1.1\r\nHost: " + mac.address + "\r\nConnection: close\r\n";
-    if (op == Request::library) msg += "X-Comic-Auth: " + mac.token + "\r\n";
+    if (op == Request::library || op == Request::data) msg += "X-Comic-Auth: " + mac.token + "\r\n";
     if (op == Request::pair) {
         std::string body = "{\"deviceName\":\"Nintendo Switch\",\"code\":\"" + code + "\"}";
         msg += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
@@ -149,11 +150,18 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
         offset += n;
     }
     std::string reply;
-    while (reply.size() < 16384) {
+    const size_t limit = op == Request::data ? (code.find("/thumb") != std::string::npos ? 1024*1024 : 4*1024*1024) : 16384;
+    size_t expected = 0;
+    while (reply.size() < limit + 16384) {
         unsigned char buf[1024];
         int n = conn->perform([&]{ return mbedtls_ssl_read(&conn->tls, buf, sizeof buf); });
         if (n <= 0) break;
         reply.append(reinterpret_cast<char*>(buf), n);
+        if (expected) {
+            if (reply.size() >= expected) break;
+            continue;
+        }
+        if (reply.size() > 16384) return "Response headers too large.";
         auto header = reply.find("\r\n\r\n");
         if (header == std::string::npos) continue;
         if (op == Request::library) break;
@@ -162,8 +170,9 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
         for (size_t line = 0; line < header; line = reply.find("\r\n", line) + 2) {
             if (strncasecmp(reply.c_str() + line, "Content-Length:", 15) != 0) continue;
             auto length = std::strtoul(reply.c_str() + line + 15, nullptr, 10);
-            if (length > 16384) return "Response too large.";
-            complete = reply.size() - header - 4 >= length;
+            if (length > limit) return "Response too large.";
+            expected = header + 4 + length;
+            complete = reply.size() >= expected;
             break;
         }
         if (complete) break;
@@ -176,6 +185,12 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
     if (status == 401) return op == Request::pair ? "Code rejected. Get a new code on your Mac." : "Access revoked. Pair again.";
     if (status != 200) return "Mac returned HTTP " + std::to_string(status);
     if (op == Request::library) return {};
+    if (op == Request::data) {
+        if (!expected || reply.size() != expected) return "Incomplete response from Mac.";
+        reply.erase(0, split + 4);
+        output = std::move(reply);
+        return {};
+    }
     std::unique_ptr<json_object, decltype(&json_object_put)> json(
         json_tokener_parse(reply.c_str() + split + 4), json_object_put);
     auto field = [&](const char* key) -> std::string {
@@ -213,4 +228,14 @@ std::string Mac::reconnect() const {
     if (!valid()) return "Pair with your Mac first.";
     std::string unused;
     return request(*this, Request::library, "", unused);
+}
+
+std::string Mac::fetch(const std::string& id, bool cover, std::string& data) const {
+    if (!valid()) return "Connect to Mac first.";
+    if ((cover && id.empty()) || id.size() > 8192 ||
+        id.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") != std::string::npos)
+        return "Invalid library identifier.";
+    std::string path = cover ? "/api/comic/" + id + "/thumb" :
+        (id.empty() ? "/api/library" : "/api/library?dir=" + id);
+    return request(*this, Request::data, path, data);
 }

@@ -69,6 +69,7 @@ public:
         else mac = {};
     }
     bool online() const { return connected; }
+    const Mac& server() const { return mac; }
 
     bool finish(bool wait = false) {
         if (!busy || (!wait && R_FAILED(waitSingle(waiterForHandle(worker.handle), 0)))) return false;

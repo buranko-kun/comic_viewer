@@ -12,10 +12,10 @@ build:
 	mkdir -p $@
 
 $(TARGET).elf: $(wildcard source/*.cpp source/*.hpp) Makefile | build
-	$(CXX) $(FLAGS) -std=c++17 -O2 -Wall -Wextra -Werror -isystem $(NX)/include -isystem $(PORTS)/include -specs=$(NX)/switch.specs source/*.cpp -L$(PORTS)/lib -L$(NX)/lib -ljson-c -lmbedtls -lmbedx509 -lmbedcrypto -lnx -o $@
+	$(CXX) $(FLAGS) -std=c++17 -O2 -Wall -Wextra -Werror -isystem $(NX)/include -isystem $(PORTS)/include -isystem $(PORTS)/include/freetype2 -specs=$(NX)/switch.specs source/*.cpp -L$(PORTS)/lib -L$(NX)/lib -lturbojpeg -lfreetype -lbz2 -lz -ljson-c -lmbedtls -lmbedx509 -lmbedcrypto -lnx -o $@
 
 $(TARGET).nacp: Makefile | build
-	$(TOOLS)/nacptool --create "Comic Viewer" "buranko-kun" "0.2.0" $@
+	$(TOOLS)/nacptool --create "Comic Viewer" "buranko-kun" "0.3.0" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp
 	$(TOOLS)/elf2nro $< $@ --nacp=$(TARGET).nacp

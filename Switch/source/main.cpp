@@ -3,8 +3,9 @@
 #include "menu.hpp"
 #include "pairing.hpp"
 
+int browse(const Mac&, PadState&);
 namespace {
-constexpr const char* labels[] = {"Connect to Mac", "Controller test", "About"};
+constexpr const char* labels[] = {"Connect to Mac", "Library", "Controller test", "About"};
 static_assert(sizeof(labels) / sizeof(labels[0]) == Menu::count);
 
 void draw(const Menu& menu, u64 held, const Pairing& pairing) {
@@ -24,6 +25,8 @@ void draw(const Menu& menu, u64 held, const Pairing& pairing) {
         if (menu.row == 0) {
             pairing.draw();
         } else if (menu.row == 1) {
+            std::printf("\x1b[11;6H%s", pairing.online() ? "Cannot initialize display. Press B and retry." : "Connect to your Mac before opening Library.");
+        } else if (menu.row == 2) {
             std::printf("\x1b[10;6HHold a button or move the left stick to highlight inputs.");
             struct Key { u64 mask; const char* name; };
             constexpr Key keys[] = {
@@ -40,8 +43,8 @@ void draw(const Menu& menu, u64 held, const Pairing& pairing) {
                 ++i;
             }
         } else {
-            std::printf("\x1b[11;6HComic Viewer   /   0.2.0");
-            std::printf("\x1b[13;6HMac pairing preview   /   built with devkitPro and libnx");
+            std::printf("\x1b[11;6HComic Viewer   /   0.3.0");
+            std::printf("\x1b[13;6HLibrary preview   /   built with devkitPro and libnx");
         }
         std::printf("\x1b[24;6HB   Back      +   Exit");
     }
@@ -67,6 +70,16 @@ int main() {
         bool completed = pairing.finish();
         if (down & HidNpadButton_B) menu.handle(Action::back);
         else if (menu.detail && menu.row == 0 && !completed) pairing.handle(down);
+        else if ((down & HidNpadButton_A) && menu.row==1 && pairing.online() && !pairing.busy) {
+            consoleExit(nullptr);
+            int result = browse(pairing.server(), pad);
+            if (!result) {
+                if (pairing.available) socketExit();
+                return 0;
+            }
+            consoleInit(nullptr);
+            menu.detail = result < 0;
+        }
         else if (down & HidNpadButton_A) menu.handle(Action::select);
         else if (down & HidNpadButton_AnyUp) menu.handle(Action::up);
         else if (down & HidNpadButton_AnyDown) menu.handle(Action::down);
