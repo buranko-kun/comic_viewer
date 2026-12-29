@@ -1,5 +1,17 @@
 import Foundation
 import ImageIO
+import os
+
+/// Process totals, sampled by the existing opt-in memory recorder. No page identifiers.
+struct OnlinePageMetrics: Sendable {
+    static let totals = OSAllocatedUnfairLock(initialState: OnlinePageMetrics())
+    var fullHits = 0, preparedHits = 0, waiting = 0, cold = 0
+    var scans = 0, previews = 0, visible = 0
+    var visibleMS = 0.0
+    var values: [Int] {
+        [fullHits, preparedHits, waiting, cold, scans, previews, visible, Int(visibleMS)]
+    }
+}
 
 typealias PagePreviewHandler = @MainActor @Sendable (DisplayImage) -> Void
 

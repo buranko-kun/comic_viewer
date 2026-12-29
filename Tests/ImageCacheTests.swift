@@ -7,6 +7,50 @@ import Swifter
 @testable import ComicViewer
 
 final class ImageCacheTests: XCTestCase {
+    func testReadingWindowFollowsPageTurns() {
+        let urls = (0..<12).map { URL(string: "https://fixture.invalid/\($0)")! }
+        var navigation = ReaderNavigation()
+        navigation.configure(items: urls, folder: nil)
+        navigation.goTo(index: 6)
+        XCTAssertEqual(navigation.remoteNeighbors(), [7,8,9,10,11,5].map { urls[$0] })
+        navigation.prev()
+        XCTAssertEqual(navigation.remoteNeighbors(), [4,3,2,1,0,6].map { urls[$0] })
+    }
+
+    @MainActor
+    func testPreparedNonProgressivePageDisplaysEarlyWithoutFetchingAgain() async throws {
+        actor Counter {
+            var calls = 0
+            func increment() { calls += 1 }
+        }
+        let counter = Counter()
+        let png = try makeImage(named: "lookahead", width: 1000, height: 1500)
+        defer { try? FileManager.default.removeItem(at: png) }
+        let bytes = try Data(contentsOf: png)
+        let pages = ["current", "next"].map { URL(string: "https://fixture.invalid/" + $0)! }
+        let cache = RemotePageCache { _ in
+            await counter.increment()
+            return bytes
+        }
+        await cache.focus(on: pages, maxPixel: 2048)
+        for _ in 0..<300 {
+            if await cache.preparedCount == 1 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let ready = await cache.preparedCount
+        XCTAssertEqual(ready, 1)
+        await cache.focus(on: [pages[1]], maxPixel: 2048)
+        var heights: [Int] = []
+        let full = await cache.image(for: pages[1], maxPixel: 2048) { heights.append($0.cgImage.height) }
+        XCTAssertEqual(heights, [768])
+        XCTAssertEqual(full?.cgImage.height, 1500)
+        let calls = await counter.calls
+        XCTAssertEqual(calls, 1)
+        await cache.close()
+        let remaining = await cache.estimatedMemoryBytes
+        XCTAssertEqual(remaining, 0)
+    }
+
     /// Constant grey 1024 x 1536 JPEG with separate DC and AC scans. Each
     /// block needs one zero bit per scan with these one-symbol Huffman tables.
     private func twoScanJPEG() -> (Data, Int) {

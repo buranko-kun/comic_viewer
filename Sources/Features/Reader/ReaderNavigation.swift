@@ -7,6 +7,7 @@ import Foundation
 struct ReaderNavigation {
     private(set) var items: [URL] = []
     private(set) var index = 0
+    private var direction = 1
 
     private(set) var chapters: Set<String> = []
     private(set) var chapterNames: [String: String] = [:]
@@ -25,6 +26,7 @@ struct ReaderNavigation {
         pageKeys = items.map { pageKey(for: $0) }
         presentPageKeys = Set(pageKeys)
         index = 0
+        direction = 1
         resetState()
         loadBookmarkChapters()
         rebuildChapterIndex()
@@ -246,6 +248,13 @@ struct ReaderNavigation {
         return result
     }
 
+    func remoteNeighbors() -> [URL] {
+        [1, 2, 3, 4, 5, -1].compactMap { distance in
+            let position = index + direction * distance
+            return items.indices.contains(position) ? items[position] : nil
+        }
+    }
+
     // MARK: Identity
 
     func pageKey(for url: URL) -> String {
@@ -287,6 +296,7 @@ struct ReaderNavigation {
     private mutating func setIndex(_ requested: Int) -> Bool {
         guard items.indices.contains(requested) else { return false }
 
+        if requested != index { direction = requested > index ? 1 : -1 }
         index = requested
         lastPage = pageKeys[requested]
         return true

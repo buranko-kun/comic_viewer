@@ -145,6 +145,7 @@ final class PluginResourceTransport: NSObject, URLSessionDataDelegate, @unchecke
                   http.expectedContentLength < 0 || Int64(bytes.count) < http.expectedContentLength,
                   http.mimeType != "text/html", http.mimeType != "application/json" else { continue }
             if let image = autoreleasepool(invoking: { scanner.decode(bytes, maxPixel: maxPixel) }) {
+                OnlinePageMetrics.totals.withLock { $0.scans += 1 }
                 preview(image)
             }
         }

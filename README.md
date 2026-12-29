@@ -97,12 +97,22 @@ have separate 96 MiB local and 64 MiB remote budgets; these are cache limits, no
 
 ## Streaming online pages on macOS
 
+In paged mode the reader prepares up to five pages ahead and one behind,
+reversing direction as you turn back. Previews and compressed bytes share a
+24 MiB allowance within the 128 MiB remote cache budget. Prepared pages show
+a preview and decode full display quality without a second download.
+
 For progressive JPEGs, the reader can show a 768-pixel preview as soon as the
 first scan arrives, then replace it with the normal display-resolution page.
 This uses one transfer. The source controls the encoding, so ordinary JPEGs
 and other formats still need the complete download. In the performance logs,
 compare `reader_page_preview` with `reader_page_ready` for the same page.
 If the full transfer fails, use Retry full quality in the paged reader.
+
+Memory recordings include cumulative counts of full cache hits, prepared pages,
+in-progress requests, cold loads, decoded progressive scans, previews shown
+and visible paged loads. Divide the change in page_visible_total_ms by the
+change in page_visible for mean time to the first displayed image.
 
 ## Recording memory on macOS
 

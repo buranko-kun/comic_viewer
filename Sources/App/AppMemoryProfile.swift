@@ -80,7 +80,7 @@ enum AppMemoryProfile {
 
 /// A bounded, opt-in trace. Only numeric measurements and fixed route names enter the file.
 actor MemoryTraceFile {
-    static let header = "elapsed_s,section,generation,opening,loading,page,page_count,width_px,height_px,footprint_mib,resident_mib,heap_mib,local_pages_mib,remote_pages_mib,local_covers_mib,remote_covers_mib,local_cover_count,archive_sessions,archive_entries,current_bitmap_mib,catalog_sources,catalog_entries,merged_entries,catalog_tasks,browse_stack_entries,search_results,search_indexes,registered_resources,demand_archives,busy_streams,on_demand_extractions,background_entries_processed,live_display_images,live_display_mib,compressed_mib,sqlite_rows,sqlite_cached_records,sqlite_record_reads"
+    static let header = "elapsed_s,section,generation,opening,loading,page,page_count,width_px,height_px,footprint_mib,resident_mib,heap_mib,local_pages_mib,remote_pages_mib,local_covers_mib,remote_covers_mib,local_cover_count,archive_sessions,archive_entries,current_bitmap_mib,catalog_sources,catalog_entries,merged_entries,catalog_tasks,browse_stack_entries,search_results,search_indexes,registered_resources,demand_archives,busy_streams,on_demand_extractions,background_entries_processed,live_display_images,live_display_mib,compressed_mib,sqlite_rows,sqlite_cached_records,sqlite_record_reads,page_full_hits,page_prepared_hits,page_waiting,page_cold,page_scans,page_previews,page_visible,page_visible_total_ms"
     private let handle: FileHandle
     nonisolated let url: URL
     private let start = ProcessInfo.processInfo.systemUptime
@@ -153,6 +153,7 @@ actor MemoryTraceFile {
         fields += [mib(live.bytes), status == KERN_SUCCESS ? mib(Int(info.compressed)) : ""]
         let catalog = CatalogDatabase.stats
         fields += [catalog.rows, catalog.cached, catalog.reads].map(String.init)
+        fields += OnlinePageMetrics.totals.withLock { $0.values }.map(String.init)
         try handle.write(contentsOf: Data((fields.joined(separator: ",") + "\n").utf8))
     }
 }

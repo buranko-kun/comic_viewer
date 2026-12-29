@@ -55,19 +55,16 @@ actor RemotePrefetchScheduler {
     ) async {
         var next = 0
 
-        while next < work.count {
-            guard generation == self.generation, !Task.isCancelled else { return }
-
-            let end = min(next + maxConcurrent, work.count)
-            let batch = Array(work[next..<end])
-            next = end
-
-            await withTaskGroup(of: Void.self) { group in
-                for item in batch {
-                    group.addTask {
-                        await self.loader(item.url, item.maxPixel)
-                    }
-                }
+        // Refill each slot as it finishes. One slow page must not stall the queue.
+        let load = loader
+        await withTaskGroup(of: Void.self) { group in
+            while next < work.count {
+                guard generation == self.generation, !Task.isCancelled else { return }
+                if next >= maxConcurrent { await group.next() }
+                guard generation == self.generation, !Task.isCancelled else { return }
+                let item = work[next]
+                group.addTask { await load(item.url, item.maxPixel) }
+                next += 1
             }
         }
 

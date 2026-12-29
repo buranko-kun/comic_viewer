@@ -272,7 +272,7 @@ final class ReaderSession {
             // Decode while resolving inherited settings. Publish only when both are ready.
             guard !Task.isCancelled, token == loadToken else { return }
             if source.isRemote, readingLayout() == .pages {
-                await cache.remotePages.focus(on: [url] + navigation.neighbors(), maxPixel: maxPixel)
+                await cache.remotePages.focus(on: [url] + navigation.remoteNeighbors(), maxPixel: maxPixel)
                 guard !Task.isCancelled, token == loadToken else { return }
             }
             async let decoded = source.loadVisiblePage(
@@ -286,6 +286,11 @@ final class ReaderSession {
                     self.renderTick &+= 1
                     self.isLoadingPage = false
                     self.finishOpening()
+                    OnlinePageMetrics.totals.withLock {
+                        $0.previews += 1
+                        $0.visible += 1
+                        $0.visibleMS += ReaderPerformance.milliseconds(since: requestedAt)
+                    }
                     ReaderPerformance.metric("reader_page_preview", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
                     if let start = self.openStartedAt {
                         ReaderPerformance.metric("reader_first_visible_page", milliseconds: ReaderPerformance.milliseconds(since: start))
@@ -299,6 +304,12 @@ final class ReaderSession {
             guard !Task.isCancelled, token == loadToken else { return }
             ReaderPerformance.metric("reader_page_ready", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
             let hadPreview = !isLoadingPage
+            if !hadPreview, source.isRemote, img != nil, readingLayout() == .pages {
+                OnlinePageMetrics.totals.withLock {
+                    $0.visible += 1
+                    $0.visibleMS += ReaderPerformance.milliseconds(since: requestedAt)
+                }
+            }
             isLoadingPage = false
             if img != nil || !hadPreview { current = img }
             // Keep the reader's zoom and pan when replacing the same page.
@@ -318,7 +329,7 @@ final class ReaderSession {
 
             guard !Task.isCancelled, token == loadToken else { return }
 
-            guard readingLayout() == .pages else { return }
+            guard readingLayout() == .pages, !source.isRemote else { return }
             let ns = navigation.neighbors()
             await source.prefetch(ns, maxPixel: maxPixel, cache: cache)
         }
