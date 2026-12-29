@@ -95,6 +95,15 @@ library scans. Standard 200 × 300 point cards request 400 × 600 pixel covers o
 new disk thumbnails use JPEG quality 0.78. Original comic images are unchanged. Decoded cover caches
 have separate 96 MiB local and 64 MiB remote budgets; these are cache limits, not total app memory.
 
+## Streaming online pages on macOS
+
+For progressive JPEGs, the reader can show a 768-pixel preview as soon as the
+first scan arrives, then replace it with the normal display-resolution page.
+This uses one transfer. The source controls the encoding, so ordinary JPEGs
+and other formats still need the complete download. In the performance logs,
+compare `reader_page_preview` with `reader_page_ready` for the same page.
+If the full transfer fails, use Retry full quality in the paged reader.
+
 ## Recording memory on macOS
 
 Choose **Help → Start Memory Recording** in a Debug or Release build. To include
