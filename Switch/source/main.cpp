@@ -1,14 +1,16 @@
 #include <switch.h>
 #include <cstdio>
 #include "menu.hpp"
+#include "pairing.hpp"
 
 namespace {
-constexpr const char* labels[] = {"Library", "Controller test", "About"};
+constexpr const char* labels[] = {"Connect to Mac", "Controller test", "About"};
 static_assert(sizeof(labels) / sizeof(labels[0]) == Menu::count);
 
-void draw(const Menu& menu, u64 held) {
+void draw(const Menu& menu, u64 held, const Pairing& pairing) {
     consoleClear();
-    std::printf("\x1b[3;6H\x1b[36mCOMIC VIEWER\x1b[0m    /    SWITCH                     OFFLINE");
+    std::printf("\x1b[3;6H\x1b[36mCOMIC VIEWER\x1b[0m    /    SWITCH                     %s",
+                pairing.busy ? "CONNECTING" : pairing.online() ? "CONNECTED" : "OFFLINE");
     std::printf("\x1b[5;6H--------------------------------------------------------------");
     if (!menu.detail) {
         std::printf("\x1b[8;6HHOME");
@@ -20,8 +22,7 @@ void draw(const Menu& menu, u64 held) {
     } else {
         std::printf("\x1b[8;6H\x1b[36m%s\x1b[0m", labels[menu.row]);
         if (menu.row == 0) {
-            std::printf("\x1b[11;6HThis preview is offline.");
-            std::printf("\x1b[13;6HMac pairing will be available in the next phase.");
+            pairing.draw();
         } else if (menu.row == 1) {
             std::printf("\x1b[10;6HHold a button or move the left stick to highlight inputs.");
             struct Key { u64 mask; const char* name; };
@@ -39,8 +40,8 @@ void draw(const Menu& menu, u64 held) {
                 ++i;
             }
         } else {
-            std::printf("\x1b[11;6HComic Viewer   /   0.1.0");
-            std::printf("\x1b[13;6HController preview   /   built with devkitPro and libnx");
+            std::printf("\x1b[11;6HComic Viewer   /   0.2.0");
+            std::printf("\x1b[13;6HMac pairing preview   /   built with devkitPro and libnx");
         }
         std::printf("\x1b[24;6HB   Back      +   Exit");
     }
@@ -54,21 +55,27 @@ int main() {
     padInitializeDefault(&pad);
     Menu menu;
     u64 previous = 0;
-    draw(menu, 0);
+    Pairing pairing;
+    pairing.available = R_SUCCEEDED(socketInitializeDefault());
+    draw(menu, 0, pairing);
     while (appletMainLoop()) {
         padUpdate(&pad);
         const u64 down = padGetButtonsDown(&pad);
         const u64 held = padGetButtons(&pad);
         if (down & HidNpadButton_Plus) menu.handle(Action::quit);
         if (!menu.running) break;
+        bool completed = pairing.finish();
         if (down & HidNpadButton_B) menu.handle(Action::back);
+        else if (menu.detail && menu.row == 0 && !completed) pairing.handle(down);
         else if (down & HidNpadButton_A) menu.handle(Action::select);
         else if (down & HidNpadButton_AnyUp) menu.handle(Action::up);
         else if (down & HidNpadButton_AnyDown) menu.handle(Action::down);
-        if (held != previous || down) draw(menu, held);
+        if (held != previous || down || completed) draw(menu, held, pairing);
         previous = held;
         consoleUpdate(nullptr);
     }
+    pairing.finish(true);
+    if (pairing.available) socketExit();
     consoleExit(nullptr);
     return 0;
 }
