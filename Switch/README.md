@@ -1,6 +1,6 @@
 # Comic Viewer for Switch
 
-S3 browses the Mac library and shows covers. Page reading comes in S4.
+Version 0.7 streams comics from the Mac and supports offline reading on microSD.
 
 Download ComicViewer-Switch from a successful Switch Actions run. Extract the zip
 to the microSD root so the app is at `/switch/ComicViewer/ComicViewer.nro`.
@@ -34,6 +34,35 @@ The client keeps at most 36 decoded tiles and one listing on screen. It
 accepts up to 4 MiB per folder listing and 1 MiB per JPEG. Folders have
 icons, since the server provides thumbnails only for comics.
 
+## Read
+
+Select a comic and press A again to read. L and R or left and right turn
+pages. ZR zooms in, ZL zooms out, the left stick pans and X fits the page.
+Y rotates by 90 degrees. Minus toggles the controls. A retries a failed page.
+B returns to details and Plus exits. A request already in progress can take
+up to eight seconds to finish. Pages are JPEGs with a 1,600 pixel maximum
+edge and an 8 MiB transfer cap. The reader holds two decoded pages.
+
+The reader saves a local bookmark when a page appears. Closing a streamed
+comic posts the last displayed page to the Mac. If the Switch and Mac
+positions differ after an unsuccessful sync or offline session, choose A for
+the Switch position or X for the Mac. B cancels without choosing either.
+
+## Downloads
+
+Press X on a comic's Library details to download its pages. Allow enough
+space for the entire book. B pauses after the current request. Downloads
+shows partial copies as Paused. Reconnect to the same Mac and press A on
+the paused item's details to resume. Remove and download again if the Mac
+copy changed, since page contents can change without changing the page count.
+
+Open Downloads from Home without connecting, select a completed comic,
+and press A again to read. After reconnecting, X on its details offers
+to replace the Mac bookmark with the offline position. Y then A removes
+the downloaded pages but preserves the bookmark. Files under
+`/switch/ComicViewer/books` include unencrypted pages, titles, identifiers
+and reading positions. Forgetting a connection leaves those files in place.
+
 ## Hardware smoke test
 
 - Move up from Connect to Mac to wrap to About. Move down to return.
@@ -41,6 +70,9 @@ icons, since the server provides thumbnails only for comics.
   to check highlighting. Release each button and check it clears.
 - B returns to the selected row. Plus exits from any screen.
 - Repeat in handheld and docked modes with paired controllers.
+- Check portrait rotation, page turns, zoom boundaries and resume on Mac.
+- Pause a download, resume, then relaunch without Wi-Fi and read it.
+- Reconnect, sync the offline bookmark, and confirm the page on the Mac.
 
 ## Build
 

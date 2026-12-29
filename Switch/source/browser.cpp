@@ -145,7 +145,8 @@ struct Browser {
             if (down&HidNpadButton_B) cancel=true;
             int progress=done.load();
             if (previous!=progress || down) {
-                notice(screen,b.title,cancel?"Pausing...":"Saved "+std::to_string(progress)+" pages      B   Pause");
+                auto total=b.count>0?" / "+std::to_string(b.count):std::string{};
+                notice(screen,b.title,cancel?"Pausing...":"Saved "+std::to_string(progress)+total+" pages      B   Pause");
                 previous=progress;
             }
             svcSleepThread(16000000);

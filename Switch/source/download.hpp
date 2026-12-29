@@ -45,10 +45,12 @@ struct Download {
         return shelf;
     }
     std::string fetch(const Mac& mac,std::atomic<int>& done,const std::atomic<bool>& cancel) {
+        if (cancel) return "Paused. Start download again to resume.";
         if (mac.fingerprint!=store.pin || !store.init()) return "Check Mac connection and microSD.";
         int resume=0;
         auto error=mac.pages(store.id,count,resume);
         if (!error.empty()) return error;
+        for (char& c : title) if (c=='\r' || c=='\n') c=' ';
         auto key=store.path.substr(root.size()+1);
         auto prior=lookup(key);
         if (prior.count) return "Already downloaded. Remove the saved copy to replace it.";

@@ -76,6 +76,11 @@ int main(int argc, char** argv) {
     assert(!file.fetch(mac,done,cancel).empty() && done==1);
     auto partial=storage::Download::shelf();
     assert(partial.size()==1 && partial.books[0].count==0);
+    cancel=true;
+    assert(file.fetch(mac,done,cancel).find("Paused")==0);
+    assert(storage::Download::lookup(partial.books[0].id).count==0);
+    assert(storage::Download::lookup(partial.books[0].id,true).count==2);
+    cancel=false;
     assert(file.fetch(mac,done,cancel).empty() && done==2);
     auto downloads=storage::Download::shelf();
     assert(downloads.size()==1 && downloads.books[0].count==2);
@@ -86,6 +91,8 @@ int main(int argc, char** argv) {
     assert(shelf.parse(R"({"groups":[],"comics":[]})") && shelf.size()==0);
     mac.fingerprint = std::string(64, '0');
     assert(mac.reconnect().find("Certificate changed") == 0);
+    assert(store.sync(mac,mark)=="Connect to the original Mac.");
+    assert(mac.page("book-0",0,data).find("Certificate changed")==0);
     mac.fingerprint = trusted;
     mac.token = std::string(64, 'B');
     assert(mac.reconnect().find("Access revoked") == 0);
