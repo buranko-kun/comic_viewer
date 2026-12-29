@@ -124,7 +124,8 @@ struct Connection {
 
 enum class Request { discover, pair, library, data };
 
-std::string request(const Mac& mac, Request op, const std::string& code, std::string& output) {
+std::string request(const Mac& mac, Request op, const std::string& code, std::string& output,
+                    const std::string& payload={}) {
     sockaddr_in dst{};
     if (!endpoint(mac.address, dst)) return "Enter IPv4:port, for example 192.168.1.7:8080.";
     auto conn = std::make_unique<Connection>();
@@ -134,13 +135,15 @@ std::string request(const Mac& mac, Request op, const std::string& code, std::st
         return "Certificate changed. No credentials sent. Check your Mac.";
     std::string msg;
     if (op == Request::pair) msg = "POST /api/pair";
-    else if (op == Request::data) msg = "GET " + code;
+    else if (op == Request::data) msg = (payload.empty()?"GET ":"POST ") + code;
     else msg = op == Request::library ? "GET /api/library" : "GET /api/ping";
     msg += " HTTP/1.1\r\nHost: " + mac.address + "\r\nConnection: close\r\n";
     if (op == Request::library || op == Request::data) msg += "X-Comic-Auth: " + mac.token + "\r\n";
     if (op == Request::pair) {
         std::string body = "{\"deviceName\":\"Nintendo Switch\",\"code\":\"" + code + "\"}";
         msg += "Content-Type: application/json\r\nContent-Length: " + std::to_string(body.size()) + "\r\n\r\n" + body;
+    } else if (!payload.empty()) {
+        msg += "Content-Type: application/json\r\nContent-Length: " + std::to_string(payload.size()) + "\r\n\r\n" + payload;
     } else msg += "\r\n";
     size_t offset = 0;
     while (offset < msg.size()) {
@@ -254,6 +257,27 @@ std::string Mac::pages(const std::string& id, int& count, int& index) const {
 std::string Mac::page(const std::string& id, int index, std::string& bytes) const {
     if (!valid() || !safeID(id) || index<0 || index>=100000) return "Invalid page.";
     return request(*this,Request::data,"/api/comic/"+id+"/page/"+std::to_string(index)+"?w=1600",bytes);
+}
+
+std::string Mac::sync(const std::string& id,int index,int seconds,int visited,long long sequence) const {
+    if (!valid() || !safeID(id) || index<0 || index>=100000 || sequence<=0) return "Invalid bookmark.";
+    unsigned char digest[32];
+    auto sha=mbedtls_md_info_from_type(MBEDTLS_MD_SHA256);
+    if (!sha || mbedtls_md(sha,reinterpret_cast<const unsigned char*>(token.data()),token.size(),digest))
+        return "Device ID unavailable.";
+    char uuid[33];
+    for (int i=0;i<16;i++) std::snprintf(uuid+2*i,3,"%02x",unsigned(digest[i]));
+    std::string client(uuid);
+    for (int pos : {20,16,12,8}) client.insert(pos,"-");
+    std::string payload="{\"index\":"+std::to_string(index)+",\"readingSeconds\":"+std::to_string(seconds)+
+        ",\"visitedPages\":"+std::to_string(visited)+",\"sequence\":"+std::to_string(sequence)+
+        ",\"clientID\":\""+client+"\"}";
+    std::string data;
+    auto error=request(*this,Request::data,"/api/comic/"+id+"/progress",data,payload);
+    if (!error.empty()) return error;
+    std::unique_ptr<json_object,decltype(&json_object_put)> root(json_tokener_parse(data.c_str()),json_object_put);
+    if (!root || !json_object_get_boolean(json_object_object_get(root.get(),"ok"))) return "Bookmark not confirmed.";
+    return {};
 }
 
 std::string Mac::fetch(const std::string& id, bool cover, std::string& data) const {

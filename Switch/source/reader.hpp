@@ -1,6 +1,8 @@
 #pragma once
 #include "screen.hpp"
 #include "page.hpp"
+#include "storage.hpp"
+#include <set>
 #include <functional>
 
 struct Worker {
@@ -38,14 +40,30 @@ struct Reader {
     PadState& pad;
     const Mac& mac;
     const Book& book;
+    storage::Store store;
+    std::set<int> visited;
+    double elapsed=0;
+    bool conflict=false;
+    bool writable=false;
     Page current, pending;
     Viewport view;
-    int count=0, target=0, shown=-1, loading=-1, cached=-1;
+    int count=0, target=0, shown=-1, loading=-1, cached=-1, failedPrefetch=-1;
     bool dirty=true, hud=true;
     std::string error, result;
     Worker worker;
 
-    Reader(Screen& s,PadState& p,const Mac& m,const Book& b):screen(s),pad(p),mac(m),book(b) {}
+    Reader(Screen& s,PadState& p,const Mac& m,const Book& b):
+        screen(s),pad(p),mac(m),book(b),store(m.fingerprint,b.id) {}
+
+    std::string savePosition(bool send) {
+        if (shown<0) return {};
+        auto mark=store.advance(shown,int(elapsed),int(visited.size()));
+        bool saved=writable && store.save(mark);
+        if (!send) return saved ? "" : "Bookmark not saved. Check microSD.";
+        auto failure=store.sync(mac,mark);
+        if (failure.empty()) return "Bookmark synced";
+        return saved ? "Saved on Switch. Reopen to retry sync." : failure;
+    }
 
     void draw() {
         screen.begin();
@@ -65,6 +83,7 @@ struct Reader {
     void pump() {
         if (worker.finish()) {
             cached=result.empty()?loading:-1;
+            if (!result.empty()) failedPrefetch=loading;
             if (loading==target && !result.empty()) { error=result; dirty=true; }
         }
         if (worker.busy || !error.empty()) return;
@@ -72,11 +91,12 @@ struct Reader {
             std::swap(current,pending);
             cached=shown;
             shown=target;
+            visited.insert(shown);
             view.reset();
             dirty=true;
         }
         // Hold the displayed page and at most one adjacent page.
-        if (target==shown && (cached>=0 || target+1>=count)) return;
+        if (target==shown && (cached>=0 || target+1>=count || target+1==failedPrefetch)) return;
         loading=target==shown?target+1:target;
         cached=-1;
         if (!worker.start([this]{
@@ -103,10 +123,16 @@ struct Reader {
     }
     bool run() {
         notice(screen,book.title,"Opening comic...");
+        writable=store.init();
+        auto local=store.bookmark();
+        auto tick=std::chrono::steady_clock::now();
         if (!worker.start([this]{ result=mac.pages(book.id,count,target); })) result="Could not start loader.";
         while (appletMainLoop()) {
             padUpdate(&pad);
             u64 down=padGetButtonsDown(&pad);
+            auto now=std::chrono::steady_clock::now();
+            if (shown>=0) elapsed+=std::min(1.0,std::chrono::duration<double>(now-tick).count());
+            tick=now;
             if (down & (HidNpadButton_B|HidNpadButton_Plus)) return !(down&HidNpadButton_Plus);
             if (!countReady) {
                 if (worker.busy && !worker.finish()) { svcSleepThread(16000000); continue; }
@@ -117,11 +143,24 @@ struct Reader {
                     continue;
                 }
                 countReady=true;
+                conflict=local.pending && local.index<count && local.index!=target;
+                if (conflict) {
+                    notice(screen,"Choose a bookmark","A   Switch page "+std::to_string(local.index+1)+
+                        "      X   Mac page "+std::to_string(target+1)+"      B   Cancel");
+                    continue;
+                }
             }
+            if (conflict) {
+                if (down&HidNpadButton_A) target=local.index;
+                else if (!(down&HidNpadButton_X)) { svcSleepThread(16000000); continue; }
+                conflict=false;
+            }
+            int previous=shown;
             controls(down);
             pump();
             if (dirty) draw();
             else svcSleepThread(16000000);
+            if (shown!=previous && writable) savePosition(false);
         }
         return false;
     }

@@ -1,5 +1,6 @@
 #include "client.hpp"
 #include "library.hpp"
+#include "storage.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -45,6 +46,29 @@ int main(int argc, char** argv) {
     assert(!cover.decode("broken"));
     assert(cover.decode(data) && cover.pixels.size()==174*216);
     assert((cover.pixels[108*174+87] & 255)>240);
+    int count=0,index=0;
+    assert(mac.pages("book-0",count,index).empty() && count==32 && index==7);
+    assert(mac.page("book-0",index,data).empty());
+    Page page;
+    assert(page.decode(data) && page.w==400 && page.h==600);
+    std::vector<uint32_t> screen(1280*720);
+    Page sample{2,2,{1,2,3,4}};
+    int corners[]={1,3,4,2};
+    for (int i=0;i<4;++i) {
+        Viewport v{i};
+        v.render(sample,screen.data(),1280);
+        assert(screen[280]==unsigned(corners[i]));
+        v.zoom=6; v.panX=100000; v.panY=-100000;
+        v.render(sample,screen.data(),1280);
+        assert(v.panX==800 && v.panY==-1080);
+    }
+    storage::Store store(mac.fingerprint,"book-0");
+    assert(store.init());
+    auto mark=store.advance(8,20,3);
+    assert(store.save(mark) && store.bookmark().pending);
+    assert(store.advance(9,21,4).sequence>mark.sequence);
+    assert(store.sync(mac,mark).empty() && !store.bookmark().pending);
+    assert(store.bookmark().index==8);
     assert(shelf.parse(R"({"groups":[],"comics":[]})") && shelf.size()==0);
     mac.fingerprint = std::string(64, '0');
     assert(mac.reconnect().find("Certificate changed") == 0);

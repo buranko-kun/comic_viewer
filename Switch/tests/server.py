@@ -31,7 +31,9 @@ class Mac(http.server.BaseHTTPRequestHandler):
             self.respond(200, {"groups": [], "comics": [
                 {"id": "book-" + str(i), "title": "Café " + str(i), "pageCount": 32}
                 for i in range(512)]})
-        elif self.path == "/api/comic/book-0/thumb":
+        elif self.path == "/api/comic/book-0/pages":
+            self.respond(200, {"count": 32, "progress": {"index": 7, "count": 32}})
+        elif self.path in ("/api/comic/book-0/thumb","/api/comic/book-0/page/7?w=1600"):
             stream = BytesIO()
             Image.new("RGB", (400, 600), (255, 0, 0)).save(stream, "JPEG")
             self.send_response(200)
@@ -45,8 +47,16 @@ class Mac(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         requests.append(self.path)
-        assert self.path == "/api/pair"
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path == "/api/comic/book-0/progress":
+            import uuid
+            assert self.headers["X-Comic-Auth"] == "A"*64
+            assert body["index"] == 8 and body["sequence"] > 0
+            assert body["readingSeconds"] == 20 and body["visitedPages"] == 3
+            uuid.UUID(body["clientID"])
+            self.respond(200, {"ok": True})
+            return
+        assert self.path == "/api/pair"
         assert body["deviceName"] == "Nintendo Switch"
         code = body["code"]
         status = {"111111": 401, "222222": 429}.get(code, 200)
@@ -66,7 +76,8 @@ with tempfile.TemporaryDirectory() as folder:
         server.socket = context.wrap_socket(server.socket, server_side=True)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         subprocess.run(["/tmp/client", f"127.0.0.1:{server.server_port}", pin],
-                       check=True, timeout=30)
+                       check=True, timeout=30, cwd=folder)
         server.shutdown()
         assert requests == ["/api/ping"] + ["/api/pair"]*4 + ["/api/library"]*2 + [
-            "/api/library?dir=folder_1", "/api/comic/book-0/thumb", "/api/library"]
+            "/api/library?dir=folder_1", "/api/comic/book-0/thumb", "/api/comic/book-0/pages",
+            "/api/comic/book-0/page/7?w=1600", "/api/comic/book-0/progress", "/api/library"]

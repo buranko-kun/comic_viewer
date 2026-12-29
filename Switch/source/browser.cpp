@@ -77,12 +77,14 @@ struct Browser {
         message.clear();
         reload=true;
         detail=false;
+        status.clear();
     }
+    std::string status;
     bool input(u64 down) {
         if (!down) return true;
         dirty=true;
         if (down & HidNpadButton_B) {
-            if (detail) detail=false;
+            if (detail) { detail=false; status.clear(); }
             else if (path.size()==1) return false;
             else { path.pop_back(); reset(); }
         } else if (down & HidNpadButton_X) {
@@ -132,6 +134,7 @@ struct Browser {
             screen.text(330,277,32,white,book.title,880);
             screen.text(330,325,21,mint,book.count>0?std::to_string(book.count)+" pages":"Page count unknown",800);
             screen.text(330,387,19,grey,"A   Read",750);
+            screen.text(330,445,19,mint,status,880);
         } else if (!shelf.size()) {
             screen.text(48,315,26,white,!message.empty()?message:busy?"Loading library...":
                 shelf.scanning?"Mac is scanning. Press X to refresh.":"This folder is empty.",1190);
@@ -165,7 +168,11 @@ int browse(const Mac& mac, PadState& pad) {
         if (browser.detail && (down & HidNpadButton_A)) {
             browser.finish(true);
             Reader reader(browser.screen,pad,mac,browser.shelf.books[browser.shelf.cursor]);
-            if (!reader.run()) break;
+            bool back=reader.run();
+            if (reader.shown>=0 && back) notice(browser.screen,"Saving bookmark...",reader.book.title);
+            reader.worker.finish(true);
+            browser.status=reader.savePosition(true);
+            if (!back) break;
             browser.dirty=true;
             continue;
         }
