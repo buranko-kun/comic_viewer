@@ -222,10 +222,10 @@ final class ReaderSession {
 
     /// Load a nearby scrolling page through the active archive/offline/source transport without
     /// changing the selected page or recording progress for a page the user hasn't reached.
-    func continuousPage(at page: Int, maxPixel: Int) async -> DisplayImage? {
+    func continuousPage(at page: Int, maxPixel: Int, preview: PagePreviewHandler? = nil) async -> DisplayImage? {
         guard items.indices.contains(page) else { return nil }
         let generation = openSeq, url = items[page], source = source
-        let image = await source.loadVisiblePage(primary: url, maxPixel: maxPixel, cache: cache)
+        let image = await source.loadVisiblePage(primary: url, maxPixel: maxPixel, cache: cache, preview: preview)
         guard !Task.isCancelled, generation == openSeq else { return nil }
         return image
     }
@@ -274,16 +274,31 @@ final class ReaderSession {
             async let decoded = source.loadVisiblePage(
                 primary: url,
                 maxPixel: maxPixel,
-                cache: cache
+                cache: cache,
+                preview: { [weak self] image in
+                    guard let self, self.loadToken == token, self.cache === cache,
+                          self.isLoadingPage, self.readingLayout() == .pages else { return }
+                    self.current = image
+                    self.renderTick &+= 1
+                    self.isLoadingPage = false
+                    self.finishOpening()
+                    ReaderPerformance.metric("reader_page_preview", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
+                    if let start = self.openStartedAt {
+                        ReaderPerformance.metric("reader_first_visible_page", milliseconds: ReaderPerformance.milliseconds(since: start))
+                        self.openStartedAt = nil
+                    }
+                }
             )
             if let comicKey { await ComicFormatStore.shared.load(comicKey) }
             let img = await decoded
 
             guard !Task.isCancelled, token == loadToken else { return }
             ReaderPerformance.metric("reader_page_ready", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
+            let hadPreview = !isLoadingPage
             isLoadingPage = false
-            current = img
-            renderTick &+= 1
+            if img != nil || !hadPreview { current = img }
+            // Keep the reader's zoom and pan when replacing the same page.
+            if !hadPreview { renderTick &+= 1 }
 
             if let openStartedAt {
                 ReaderPerformance.metric(

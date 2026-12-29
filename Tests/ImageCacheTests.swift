@@ -6,6 +6,71 @@ import SwiftUI
 @testable import ComicViewer
 
 final class ImageCacheTests: XCTestCase {
+    /// Constant grey 1024 x 1536 JPEG with separate DC and AC scans. Each
+    /// block needs one zero bit per scan with these one-symbol Huffman tables.
+    private func twoScanJPEG() -> (Data, Int) {
+        var data = Data([255,216,255,219,0,67,0])
+        data.append(Data(repeating: 1, count: 64))
+        data.append(contentsOf: [255,194,0,11,8,6,0,4,0,1,1,17,0])
+        for table: UInt8 in [0,16] {
+            data.append(contentsOf: [255,196,0,20,table,1])
+            data.append(Data(repeating: 0, count: 16))
+        }
+        data.append(contentsOf: [255,218,0,8,1,1,0,0,0,0])
+        data.append(Data(repeating: 0, count: 3072))
+        let split = data.count
+        data.append(contentsOf: [255,218,0,8,1,1,0,1,63,0])
+        data.append(Data(repeating: 0, count: 3072))
+        data.append(contentsOf: [255,217])
+        return (data, split)
+    }
+
+    func testFirstScanPreviewIsBoundedAndDoesNotChangeOriginal() throws {
+        let (bytes, split) = twoScanJPEG()
+        var scanner = PagePreview()
+        for end in [1, 4, 29, 100, split-1, split+1] {
+            XCTAssertNil(scanner.decode(bytes.prefix(end), maxPixel: 2048))
+        }
+        let preview = try XCTUnwrap(scanner.decode(bytes.prefix(split+2), maxPixel: 2048))
+        XCTAssertEqual(preview.cgImage.height, 768)
+        XCTAssertTrue(scanner.finished)
+        XCTAssertNil(scanner.decode(bytes, maxPixel: 2048))
+        XCTAssertEqual(ImageLoader.decodeDisplay(data: bytes, maxPixel: 2048)?.cgImage.height, 1536)
+        var baseline = PagePreview()
+        XCTAssertNil(baseline.decode(Data([255,216,255,192]), maxPixel: 768))
+        XCTAssertTrue(baseline.finished)
+        var malformed = PagePreview()
+        XCTAssertNil(malformed.decode(Data([255,216,255,224,0,0]), maxPixel: 768))
+        XCTAssertTrue(malformed.finished)
+    }
+
+    @MainActor
+    func testRemotePreviewIsReplacedAndOnlyFinalImageIsCached() async throws {
+        let (bytes, _) = twoScanJPEG()
+        let rough = try XCTUnwrap(ImageLoader.decodeDisplay(data: bytes, maxPixel: 512))
+        let url = URL(string: "https://fixture.invalid/page.jpg")!
+        let (gate, signal) = AsyncStream<Void>.makeStream()
+        let cache = RemotePageCache(stream: { _, _, send in
+            send(rough)
+            for await _ in gate { break }
+            return bytes
+        })
+        let timeout = Task {
+            try await Task.sleep(for: .seconds(5))
+            signal.finish()
+        }
+        defer { timeout.cancel() }
+        var delivered: [Int] = []
+        let full = await cache.image(for: url, maxPixel: 2048) { preview in
+            delivered.append(preview.cgImage.height)
+            signal.finish()
+        }
+        XCTAssertEqual(delivered, [512])
+        XCTAssertEqual(full?.cgImage.height, 1536)
+        let hit = await cache.image(for: url, maxPixel: 2048) { _ in XCTFail("Preview on cache hit") }
+        XCTAssertEqual(hit?.id, full?.id)
+    }
+
     @MainActor
     func testMemoryTraceWritesBoundedNumericFieldsWithoutPaths() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)

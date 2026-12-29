@@ -114,9 +114,44 @@ private final class ResourceCookieObserver: NSObject, WKHTTPCookieStoreObserver 
 
 /// Uses a fresh, cookie-disabled URLSession and explicitly filters browser cookies for every hop.
 /// A redirect can never inherit the previous host's Cookie header or downgrade HTTPS credentials.
-final class PluginResourceTransport: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+final class PluginResourceTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     private let resource: PluginResourceRequest
     private let cookies: [HTTPCookie]
+    // One session per request. URLSession serializes callbacks on its delegate queue.
+    private var chunks: AsyncThrowingStream<Data, Error>.Continuation?
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        chunks?.yield(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        chunks?.finish(throwing: error)
+    }
+
+    private func streamed(_ session: URLSession, maxPixel: Int,
+                          preview: @escaping @Sendable (DisplayImage) -> Void) async throws -> (Data, URLResponse) {
+        let (stream, sink) = AsyncThrowingStream<Data, Error>.makeStream()
+        chunks = sink
+        let task = session.dataTask(with: request(for: resource.url))
+        defer { task.cancel() }
+        task.resume()
+        var bytes = Data()
+        var scanner = PagePreview()
+        for try await chunk in stream {
+            try Task.checkCancellation()
+            bytes.append(chunk)
+            guard !scanner.finished, let http = task.response as? HTTPURLResponse,
+                  (200...299).contains(http.statusCode),
+                  http.expectedContentLength < 0 || Int64(bytes.count) < http.expectedContentLength,
+                  http.mimeType != "text/html", http.mimeType != "application/json" else { continue }
+            if let image = autoreleasepool(invoking: { scanner.decode(bytes, maxPixel: maxPixel) }) {
+                preview(image)
+            }
+        }
+        try Task.checkCancellation()
+        guard let response = task.response else { throw URLError(.badServerResponse) }
+        return (bytes, response)
+    }
     init(resource: PluginResourceRequest, cookies: [HTTPCookie]) {
         self.resource = resource; self.cookies = cookies
     }
@@ -162,10 +197,16 @@ final class PluginResourceTransport: NSObject, URLSessionTaskDelegate, @unchecke
         try await fetch(resource, cookies: cookies).data
     }
 
-    private static func fetch(_ resource: PluginResourceRequest, cookies suppliedCookies: [HTTPCookie]? = nil) async throws -> (data: Data, response: URLResponse) {
+    static func pageData(for resource: PluginResourceRequest, maxPixel: Int,
+                         preview: @escaping @Sendable (DisplayImage) -> Void) async throws -> Data {
+        try await fetch(resource, maxPixel: maxPixel, preview: preview).data
+    }
+
+    private static func fetch(_ resource: PluginResourceRequest, cookies suppliedCookies: [HTTPCookie]? = nil,
+                              maxPixel: Int = 0, preview: (@Sendable (DisplayImage) -> Void)? = nil) async throws -> (data: Data, response: URLResponse) {
         if resource.pageNumber != nil {
             let resolved = try await SourcePluginRuntime.shared.resolvePage(resource)
-            return try await fetch(resolved, cookies: suppliedCookies)
+            return try await fetch(resolved, cookies: suppliedCookies, maxPixel: maxPixel, preview: preview)
         }
         guard ["http", "https"].contains(resource.url.scheme?.lowercased() ?? ""), resource.url.host != nil else { throw PluginResourceError.invalidURL }
         let cookies: [HTTPCookie]
@@ -178,9 +219,17 @@ final class PluginResourceTransport: NSObject, URLSessionTaskDelegate, @unchecke
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         do {
-            let (data, response) = try await session.data(for: delegate.request(for: resource.url))
+            let (data, response): (Data, URLResponse)
+            if let preview {
+                (data, response) = try await delegate.streamed(session, maxPixel: maxPixel, preview: preview)
+            } else {
+                (data, response) = try await session.data(for: delegate.request(for: resource.url))
+            }
             if let http = response as? HTTPURLResponse, !(200...299).contains(http.statusCode) { throw PluginResourceError.http(http.statusCode) }
             if let mime = response.mimeType, mime == "text/html" || mime == "application/json" { throw PluginResourceError.nonImage }
+            // The reader immediately decodes the full display image and retries decode failures.
+            // Avoid running the extra 32-pixel validation decode on every page.
+            if preview != nil { return (data, response) }
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
                   CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
                       kCGImageSourceThumbnailMaxPixelSize: 32] as CFDictionary) != nil else { throw PluginResourceError.decode }

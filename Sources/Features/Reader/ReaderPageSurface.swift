@@ -24,6 +24,9 @@ struct ReaderPageSurface: View {
                         ProgressView().controlSize(.small).padding(12)
                             .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 8))
                             .padding(16)
+                    } else if model.canRetryPage {
+                        Button("Retry full quality") { model.retryPage() }
+                            .buttonStyle(.borderedProminent).padding(16)
                     }
                 }
             } else if model.isOpening || model.isLoadingPage {

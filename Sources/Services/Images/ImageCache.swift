@@ -263,12 +263,28 @@ struct RemotePageStore {
 /// duplicate in-flight requests for the same page are coalesced.
 actor RemotePageCache {
     private var closed = false
-    private let fetch: @Sendable (PluginResourceRequest) async throws -> Data
+    typealias Fetch = @Sendable (PluginResourceRequest, Int, @escaping @Sendable (DisplayImage) -> Void) async throws -> Data
+    private let fetch: Fetch
+    private struct Delivery {
+        let id = UUID()
+        var preview: DisplayImage?
+        var listeners: [PagePreviewHandler] = []
+    }
+    private var deliveries: [String: Delivery] = [:]
 
-    init(fetch: @escaping @Sendable (PluginResourceRequest) async throws -> Data = {
-        try await PluginResourceTransport.data(for: $0)
-    }) {
-        self.fetch = fetch
+    init() {
+        fetch = { try await PluginResourceTransport.pageData(for: $0, maxPixel: $1, preview: $2) }
+    }
+    init(fetch: @escaping @Sendable (PluginResourceRequest) async throws -> Data) {
+        self.fetch = { resource, _, _ in try await fetch(resource) }
+    }
+    init(stream: @escaping Fetch) { fetch = stream }
+
+    private func publish(_ image: DisplayImage, key: String, id: UUID) async {
+        guard !closed, var delivery = deliveries[key], delivery.id == id, delivery.preview == nil else { return }
+        delivery.preview = image
+        deliveries[key] = delivery
+        for listener in delivery.listeners { await listener(image) }
     }
 
     /// A cache belongs to exactly one reader generation. A new book gets a fresh one.
@@ -277,6 +293,7 @@ actor RemotePageCache {
         pages = RemotePageStore(maxBytes: pages.maxBytes)
         for task in inFlight.values { task.cancel() }
         inFlight.removeAll()
+        deliveries.removeAll()
         await prefetchScheduler.cancel()
     }
 
@@ -294,15 +311,16 @@ actor RemotePageCache {
     /// keep trying (with backoff) rather than flashing "couldn't load" for a page that will load.
     private static let maxAttempts = 3
 
-    func image(for url: URL, maxPixel: Int) async -> DisplayImage? {
-        await image(for: PluginResourceRegistry.shared.request(for: url), maxPixel: maxPixel)
+    func image(for url: URL, maxPixel: Int, preview: PagePreviewHandler? = nil) async -> DisplayImage? {
+        await load(PluginResourceRegistry.shared.request(for: url), maxPixel: maxPixel, speculative: false, preview: preview)
     }
 
     func image(for request: PluginResourceRequest, maxPixel: Int) async -> DisplayImage? {
         await load(request, maxPixel: maxPixel, speculative: false)
     }
 
-    private func load(_ request: PluginResourceRequest, maxPixel: Int, speculative: Bool) async -> DisplayImage? {
+    private func load(_ request: PluginResourceRequest, maxPixel: Int, speculative: Bool,
+                      preview: PagePreviewHandler? = nil) async -> DisplayImage? {
         guard !closed, !Task.isCancelled else { return nil }
         let key = request.cacheKey(maxPixel: maxPixel)
         if !speculative { pages.demand(key) }
@@ -312,17 +330,28 @@ actor RemotePageCache {
         }
         if let running = inFlight[key] {
             ReaderPerformance.event("remote_page_cache coalesced")
+            if let preview {
+                if let image = deliveries[key]?.preview { await preview(image) }
+                else { deliveries[key]?.listeners.append(preview) }
+            }
             let result = await running.value
             return closed ? nil : result
         }
         ReaderPerformance.event("remote_page_cache miss")
         let startedAt = ReaderPerformance.now()
         let fetch = self.fetch
+        var delivery = Delivery()
+        if let preview { delivery.listeners.append(preview) }
+        deliveries[key] = delivery
+        let id = delivery.id
+        let emit: @Sendable (DisplayImage) -> Void = { [weak self] image in
+            Task { await self?.publish(image, key: key, id: id) }
+        }
         let task = Task<DisplayImage?, Never>.detached(priority: speculative ? .utility : .userInitiated) {
             for attempt in 0..<Self.maxAttempts {
                 if Task.isCancelled { return nil }
                 do {
-                    let data = try await fetch(request)
+                    let data = try await fetch(request, maxPixel, emit)
                     try Task.checkCancellation()
                     if let image = autoreleasepool(invoking: { ImageLoader.decodeDisplay(data: data, maxPixel: maxPixel) }) { return image }
                 } catch let error as PluginResourceError {
@@ -343,6 +372,7 @@ actor RemotePageCache {
             milliseconds: ReaderPerformance.milliseconds(since: startedAt)
         )
         inFlight[key] = nil
+        deliveries[key] = nil
         guard !closed else { return nil }
         if let img { pages.insert(key, img) }
         return img

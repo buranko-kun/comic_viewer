@@ -23,11 +23,12 @@ enum ReaderPageSource: Sendable {
     func loadVisiblePage(
         primary: URL,
         maxPixel: Int,
-        cache: ImageCache
+        cache: ImageCache,
+        preview: PagePreviewHandler? = nil
     ) async -> DisplayImage? {
         switch self {
         case .remote:
-            return await cache.remotePages.image(for: primary, maxPixel: maxPixel)
+            return await cache.remotePages.image(for: primary, maxPixel: maxPixel, preview: preview)
 
         case .offline(let pages):
             guard let local = pages[primary] else { return nil }

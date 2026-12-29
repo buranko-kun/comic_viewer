@@ -229,14 +229,22 @@ struct NativeContinuousComicReader: NSViewRepresentable {
                 host.show(resident.cgImage)
                 if aspects[index] == resident.pixelSize.width / resident.pixelSize.height { return }
             } else { host.showLoading() }
+            let ticket = UUID()
+            host.previewTicket = ticket
             let pixels = min(4096, Int(max(1, contentWidth) * (scroll?.window?.backingScaleFactor ?? 2) * 2))
             tasks[index] = Task { @MainActor [weak self, model] in
                 guard !Task.isCancelled else { return }
                 let image: DisplayImage?
                 if let resident { image = resident }
-                else { image = await model.continuousPage(at: index, maxPixel: pixels) }
+                else {
+                    image = await model.continuousPage(at: index, maxPixel: pixels) { [weak self, weak host] preview in
+                        guard let host, host.previewTicket == ticket, self?.hosts[index] === host else { return }
+                        host.show(preview.cgImage)
+                    }
+                }
                 guard !Task.isCancelled, let self, let host = self.hosts[index] else { return }
                 tasks[index] = nil
+                host.previewTicket = nil
                 if let image {
                     if resident == nil { host.show(image.cgImage) }
                     let aspect = CGFloat(image.cgImage.width) / CGFloat(image.cgImage.height)
@@ -263,6 +271,7 @@ final class ContinuousReaderScrollView: NSScrollView {
     override func layout() { super.layout(); didLayout?() }
 }
 final class ContinuousReaderPageHost: NSView {
+    var previewTicket: UUID?
     let image = ContinuousReaderImageView()
     let label = NSTextField(labelWithString: "")
     let retryButton = NSButton(title: "Retry page", target: nil, action: nil)
@@ -285,6 +294,7 @@ final class ContinuousReaderPageHost: NSView {
         retryButton.frame = CGRect(x: bounds.midX - 50, y: bounds.midY - 34, width: 100, height: 28)
     }
     func prepare(page: Int) {
+        previewTicket = nil
         image.image = nil
         image.setAccessibilityLabel("Page \(page + 1)")
         label.stringValue = "Loading page \(page + 1)…"
@@ -292,6 +302,7 @@ final class ContinuousReaderPageHost: NSView {
         showLoading()
     }
     func recycle() {
+        previewTicket = nil
         image.image = nil
         removeFromSuperview()
     }

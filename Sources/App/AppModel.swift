@@ -70,8 +70,8 @@ final class AppModel {
     func residentContinuousPage(at index: Int) -> DisplayImage? {
         reader.residentContinuousPage(at: index)
     }
-    func continuousPage(at index: Int, maxPixel: Int) async -> DisplayImage? {
-        await reader.continuousPage(at: index, maxPixel: maxPixel)
+    func continuousPage(at index: Int, maxPixel: Int, preview: PagePreviewHandler? = nil) async -> DisplayImage? {
+        await reader.continuousPage(at: index, maxPixel: maxPixel, preview: preview)
     }
     func firstOfChapter() { reader.firstOfChapter() }
     func lastOfChapter() { reader.lastOfChapter() }
