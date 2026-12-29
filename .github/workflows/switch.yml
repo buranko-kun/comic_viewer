@@ -21,7 +21,7 @@ jobs:
       - name: Build homebrew executable
         working-directory: Switch
         run: |
-          docker run --rm -v "$PWD:/src" -w /src devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 make
+          docker run --rm -v "$PWD:/src" -w /src devkitpro/devkita64@sha256:1fc388c3a0d34bd2045a6dadcb1020e069d5f876a187fd705de14b4440c00282 sh -c 'ls /opt/devkitpro/portlibs/switch/lib; ls /opt/devkitpro/portlibs/switch/include; cat /opt/devkitpro/portlibs/switch/lib/pkgconfig/libcurl.pc; make'
           test "$(dd if=build/ComicViewer.nro bs=1 skip=16 count=4 status=none)" = NRO0
           mkdir -p package/switch/ComicViewer
           cp build/ComicViewer.nro package/switch/ComicViewer/
