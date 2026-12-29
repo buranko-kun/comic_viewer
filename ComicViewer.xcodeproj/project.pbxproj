@@ -33,6 +33,7 @@
 		BC4B2D896E7E5AEC884C90A2 /* BrowseState.swift in Sources */ = {isa = PBXBuildFile; fileRef = 37798095DFFDC6080250989E /* BrowseState.swift */; };
 		0D6CF1CF61A9B0F3369D161B /* CollectionCoverViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3CF074546475921A8A80E51 /* CollectionCoverViews.swift */; };
 		0F97FF301E9CC68401AB0C99 /* ImageCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75B949C4BC1A5CD1273F7148 /* ImageCache.swift */; };
+		DDD32C3DF1287E28B5F9CE20 /* OnlinePageBuffer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4C1C8CBBA5F8196CCFB59105 /* OnlinePageBuffer.swift */; };
 		1305F58642E0CE2FE0863C9B /* SwiftTorrent in Frameworks */ = {isa = PBXBuildFile; productRef = 19E025688B7F8074138CF47D /* SwiftTorrent */; };
 		13688B7708CADD82DF8D7D4B /* ServerConnection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2AE0A62AEC32CDC57F8B85BE /* ServerConnection.swift */; };
 		13BD0515D91F2C977692D8C7 /* StorageView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43B6E0B1ED6A107C0FE6AA52 /* StorageView.swift */; };
@@ -372,6 +373,7 @@
 		711EA25C461BFA8D80556BC8 /* ArchiveTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchiveTest.swift; sourceTree = "<group>"; };
 		758250795B3F59CE7C14AA2C /* DirectoryWatcher.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DirectoryWatcher.swift; sourceTree = "<group>"; };
 		75B949C4BC1A5CD1273F7148 /* ImageCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImageCache.swift; sourceTree = "<group>"; };
+		4C1C8CBBA5F8196CCFB59105 /* OnlinePageBuffer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OnlinePageBuffer.swift; sourceTree = "<group>"; };
 		76507FC5B044F58229F93084 /* SourcePluginContract.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourcePluginContract.swift; sourceTree = "<group>"; };
 		765973BD68B2CE1415233350 /* BonjourBrowser.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BonjourBrowser.swift; sourceTree = "<group>"; };
 		7846955F404DC089B99B6490 /* Collections.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Collections.swift; sourceTree = "<group>"; };
@@ -802,6 +804,7 @@
 			children = (
 				A311CCF811CA961B49FE9827 /* DisplayImage.swift */,
 				75B949C4BC1A5CD1273F7148 /* ImageCache.swift */,
+				4C1C8CBBA5F8196CCFB59105 /* OnlinePageBuffer.swift */,
 				DE4BF5C4FA05E9B75EA66BC5 /* ImageLoader.swift */,
 				0CE71CEFE8C505DEF4E5DDE7 /* PagePreview.swift */,
 				C70946B8D1BFF5509BBE87C5 /* Orientation.swift */,
@@ -1288,6 +1291,7 @@
 				2E6B0A57582862736D35C70A /* DownloadsView.swift in Sources */,
 				E6F1E7197F8F0FCDABA02BDC /* FileScanner.swift in Sources */,
 				0F97FF301E9CC68401AB0C99 /* ImageCache.swift in Sources */,
+				DDD32C3DF1287E28B5F9CE20 /* OnlinePageBuffer.swift in Sources */,
 				81424BAA3FADF966AD65EA2F /* ImageLoader.swift in Sources */,
 				2C1C34582992B7BBE3A8278E /* PagePreview.swift in Sources */,
 				B6BEFB7080B66AA3DDEE9409 /* JSONCatalogProvider.swift in Sources */,

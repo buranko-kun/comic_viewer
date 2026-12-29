@@ -62,6 +62,7 @@ final class ReaderSession {
     var decodedCacheBytes: Int { get async { await cache.estimatedMemoryBytes } }
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
+    @ObservationIgnored private var readAhead = PageReadAhead()
     private var openStartedAt: UInt64?
 
     var counter: String {
@@ -91,6 +92,7 @@ final class ReaderSession {
         loadTask?.cancel()
         loadTask = nil
         replacePageCache()
+        readAhead = PageReadAhead()
         stateStore.cancel()
 
         current = nil
@@ -272,7 +274,11 @@ final class ReaderSession {
             // Decode while resolving inherited settings. Publish only when both are ready.
             guard !Task.isCancelled, token == loadToken else { return }
             if source.isRemote, readingLayout() == .pages {
-                await cache.remotePages.focus(on: [url] + navigation.remoteNeighbors(), maxPixel: maxPixel)
+                readAhead.turn(at: requestedAt)
+                let near = navigation.remoteNeighbors(ahead: readAhead.depth)
+                let targets = navigation.remoteNeighbors(ahead: readAhead.depth, includeTail: true)
+                await cache.remotePages.focus(on: [url] + targets, maxPixel: maxPixel,
+                    concurrency: readAhead.concurrency, nearCount: near.count)
                 guard !Task.isCancelled, token == loadToken else { return }
             }
             async let decoded = source.loadVisiblePage(
@@ -288,8 +294,7 @@ final class ReaderSession {
                     self.finishOpening()
                     OnlinePageMetrics.totals.withLock {
                         $0.previews += 1
-                        $0.visible += 1
-                        $0.visibleMS += ReaderPerformance.milliseconds(since: requestedAt)
+                        $0.recordVisible(ReaderPerformance.milliseconds(since: requestedAt))
                     }
                     ReaderPerformance.metric("reader_page_preview", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
                     if let start = self.openStartedAt {
@@ -306,8 +311,7 @@ final class ReaderSession {
             let hadPreview = !isLoadingPage
             if !hadPreview, source.isRemote, img != nil, readingLayout() == .pages {
                 OnlinePageMetrics.totals.withLock {
-                    $0.visible += 1
-                    $0.visibleMS += ReaderPerformance.milliseconds(since: requestedAt)
+                    $0.recordVisible(ReaderPerformance.milliseconds(since: requestedAt))
                 }
             }
             isLoadingPage = false

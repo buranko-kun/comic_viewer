@@ -20,7 +20,7 @@ actor RemotePrefetchScheduler {
     }
 
     /// Replace the current queued target and begin pumping it in bounded batches.
-    func setTarget(_ urls: [URL], maxPixel: Int) {
+    func setTarget(_ urls: [URL], maxPixel: Int, concurrency: Int? = nil, serialAfter: Int = .max) {
         generation &+= 1
         let currentGeneration = generation
         pumpTask?.cancel()
@@ -37,8 +37,9 @@ actor RemotePrefetchScheduler {
         }
 
         let work = target
+        let slots = min(maxConcurrent, max(1, concurrency ?? maxConcurrent))
         pumpTask = Task { [weak self] in
-            await self?.pump(work, generation: currentGeneration)
+            await self?.pump(work, generation: currentGeneration, slots: slots, serialAfter: serialAfter)
         }
     }
 
@@ -51,7 +52,7 @@ actor RemotePrefetchScheduler {
 
     private func pump(
         _ work: [(url: URL, maxPixel: Int)],
-        generation: Int
+        generation: Int, slots: Int, serialAfter: Int
     ) async {
         var next = 0
 
@@ -60,7 +61,8 @@ actor RemotePrefetchScheduler {
         await withTaskGroup(of: Void.self) { group in
             while next < work.count {
                 guard generation == self.generation, !Task.isCancelled else { return }
-                if next >= maxConcurrent { await group.next() }
+                if next >= serialAfter { await group.waitForAll() }
+                else if next >= slots { _ = await group.next() }
                 guard generation == self.generation, !Task.isCancelled else { return }
                 let item = work[next]
                 group.addTask { await load(item.url, item.maxPixel) }

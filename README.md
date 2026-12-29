@@ -97,10 +97,14 @@ have separate 96 MiB local and 64 MiB remote budgets; these are cache limits, no
 
 ## Streaming online pages on macOS
 
-In paged mode the reader prepares up to five pages ahead and one behind,
-reversing direction as you turn back. Previews and compressed bytes share a
-24 MiB allowance within the 128 MiB remote cache budget. Prepared pages show
-a preview and decode full display quality without a second download.
+In paged mode the reader prepares 12–15 pages ahead and one behind. Faster
+turns increase concurrency from two to four. Issues of up to 48 pages can
+continue downloading in the reading direction one page at a time after
+nearby work finishes. This can use extra bandwidth. Original image bytes
+use up to 96 MiB of temporary disk per open comic, cleared on reader close.
+512-pixel previews and fallback bytes share a 24 MiB allowance within the
+128 MiB remote cache budget. Files are unencrypted in the private work
+directory. Abandoned runs are removed at the next launch.
 
 For progressive JPEGs, the reader can show a 768-pixel preview as soon as the
 first scan arrives, then replace it with the normal display-resolution page.
@@ -113,6 +117,8 @@ Memory recordings include cumulative counts of full cache hits, prepared pages,
 in-progress requests, cold loads, decoded progressive scans, previews shown
 and visible paged loads. Divide the change in page_visible_total_ms by the
 change in page_visible for mean time to the first displayed image.
+The recording also counts disk hits without a prepared preview, visible loads
+under 50 ms and at least 500 ms, and the longest wait in milliseconds.
 
 ## Recording memory on macOS
 

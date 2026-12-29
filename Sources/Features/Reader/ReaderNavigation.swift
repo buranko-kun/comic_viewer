@@ -248,8 +248,12 @@ struct ReaderNavigation {
         return result
     }
 
-    func remoteNeighbors() -> [URL] {
-        [1, 2, 3, 4, 5, -1].compactMap { distance in
+    func remoteNeighbors(ahead: Int = 5, includeTail: Bool = false) -> [URL] {
+        var distances = Array(1...max(1, ahead)) + [-1]
+        if includeTail && items.count <= 48 && ahead < items.count {
+            distances += Array((ahead + 1)...items.count)
+        }
+        return distances.compactMap { distance in
             let position = index + direction * distance
             return items.indices.contains(position) ? items[position] : nil
         }

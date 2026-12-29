@@ -7,6 +7,55 @@ import Swifter
 @testable import ComicViewer
 
 final class ImageCacheTests: XCTestCase {
+    func testPaceExpandsWindowAndReturnsToNormalAfterPause() {
+        var pace = PageReadAhead()
+        pace.turn(at: 1)
+        XCTAssertEqual(pace.depth, 12)
+        XCTAssertEqual(pace.concurrency, 2)
+        pace.turn(at: 400_000_000)
+        pace.turn(at: 800_000_000)
+        XCTAssertEqual(pace.depth, 15)
+        XCTAssertEqual(pace.concurrency, 4)
+        pace.turn(at: 3_000_000_000)
+        XCTAssertEqual(pace.concurrency, 2)
+        var nav = ReaderNavigation()
+        let urls = (0..<49).map { URL(string: "https://fixture.invalid/\($0)")! }
+        nav.configure(items: urls, folder: nil)
+        XCTAssertEqual(nav.remoteNeighbors(ahead: 12, includeTail: true).count, 12)
+        nav.configure(items: Array(urls.prefix(34)), folder: nil)
+        XCTAssertEqual(nav.remoteNeighbors(ahead: 12, includeTail: true), Array(urls[1..<34]))
+    }
+
+    func testCompressedBufferEvictionAndClose() async {
+        let buffer = OnlinePageBuffer(limit: 6)
+        let payload = Data([1,2,3])
+        await buffer.save(payload, key: "one")
+        await buffer.save(payload, key: "two")
+        let first = await buffer.read("one")
+        XCTAssertEqual(first, payload)
+        await buffer.save(payload, key: "three")
+        let victim = await buffer.read("two")
+        let cost = await buffer.bytes
+        XCTAssertNil(victim)
+        XCTAssertEqual(cost, 6)
+        await buffer.close()
+        let stale = await buffer.read("one")
+        let accepted = await buffer.save(payload, key: "late")
+        let remaining = await buffer.bytes
+        XCTAssertNil(stale)
+        XCTAssertFalse(accepted)
+        XCTAssertEqual(remaining, 0)
+    }
+
+    func testVisibleLatencyBuckets() {
+        var metrics = OnlinePageMetrics()
+        for ms in [10.0, 49.9, 50, 500, 2430] { metrics.recordVisible(ms) }
+        XCTAssertEqual(metrics.visible, 5)
+        XCTAssertEqual(metrics.under50, 2)
+        XCTAssertEqual(metrics.over500, 2)
+        XCTAssertEqual(metrics.slowest, 2430)
+    }
+
     func testReadingWindowFollowsPageTurns() {
         let urls = (0..<12).map { URL(string: "https://fixture.invalid/\($0)")! }
         var navigation = ReaderNavigation()
@@ -42,7 +91,7 @@ final class ImageCacheTests: XCTestCase {
         await cache.focus(on: [pages[1]], maxPixel: 2048)
         var heights: [Int] = []
         let full = await cache.image(for: pages[1], maxPixel: 2048) { heights.append($0.cgImage.height) }
-        XCTAssertEqual(heights, [768])
+        XCTAssertEqual(heights, [512])
         XCTAssertEqual(full?.cgImage.height, 1500)
         let calls = await counter.calls
         XCTAssertEqual(calls, 1)

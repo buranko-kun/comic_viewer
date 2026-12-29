@@ -8,8 +8,17 @@ struct OnlinePageMetrics: Sendable {
     var fullHits = 0, preparedHits = 0, waiting = 0, cold = 0
     var scans = 0, previews = 0, visible = 0
     var visibleMS = 0.0
+    var diskHits = 0, under50 = 0, over500 = 0, slowest = 0
+    mutating func recordVisible(_ milliseconds: Double) {
+        visible += 1
+        visibleMS += milliseconds
+        if milliseconds < 50 { under50 += 1 }
+        if milliseconds >= 500 { over500 += 1 }
+        slowest = max(slowest, Int(milliseconds))
+    }
     var values: [Int] {
-        [fullHits, preparedHits, waiting, cold, scans, previews, visible, Int(visibleMS)]
+        [fullHits, preparedHits, waiting, cold, scans, previews, visible, Int(visibleMS),
+         diskHits, under50, over500, slowest]
     }
 }
 
