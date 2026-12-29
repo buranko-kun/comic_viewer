@@ -1,7 +1,7 @@
 #pragma once
 #include "screen.hpp"
 #include "page.hpp"
-#include "storage.hpp"
+#include "download.hpp"
 #include <set>
 #include <functional>
 
@@ -41,6 +41,7 @@ struct Reader {
     const Mac& mac;
     const Book& book;
     storage::Store store;
+    bool offline=false;
     std::set<int> visited;
     double elapsed=0;
     bool conflict=false;
@@ -52,14 +53,15 @@ struct Reader {
     std::string error, result;
     Worker worker;
 
-    Reader(Screen& s,PadState& p,const Mac& m,const Book& b):
-        screen(s),pad(p),mac(m),book(b),store(m.fingerprint,b.id) {}
+    Reader(Screen& s,PadState& p,const Mac& m,const Book& b,bool local):
+        screen(s),pad(p),mac(m),book(b),store(local?storage::Download::lookup(b.id).store:
+        storage::Store(m.fingerprint,b.id)),offline(local) {}
 
     std::string savePosition(bool send) {
         if (shown<0) return {};
         auto mark=store.advance(shown,int(elapsed),int(visited.size()));
         bool saved=writable && store.save(mark);
-        if (!send) return saved ? "" : "Bookmark not saved. Check microSD.";
+        if (!send || offline) return saved ? "Saved locally" : "Bookmark not saved. Check microSD.";
         auto failure=store.sync(mac,mark);
         if (failure.empty()) return "Bookmark synced";
         return saved ? "Saved on Switch. Reopen to retry sync." : failure;
@@ -101,7 +103,10 @@ struct Reader {
         cached=-1;
         if (!worker.start([this]{
             std::string bytes;
-            result=mac.page(book.id,loading,bytes);
+            if (offline) {
+                bytes=storage::Download{store,count,book.title}.bytes(loading);
+                result=bytes.empty()?"Missing downloaded page.":"";
+            } else result=mac.page(book.id,loading,bytes);
             if (result.empty() && !pending.decode(bytes)) result="Invalid page image.";
         })) { error="Unable to start page loader."; dirty=true; }
     }
@@ -126,7 +131,10 @@ struct Reader {
         writable=store.init();
         auto local=store.bookmark();
         auto tick=std::chrono::steady_clock::now();
-        if (!worker.start([this]{ result=mac.pages(book.id,count,target); })) result="Could not start loader.";
+        if (offline) {
+            count=book.count;
+            target=std::clamp(local.index,0,count-1);
+        } else if (!worker.start([this]{ result=mac.pages(book.id,count,target); })) result="Could not start loader.";
         while (appletMainLoop()) {
             padUpdate(&pad);
             u64 down=padGetButtonsDown(&pad);

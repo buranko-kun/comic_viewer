@@ -1,6 +1,7 @@
 #include "client.hpp"
 #include "library.hpp"
 #include "storage.hpp"
+#include "download.hpp"
 #include <cassert>
 #include <iostream>
 
@@ -69,6 +70,19 @@ int main(int argc, char** argv) {
     assert(store.advance(9,21,4).sequence>mark.sequence);
     assert(store.sync(mac,mark).empty() && !store.bookmark().pending);
     assert(store.bookmark().index==8);
+    storage::Download file{storage::Store(mac.fingerprint,"offline"),0,"Offline test"};
+    std::atomic<int> done{0};
+    std::atomic<bool> cancel{false};
+    assert(!file.fetch(mac,done,cancel).empty() && done==1);
+    auto partial=storage::Download::shelf();
+    assert(partial.size()==1 && partial.books[0].count==0);
+    assert(file.fetch(mac,done,cancel).empty() && done==2);
+    auto downloads=storage::Download::shelf();
+    assert(downloads.size()==1 && downloads.books[0].count==2);
+    auto saved=storage::Download::lookup(downloads.books[0].id);
+    assert(saved.store.bookmark().index==1 && page.decode(saved.bytes(1)));
+    assert(saved.removePages() && storage::Download::shelf().size()==0);
+    assert(saved.store.bookmark().index==1);
     assert(shelf.parse(R"({"groups":[],"comics":[]})") && shelf.size()==0);
     mac.fingerprint = std::string(64, '0');
     assert(mac.reconnect().find("Certificate changed") == 0);

@@ -6,6 +6,9 @@ struct Place { std::string id, title; int cursor; };
 struct Tile { std::string id; Cover image; };
 struct Browser {
     Mac mac;
+    bool offline=false;
+    enum class Confirm { none, erase, sync };
+    Confirm confirm=Confirm::none;
     Screen screen;
     Shelf shelf, pending;
     std::vector<Place> path{{"", "Library", 0}};
@@ -16,6 +19,15 @@ struct Browser {
     bool busy=false, listing=false, reload=true, detail=false, dirty=true;
 
     void work() {
+        if (offline) {
+            error.clear();
+            if (listing) pending=storage::Download::shelf();
+            else {
+                auto file=storage::Download::lookup(tile.id);
+                if (!file.count || !tile.image.decode(file.bytes(0),1600)) error="No cover";
+            }
+            return;
+        }
         std::string body;
         error=mac.fetch(tile.id, !listing, body);
         if (!error.empty()) return;
@@ -73,6 +85,7 @@ struct Browser {
         }
     }
     void reset() {
+        confirm=Confirm::none;
         shelf={};
         message.clear();
         reload=true;
@@ -108,6 +121,85 @@ struct Browser {
         }
         return true;
     }
+    bool download(PadState& pad,const Book& b) {
+        auto file=offline ? storage::Download::lookup(b.id,true) :
+            storage::Download{storage::Store(mac.fingerprint,b.id),b.count,b.title};
+        if (!mac.valid() || file.store.pin!=mac.fingerprint) {
+            status="Connect to the original Mac first.";
+            return true;
+        }
+        std::atomic<int> done{0};
+        std::atomic<bool> cancel{false};
+        std::string outcome;
+        Worker job;
+        if (!job.start([&]{ outcome=file.fetch(mac,done,cancel); })) {
+            status="Cannot start download.";
+            return true;
+        }
+        int previous=-1;
+        while (!job.finish()) {
+            if (!appletMainLoop()) { cancel=true; return false; }
+            padUpdate(&pad);
+            auto down=padGetButtonsDown(&pad);
+            if (down&HidNpadButton_Plus) { cancel=true; return false; }
+            if (down&HidNpadButton_B) cancel=true;
+            int progress=done.load();
+            if (previous!=progress || down) {
+                notice(screen,b.title,cancel?"Pausing...":"Saved "+std::to_string(progress)+" pages      B   Pause");
+                previous=progress;
+            }
+            svcSleepThread(16000000);
+        }
+        if (offline && file.count>0 && done==file.count) {
+            cache.clear();
+            path.back().cursor=shelf.cursor;
+            reset();
+        }
+        status=outcome;
+        return true;
+    }
+    bool action(PadState& pad,u64 down) {
+        dirty=true;
+        finish(true);
+        auto& b=shelf.books[shelf.cursor];
+        auto file=offline?storage::Download::lookup(b.id,!b.count):
+            storage::Download{storage::Store(mac.fingerprint,b.id),b.count,b.title};
+        if (confirm!=Confirm::none) {
+            auto choice=confirm;
+            confirm=Confirm::none;
+            status.clear();
+            if (!(down&HidNpadButton_A)) return true;
+            if (choice==Confirm::erase) {
+                if (!file.removePages()) status="Could not remove all files.";
+                else { cache.clear(); reset(); }
+            } else {
+                notice(screen,b.title,"Syncing bookmark...");
+                status=file.store.sync(mac,file.store.bookmark());
+                if (status.empty()) status="Bookmark synced.";
+            }
+        } else if (offline && (down&HidNpadButton_Y)) {
+            confirm=Confirm::erase;
+            status="Remove pages from microSD?     A   Confirm     B   Cancel";
+        } else if (offline && b.count && (down&HidNpadButton_X)) {
+            auto mark=file.store.bookmark();
+            if (!mark.pending) status="No local changes.";
+            else if (mac.fingerprint!=file.store.pin || !mac.valid()) status="Connect to the original Mac first.";
+            else {
+                confirm=Confirm::sync;
+                status="Replace Mac bookmark with page "+std::to_string(mark.index+1)+"?    A   Confirm    B   Cancel";
+            }
+        } else if ((!offline && (down&HidNpadButton_X)) || (offline && !b.count && (down&HidNpadButton_A))) {
+            return download(pad,b);
+        } else if (down&HidNpadButton_A) {
+            Reader reader(screen,pad,mac,b,offline);
+            bool back=reader.run();
+            if (reader.shown>=0 && back) notice(screen,"Saving bookmark...",b.title);
+            reader.worker.finish(true);
+            status=reader.savePosition(true);
+            return back;
+        }
+        return true;
+    }
     void card(int x,int y,const Book& b,bool selected) {
         if (selected) screen.box(x-4,y-4,182,224,mint);
         screen.box(x,y,174,216,0xff302620);
@@ -133,7 +225,8 @@ struct Browser {
             card(95,200,book,true);
             screen.text(330,277,32,white,book.title,880);
             screen.text(330,325,21,mint,book.count>0?std::to_string(book.count)+" pages":"Page count unknown",800);
-            screen.text(330,387,19,grey,"A   Read",750);
+            screen.text(330,387,19,grey,!offline?"A   Read       X   Download to microSD":
+                book.count?"A   Read offline       X   Sync bookmark       Y   Remove":"A   Resume download       Y   Remove",890);
             screen.text(330,445,19,mint,status,880);
         } else if (!shelf.size()) {
             screen.text(48,315,26,white,!message.empty()?message:busy?"Loading library...":
@@ -155,9 +248,11 @@ struct Browser {
 }
 
 // Return -1 on display failure, 0 on application exit, 1 on back.
-int browse(const Mac& mac, PadState& pad) {
+int browse(const Mac& mac, PadState& pad,bool offline) {
     Browser browser;
     browser.mac=mac;
+    browser.offline=offline;
+    if (offline) browser.path.front().title="Downloads";
     if (!browser.screen.init()) return -1;
     int result=0;
     while (appletMainLoop()) {
@@ -165,15 +260,9 @@ int browse(const Mac& mac, PadState& pad) {
         u64 down=padGetButtonsDown(&pad);
         if (down & HidNpadButton_Plus) break;
         browser.finish();
-        if (browser.detail && (down & HidNpadButton_A)) {
-            browser.finish(true);
-            Reader reader(browser.screen,pad,mac,browser.shelf.books[browser.shelf.cursor]);
-            bool back=reader.run();
-            if (reader.shown>=0 && back) notice(browser.screen,"Saving bookmark...",reader.book.title);
-            reader.worker.finish(true);
-            browser.status=reader.savePosition(true);
-            if (!back) break;
-            browser.dirty=true;
+        if (browser.detail && down && (browser.confirm!=Browser::Confirm::none ||
+            (down & (HidNpadButton_A|HidNpadButton_X|HidNpadButton_Y)))) {
+            if (!browser.action(pad,down)) break;
             continue;
         }
         if (!browser.input(down)) { result=1; break; }

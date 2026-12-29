@@ -52,13 +52,13 @@ struct Shelf {
 struct Cover {
     static constexpr int width = 174, height = 216;
     std::vector<uint32_t> pixels;
-    bool decode(const std::string& jpeg) {
+    bool decode(const std::string& jpeg,int limit=600) {
         auto handle = tjInitDecompress();
         if (!handle) return false;
         int w=0, h=0, sub=0, space=0;
         auto data = reinterpret_cast<const unsigned char*>(jpeg.data());
         bool ok = tjDecompressHeader3(handle, data, jpeg.size(), &w, &h, &sub, &space) == 0 &&
-            w > 0 && h > 0 && w <= 600 && h <= 600;
+            w > 0 && h > 0 && w <= limit && h <= limit;
         std::vector<unsigned char> raw;
         if (ok) {
             raw.resize(w*h*4);

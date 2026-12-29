@@ -3,7 +3,7 @@
 enum class Action { up, down, select, back, quit };
 
 struct Menu {
-    static constexpr int count = 4;
+    static constexpr int count = 5;
     int row = 0;
     bool detail = false;
     bool running = true;

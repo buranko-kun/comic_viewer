@@ -33,7 +33,12 @@ class Mac(http.server.BaseHTTPRequestHandler):
                 for i in range(512)]})
         elif self.path == "/api/comic/book-0/pages":
             self.respond(200, {"count": 32, "progress": {"index": 7, "count": 32}})
-        elif self.path in ("/api/comic/book-0/thumb","/api/comic/book-0/page/7?w=1600"):
+        elif self.path == "/api/comic/offline/pages":
+            self.respond(200, {"count": 2, "progress": {"index": 1}})
+        elif self.path == "/api/comic/offline/page/1?w=1600" and requests.count(self.path)==1:
+            self.respond(503, {})
+        elif self.path in ("/api/comic/book-0/thumb","/api/comic/book-0/page/7?w=1600",
+                           "/api/comic/offline/page/0?w=1600","/api/comic/offline/page/1?w=1600"):
             stream = BytesIO()
             Image.new("RGB", (400, 600), (255, 0, 0)).save(stream, "JPEG")
             self.send_response(200)
@@ -80,4 +85,7 @@ with tempfile.TemporaryDirectory() as folder:
         server.shutdown()
         assert requests == ["/api/ping"] + ["/api/pair"]*4 + ["/api/library"]*2 + [
             "/api/library?dir=folder_1", "/api/comic/book-0/thumb", "/api/comic/book-0/pages",
-            "/api/comic/book-0/page/7?w=1600", "/api/comic/book-0/progress", "/api/library"]
+            "/api/comic/book-0/page/7?w=1600", "/api/comic/book-0/progress",
+            "/api/comic/offline/pages","/api/comic/offline/page/0?w=1600",
+            "/api/comic/offline/page/1?w=1600","/api/comic/offline/pages",
+            "/api/comic/offline/page/1?w=1600","/api/library"]
