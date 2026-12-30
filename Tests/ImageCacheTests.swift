@@ -7,6 +7,59 @@ import Swifter
 @testable import ComicViewer
 
 final class ImageCacheTests: XCTestCase {
+    @MainActor
+    func testFullPageSuppressesPendingPreviewAndLateCallbacks() async throws {
+        let gate = PreviewGate(start: ReaderPerformance.now())
+        gate.offer { XCTFail("Should not flash before full quality"); return true }
+        gate.finish()
+        gate.offer { XCTFail("Stale preview"); return true }
+        try await Task.sleep(for: .milliseconds(75))
+        XCTAssertFalse(gate.shown)
+    }
+
+    @MainActor
+    func testSlowPageGetsOnePreviewAndRapidTurnSkipsTimer() async throws {
+        let gate = PreviewGate(start: ReaderPerformance.now())
+        let shown = expectation(description: "Slow display")
+        gate.offer { shown.fulfill(); return true }
+        gate.offer { XCTFail("Duplicate preview"); return true }
+        await fulfillment(of: [shown], timeout: 2)
+        XCTAssertTrue(gate.shown)
+        gate.finish()
+        let rapid = PreviewGate(start: ReaderPerformance.now(), rapid: true)
+        rapid.offer { true }
+        XCTAssertTrue(rapid.shown)
+        rapid.finish()
+    }
+
+    func testComparisonBalancesSpeedGroupsAndSeparatesQualityTimes() {
+        var comparison = PreviewComparison()
+        let a = comparison.allowPreview(rapid: false)
+        let b = comparison.allowPreview(rapid: true)
+        XCTAssertNotEqual(comparison.allowPreview(rapid: true), b)
+        XCTAssertNotEqual(comparison.allowPreview(rapid: false), a)
+        var metrics = OnlinePageMetrics()
+        metrics.recordVisible(55)
+        metrics.arms[0].first(55, preview: true)
+        metrics.recordFull(130, arm: 0, hadPreview: true)
+        metrics.recordFull(30, arm: 1, hadPreview: false)
+        XCTAssertEqual(metrics.visible, 2)
+        XCTAssertEqual(metrics.visibleMS, 85)
+        XCTAssertEqual(metrics.fullMS, 160)
+        XCTAssertEqual(metrics.arms[0].visibleMS, 55)
+        XCTAssertEqual(metrics.arms[0].fullMS, 130)
+        XCTAssertEqual(metrics.arms[1].under50, 1)
+        XCTAssertEqual(metrics.arms[1].previews, 0)
+        XCTAssertEqual(metrics.arms[0].values.count, PageArmMetrics.columns.count)
+        var speed = PageReadAhead()
+        speed.turn(at: 100)
+        XCTAssertFalse(speed.rapid)
+        speed.turn(at: 300_000_100)
+        XCTAssertTrue(speed.rapid)
+        speed.turn(at: 650_000_100)
+        XCTAssertFalse(speed.rapid)
+    }
+
     func testPaceExpandsWindowAndReturnsToNormalAfterPause() {
         var pace = PageReadAhead()
         pace.turn(at: 1)

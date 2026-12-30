@@ -234,14 +234,19 @@ struct NativeContinuousComicReader: NSViewRepresentable {
             let pixels = min(4096, Int(max(1, contentWidth) * (scroll?.window?.backingScaleFactor ?? 2) * 2))
             tasks[index] = Task { @MainActor [weak self, model] in
                 guard !Task.isCancelled else { return }
+                let gate = PreviewGate(start: ReaderPerformance.now())
                 let image: DisplayImage?
                 if let resident { image = resident }
                 else {
                     image = await model.continuousPage(at: index, maxPixel: pixels) { [weak self, weak host] preview in
-                        guard let host, host.previewTicket == ticket, self?.hosts[index] === host else { return }
-                        host.show(preview.cgImage)
+                        gate.offer { [weak self, weak host] in
+                            guard let host, host.previewTicket == ticket, self?.hosts[index] === host else { return false }
+                            host.show(preview.cgImage)
+                            return true
+                        }
                     }
                 }
+                gate.finish()
                 guard !Task.isCancelled, let self, let host = self.hosts[index] else { return }
                 tasks[index] = nil
                 host.previewTicket = nil

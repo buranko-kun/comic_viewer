@@ -63,6 +63,7 @@ final class ReaderSession {
     private let stateStore = ReaderStateStore()
     private var loadToken = 0
     @ObservationIgnored private var readAhead = PageReadAhead()
+    @ObservationIgnored private var comparison = PreviewComparison()
     private var openStartedAt: UInt64?
 
     var counter: String {
@@ -273,7 +274,8 @@ final class ReaderSession {
 
             // Decode while resolving inherited settings. Publish only when both are ready.
             guard !Task.isCancelled, token == loadToken else { return }
-            if source.isRemote, readingLayout() == .pages {
+            let remotePaged = source.isRemote && readingLayout() == .pages
+            if remotePaged {
                 readAhead.turn(at: requestedAt)
                 let near = navigation.remoteNeighbors(ahead: readAhead.depth)
                 let targets = navigation.remoteNeighbors(ahead: readAhead.depth, includeTail: true)
@@ -281,37 +283,52 @@ final class ReaderSession {
                     concurrency: readAhead.concurrency, nearCount: near.count)
                 guard !Task.isCancelled, token == loadToken else { return }
             }
-            async let decoded = source.loadVisiblePage(
-                primary: url,
-                maxPixel: maxPixel,
-                cache: cache,
-                preview: { [weak self] image in
+            // Exclude opening a book from the page-turn comparison.
+            let arm: Int?
+            if remotePaged, PreviewComparison.enabled, openStartedAt == nil {
+                let assigned = comparison.allowPreview(rapid: readAhead.rapid) ? 0 : 1
+                arm = assigned
+                OnlinePageMetrics.totals.withLock { $0.arms[assigned].started += 1 }
+            } else { arm = nil }
+            let gate = PreviewGate(start: requestedAt, rapid: readAhead.rapid)
+            defer { gate.finish() }
+            let preview: PagePreviewHandler = { [weak self] image in
+                gate.offer { [weak self] in
                     guard let self, self.loadToken == token, self.cache === cache,
-                          self.isLoadingPage, self.readingLayout() == .pages else { return }
+                          self.isLoadingPage, self.readingLayout() == .pages else { return false }
                     self.current = image
                     self.renderTick &+= 1
                     self.isLoadingPage = false
                     self.finishOpening()
+                    let elapsed = ReaderPerformance.milliseconds(since: requestedAt)
                     OnlinePageMetrics.totals.withLock {
                         $0.previews += 1
-                        $0.recordVisible(ReaderPerformance.milliseconds(since: requestedAt))
+                        $0.recordVisible(elapsed)
+                        if let arm { $0.arms[arm].first(elapsed, preview: true) }
                     }
                     ReaderPerformance.metric("reader_page_preview", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
                     if let start = self.openStartedAt {
                         ReaderPerformance.metric("reader_first_visible_page", milliseconds: ReaderPerformance.milliseconds(since: start))
                         self.openStartedAt = nil
                     }
+                    return true
                 }
+            }
+            async let decoded = source.loadVisiblePage(
+                primary: url, maxPixel: maxPixel, cache: cache,
+                preview: remotePaged && arm != 1 ? preview : nil
             )
             if let comicKey { await ComicFormatStore.shared.load(comicKey) }
             let img = await decoded
+            gate.finish()
 
             guard !Task.isCancelled, token == loadToken else { return }
             ReaderPerformance.metric("reader_page_ready", milliseconds: ReaderPerformance.milliseconds(since: requestedAt))
-            let hadPreview = !isLoadingPage
-            if !hadPreview, source.isRemote, img != nil, readingLayout() == .pages {
+            let hadPreview = gate.shown
+            if remotePaged, img != nil {
+                let elapsed = ReaderPerformance.milliseconds(since: requestedAt)
                 OnlinePageMetrics.totals.withLock {
-                    $0.recordVisible(ReaderPerformance.milliseconds(since: requestedAt))
+                    $0.recordFull(elapsed, arm: arm, hadPreview: hadPreview)
                 }
             }
             isLoadingPage = false

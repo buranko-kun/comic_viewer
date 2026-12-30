@@ -67,12 +67,14 @@ actor OnlinePageBuffer {
 }
 
 struct PageReadAhead {
+    private(set) var rapid = false
     private var previous: UInt64?
     private var streak = 0
     var depth: Int { streak >= 2 ? 15 : 12 }
     var concurrency: Int { 2 + streak }
 
     mutating func turn(at now: UInt64) {
+        rapid = previous.map { now >= $0 && now - $0 < 350_000_000 } ?? false
         if let previous, now >= previous, now - previous < 1_500_000_000 {
             streak = min(2, streak + 1)
         } else {

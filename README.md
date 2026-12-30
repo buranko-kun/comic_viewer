@@ -120,6 +120,20 @@ change in page_visible for mean time to the first displayed image.
 The recording also counts disk hits without a prepared preview, visible loads
 under 50 ms and at least 500 ms, and the longest wait in milliseconds.
 
+Full quality gets a 50 ms head start before an available preview appears.
+In paged mode turns less than 350 ms apart can show a preview immediately.
+The final image always replaces the preview as soon as it is ready.
+
+Launch with `--memory-log --compare-previews` for a single-session comparison
+in the online paged reader. The first page of each book is excluded from
+the comparison columns. Within each speed group, successive pairs randomly
+assign one turn to adaptive display and the other to full quality only.
+Both prepare the same images. Compare the final `adaptive_*` and
+`no_preview_*` totals. Divide visible and full times by their respective
+counts. A turn interrupted before completion contributes only to stages
+it reached. Times end when the reader publishes the image, before screen
+refresh. Without the comparison flag all turns use adaptive display.
+
 ## Recording memory on macOS
 
 Choose **Help → Start Memory Recording** in a Debug or Release build. To include

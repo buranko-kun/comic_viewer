@@ -2,8 +2,84 @@ import Foundation
 import ImageIO
 import os
 
+/// Compare the act of displaying a preview, keeping downloads and decoding
+/// identical in both arms. Balance pairs separately for normal and fast turns.
+struct PreviewComparison {
+    static let enabled = ProcessInfo.processInfo.arguments.contains("--compare-previews")
+    private var next: [Bool: Bool] = [:]
+
+    mutating func allowPreview(rapid: Bool) -> Bool {
+        if let paired = next.removeValue(forKey: rapid) { return paired }
+        let first = Bool.random()
+        next[rapid] = !first
+        return first
+    }
+}
+
+/// Schedule only the optional preview. The full decode never waits on this timer.
+@MainActor
+final class PreviewGate {
+    private let deadline: UInt64
+    private var pending: Task<Void, Never>?
+    private var finished = false
+    private(set) var shown = false
+
+    init(start: UInt64, rapid: Bool = false) {
+        deadline = start + (rapid ? 0 : 50_000_000)
+    }
+
+    func offer(_ display: @escaping @MainActor () -> Bool) {
+        guard !finished, !shown, pending == nil else { return }
+        let now = ReaderPerformance.now()
+        guard now < deadline else { shown = display(); return }
+        let delay = deadline - now
+        pending = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: delay) } catch { return }
+            guard let self, !self.finished else { return }
+            self.shown = display()
+        }
+    }
+
+    func finish() {
+        finished = true
+        pending?.cancel()
+        pending = nil
+    }
+}
+
+struct PageArmMetrics: Sendable {
+    var started = 0, visible = 0, full = 0, under50 = 0, previews = 0
+    var visibleMS = 0.0, fullMS = 0.0
+    mutating func first(_ ms: Double, preview: Bool) {
+        visible += 1
+        visibleMS += ms
+        if ms < 50 { under50 += 1 }
+        if preview { previews += 1 }
+    }
+    mutating func ready(_ ms: Double) {
+        full += 1
+        fullMS += ms
+    }
+    static let columns = ["started", "visible", "visible_total_ms", "under_50ms", "previews", "full", "full_total_ms"]
+    var values: [Int] { [started, visible, Int(visibleMS), under50, previews, full, Int(fullMS)] }
+}
+
 /// Process totals, sampled by the existing opt-in memory recorder. No page identifiers.
 struct OnlinePageMetrics: Sendable {
+    static let comparisonColumns = ["adaptive", "no_preview"].flatMap { arm in
+        PageArmMetrics.columns.map { arm + "_" + $0 }
+    }
+    var arms = [PageArmMetrics(), PageArmMetrics()]
+    var full = 0, fullMS = 0.0
+    mutating func recordFull(_ ms: Double, arm: Int?, hadPreview: Bool) {
+        full += 1
+        fullMS += ms
+        if let arm {
+            arms[arm].ready(ms)
+            if !hadPreview { arms[arm].first(ms, preview: false) }
+        }
+        if !hadPreview { recordVisible(ms) }
+    }
     static let totals = OSAllocatedUnfairLock(initialState: OnlinePageMetrics())
     var fullHits = 0, preparedHits = 0, waiting = 0, cold = 0
     var scans = 0, previews = 0, visible = 0
@@ -18,7 +94,7 @@ struct OnlinePageMetrics: Sendable {
     }
     var values: [Int] {
         [fullHits, preparedHits, waiting, cold, scans, previews, visible, Int(visibleMS),
-         diskHits, under50, over500, slowest]
+         diskHits, under50, over500, slowest, full, Int(fullMS)] + arms.flatMap { $0.values }
     }
 }
 
