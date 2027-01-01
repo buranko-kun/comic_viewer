@@ -89,7 +89,15 @@ struct NativeSourcesSettingsPane: NSViewRepresentable {
                     entry.widthAnchor.constraint(equalTo: sourceRows.widthAnchor).isActive = true
                 }
             }
-            if previousPlugins != parent.plugins {
+            if let old = previousPlugins, !parent.plugins.isEmpty,
+               old.count == parent.plugins.count + 1,
+               let index = old.firstIndex(where: { !parent.plugins.contains($0) }),
+               old.filter({ $0 != old[index] }) == parent.plugins {
+                let removed = pluginRows.arrangedSubviews[index]
+                pluginRows.removeArrangedSubview(removed)
+                removed.removeFromSuperview()
+                previousPlugins = parent.plugins
+            } else if previousPlugins != parent.plugins {
                 previousPlugins = parent.plugins
                 clear(pluginRows)
                 if parent.plugins.isEmpty { pluginRows.addArrangedSubview(label("No source plugins installed.", secondary: true)) }

@@ -168,6 +168,7 @@ final class BrowseState {
     var invalidationRevision = 0
 
     func invalidatePlugin(_ id: String) {
+        guard selectedSourceKey == "plugin:" + id || stack.contains(where: { $0.sourceID == id }) else { return }
         if let first = stack.firstIndex(where: { $0.sourceID == id }) {
             stack.removeSubrange(first...)
             parentViews = Array(parentViews.prefix(first))

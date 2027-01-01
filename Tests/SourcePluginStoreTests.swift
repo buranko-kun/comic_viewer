@@ -1,3 +1,4 @@
+import Observation
 import XCTest
 @testable import ComicViewer
 
@@ -19,6 +20,54 @@ final class SourcePluginStoreTests: XCTestCase {
         try JSONDecoder().decode(SourcePluginManifest.self, from: Data("""
         {"id":"\(id)","name":"Fixture","version":"1.0"}
         """.utf8))
+    }
+
+    func testRemovingDisabledPluginsLeavesActiveCatalogsAlone() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var changes: [String] = []
+        let store = SourcePluginStore(baseDirectory: root, validate: { try self.manifest($0) },
+                                      didChange: { changes.append($0) })
+        let active = try await store.install(script: "fixture.active", sourceURL: root)
+        for id in ["fixture.one", "fixture.two", "fixture.three"] {
+            try await store.install(script: id, sourceURL: root)
+            store.setEnabled(id, enabled: false)
+        }
+        let disabled = store.plugins.filter { !$0.enabled }
+        let catalogs = CatalogAggregator(cacheDirectory: root, pluginStore: store)
+        changes.removeAll()
+        withObservationTracking {
+            _ = store.enabledPlugins
+        } onChange: {
+            XCTFail("Inactive edits should not wake active catalog observers")
+        }
+        for plugin in disabled {
+            store.remove(plugin)
+            XCTAssertNil(store.lastError)
+            XCTAssertNil(store.script(for: plugin))
+            catalogs.invalidatePlugin(plugin.id)
+        }
+        XCTAssertEqual(changes, disabled.map(\.id))
+        XCTAssertEqual(catalogs.revision, 0)
+        XCTAssertTrue(catalogs.sourceRevisions.isEmpty)
+        XCTAssertEqual(store.enabledPlugins, [active])
+        XCTAssertEqual(store.script(for: active), active.id)
+        let restored = SourcePluginStore(baseDirectory: root)
+        XCTAssertEqual(restored.enabledPlugins.map(\.id), [active.id])
+        XCTAssertEqual(restored.plugins.count, 1)
+    }
+
+    func testOnlySelectedPluginInvalidatesBrowseSearch() {
+        let state = BrowseState()
+        state.selectedSourceKey = "plugin:fixture.active"
+        state.searchResults = []
+        let revision = state.revision
+        state.invalidatePlugin("fixture.other")
+        XCTAssertEqual(state.revision, revision)
+        XCTAssertNotNil(state.searchResults)
+        state.invalidatePlugin("fixture.active")
+        XCTAssertEqual(state.revision, revision + 1)
+        XCTAssertNil(state.searchResults)
     }
 
     func testReloadChangesHashAndPreservesEnabledState() async throws {

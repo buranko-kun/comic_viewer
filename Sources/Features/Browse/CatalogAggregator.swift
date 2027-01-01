@@ -141,11 +141,23 @@ final class CatalogAggregator {
 
     func invalidatePlugin(_ id: String) {
         let key = "plugin:" + id
+        BrowseState.shared.invalidatePlugin(id)
+        if pluginStore.plugin(id: id)?.enabled != true {
+            // A previously disabled plugin normally has no live catalog to retire.
+            guard results[key] != nil || tasks[key] != nil || failures[key] != nil ||
+                    hydrated.contains(key) || startupShelves[key] != nil || coverWarmups[key] != nil ||
+                    cachedSources.contains(key) || previewSources.contains(key) || generations[key] != nil
+            else { return }
+            coverWarmups.removeValue(forKey: key)?.cancel()
+            hydrated.remove(key)
+            cachedSources.remove(key)
+            previewSources.remove(key)
+            startupShelves[key] = nil
+            setCatalog(nil, for: key)
+        }
         tasks.removeValue(forKey: key)?.cancel()
         generations[key] = nil
         failures[key] = nil
-        BrowseState.shared.invalidatePlugin(id)
-        if pluginStore.plugin(id: id)?.enabled != true { setCatalog(nil, for: key) }
         publish()
     }
 

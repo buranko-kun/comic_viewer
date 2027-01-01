@@ -6,7 +6,14 @@ import Observation
 final class SourcePluginStore {
     static let shared = SourcePluginStore()
 
-    private(set) var plugins: [SourcePlugin] = []
+    private(set) var plugins: [SourcePlugin] = [] {
+        didSet {
+            // Browsing observes only the enabled subset, independently of Settings.
+            let active = plugins.filter(\.enabled)
+            if enabledPlugins != active { enabledPlugins = active }
+        }
+    }
+    private(set) var enabledPlugins: [SourcePlugin] = []
 
     private(set) var lastError: String?
     private let baseDirectory: URL
@@ -36,10 +43,6 @@ final class SourcePluginStore {
 
     func plugin(id: String) -> SourcePlugin? {
         plugins.first { $0.id == id }
-    }
-
-    var enabledPlugins: [SourcePlugin] {
-        plugins.filter(\.enabled)
     }
 
     @discardableResult
@@ -95,6 +98,7 @@ final class SourcePluginStore {
     }
 
     func remove(_ plugin: SourcePlugin) {
+        guard plugins.contains(plugin) else { return }
         let candidate = plugins.filter { $0.id != plugin.id }
         do {
             // Commit the registry first: failure must not destroy the working script.

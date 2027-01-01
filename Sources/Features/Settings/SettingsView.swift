@@ -131,7 +131,6 @@ struct SettingsView: View {
             },
             removePlugin: { plugin in
                 plugins.remove(plugin); note = plugins.lastError
-                aggregator.invalidatePlugin(plugin.id)
             })
     }
 
