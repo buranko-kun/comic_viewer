@@ -16,6 +16,31 @@ final class CompletedDownloadOpeningTests: XCTestCase {
         }
     }
 
+    func testQueueRefillsOldestSlotAndCancelAllDoesNotRestart() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(suite)
+        defer {
+            defaults.removePersistentDomain(forName: suite)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let services = DownloadManager.Services(
+            offline: OfflineComicStore(directory: root.appendingPathComponent("offline")),
+            destination: DownloadDestinationStore(defaults: defaults),
+            libraryFolder: { _ in root }, rescan: {}, removed: { _, _ in },
+            notify: { _ in }, resources: { _ in [] }, mirrors: { _ in [] })
+        let queue = DownloadManager(defaults: defaults, services: services, transfers: MirrorFixture())
+        let books = (1...5).map { item(title: "Issue \($0)") }
+        for book in books { queue.download(book) }
+        XCTAssertEqual(queue.status(forItem: books[2].id), .queued)
+        queue.cancel(books[0].id)
+        XCTAssertEqual(queue.status(forItem: books[2].id), .downloading(nil))
+        XCTAssertEqual(queue.status(forItem: books[3].id), .queued)
+        queue.cancelAll()
+        XCTAssertEqual(queue.activeCount, 0)
+        XCTAssertTrue(queue.jobs.isEmpty)
+    }
+
     func testQueueRetriesNextMirrorAndPersistsOnlySuccess() async throws {
         let suite = UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))

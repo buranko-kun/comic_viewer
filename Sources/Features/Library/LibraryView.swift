@@ -20,7 +20,7 @@ struct LibraryView: View {
                      pixels: GridStyle.coverPixelSize(scale: displayScale))
     }
 
-    private let coverCache = ThumbnailCache.shared
+    @Environment(\.thumbnails) private var coverCache
     @State private var keyMonitor = KeyMonitor()
     @State private var dialogs = LibraryDialogState()
     @AppStorage("library.hideEmptyFolders") private var hideEmptyFolders = false

@@ -87,13 +87,15 @@ final class RemoteReadingHistory {
                 let oldKey = CentralStore.key(for: comic.url)
                 let stateDirectory = fileURL.deletingLastPathComponent().appendingPathComponent("state")
                 CentralStore.migrateOnlineState(from: oldKey, to: comic.readingKey, directory: stateDirectory)
-                if !NotionTracker.isTestHost {
+                #if ENABLE_NOTION
+                if !AppRuntime.isTestHost {
                     NotionTracker.shared.migrateComicIdentity(from: oldKey, to: comic.readingKey)
                     let marker = stateDirectory.appendingPathComponent(CentralStore.sha256(oldKey) + ".online-migrated")
                     if FileManager.default.fileExists(atPath: marker.path) {
                         NotionTracker.shared.migrateComicIdentity(from: comic.url.standardizedFileURL.path, to: comic.readingKey)
                     }
                 }
+                #endif
             }
         }
         let issue = ReadIssue(

@@ -957,7 +957,15 @@ final class NativeSettingsFormTests: XCTestCase {
         let suite = "NativeSettingsPaneTests." + UUID().uuidString
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
         defer { defaults.removePersistentDomain(forName: suite) }
-        for pane in ["reader", "appearance", "library", "sources", "storage", "backup", "downloads", "torrents", "sharing", "notion"] {
+        var expected = ["appearance", "reader", "library", "sources", "downloads", "storage", "backup", "sharing"]
+        #if ENABLE_TORRENTS
+        expected.append("torrents")
+        #endif
+        #if ENABLE_NOTION
+        expected.append("notion")
+        #endif
+        XCTAssertEqual(SettingsView.availablePanes.map(\.id), expected)
+        for pane in expected {
             defaults.set(pane, forKey: "settings.selectedPane")
             let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 660), styleMask: [.titled], backing: .buffered, defer: false)
             window.isReleasedWhenClosed = false

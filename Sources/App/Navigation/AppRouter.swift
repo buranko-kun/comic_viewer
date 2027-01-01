@@ -83,8 +83,19 @@ final class AppRouter {
                            localQuery: localQuery, collectionQuery: collectionQuery)
     }
 
+    // A navigation command can update several observable fields. Save only its
+    // final snapshot, synchronously, so quitting immediately still restores it.
+    @ObservationIgnored private var batchingNavigation = false
+    private func withNavigationUpdate(_ update: () -> Void) {
+        let nested = batchingNavigation
+        batchingNavigation = true
+        update()
+        batchingNavigation = nested
+        persistNavigation()
+    }
+
     private func persistNavigation() {
-        guard !restoringNavigation, route != .reader, let navigationStore else { return }
+        guard !batchingNavigation, !restoringNavigation, route != .reader, let navigationStore else { return }
         navigationStore.save(NavigationArchive(current: snapshot, local: localContext,
                                                back: history.back, forward: history.forward))
     }
@@ -113,17 +124,21 @@ final class AppRouter {
 
     func showLocalRoot() {
         rememberNavigation()
-        readingList.leave()
-        route = .local
-        path = []
-        selectedComic = nil
+        withNavigationUpdate {
+            readingList.leave()
+            route = .local
+            path = []
+            selectedComic = nil
+        }
     }
 
     func navigateToAncestor(_ index: Int) {
         guard path.indices.contains(index) else { return }
         rememberNavigation()
-        path = Array(path.prefix(index + 1))
-        selectedComic = nil
+        withNavigationUpdate {
+            path = Array(path.prefix(index + 1))
+            selectedComic = nil
+        }
     }
 
     func openCollection(_ id: String) {
@@ -140,10 +155,12 @@ final class AppRouter {
 
     func showShelf(_ kind: SmartCollectionKind) {
         rememberNavigation()
-        readingList.leave()
-        selectedCollection = nil
-        selectedSmartCollection = kind.rawValue
-        route = .collections
+        withNavigationUpdate {
+            readingList.leave()
+            selectedCollection = nil
+            selectedSmartCollection = kind.rawValue
+            route = .collections
+        }
     }
 
     @discardableResult
@@ -248,16 +265,20 @@ final class AppRouter {
             return
         }
         rememberNavigation()
-        selectedComic = nil
-        path.append(group.url)
+        withNavigationUpdate {
+            selectedComic = nil
+            path.append(group.url)
+        }
     }
 
     /// Open an issue: if it has chapters, drill into the chapter level; otherwise read it.
     func openIssue(_ comic: Comic, origin: ReaderOrigin = .home) {
         rememberNavigation()
         if comic.chapterCount > 0 {
-            selectedComic = comic
-            selectedComicOrigin = origin
+            withNavigationUpdate {
+                selectedComic = comic
+                selectedComicOrigin = origin
+            }
         } else {
             openComic(comic, origin: origin)
         }
@@ -341,9 +362,11 @@ final class AppRouter {
             return
         }
         rememberNavigation()
-        selectedComic = nil
-        path = [group.url]
-        route = .library
+        withNavigationUpdate {
+            selectedComic = nil
+            path = [group.url]
+            route = .library
+        }
     }
 
     /// Home shelves return to the same dashboard and scroll position on exit.
@@ -389,22 +412,26 @@ final class AppRouter {
     /// Explicit Home navigation always returns to the dashboard.
     func showHome() {
         rememberNavigation()
-        readingList.leave()
-        route = .library
-        path = []
-        selectedComic = nil
-        selectedComicOrigin = .home
-        showLibrary()
+        withNavigationUpdate {
+            readingList.leave()
+            route = .library
+            path = []
+            selectedComic = nil
+            selectedComicOrigin = .home
+            reader.flushProgress()
+        }
     }
 
     /// Restore the local library's previous folder, selection and query.
     func showLocal() {
         guard route != .local else { return }
         rememberNavigation()
-        readingList.leave()
-        route = .local
-        if let localContext { restore(localContext) }
-        else { path = []; selectedComic = nil }
+        withNavigationUpdate {
+            readingList.leave()
+            route = .local
+            if let localContext { restore(localContext) }
+            else { path = []; selectedComic = nil }
+        }
     }
 
     /// Open the unified online search surface.
@@ -427,9 +454,11 @@ final class AppRouter {
     /// Return to the previously browsed collection.
     func showCollections() {
         rememberNavigation()
-        readingList.leave()
-        selectedSmartCollection = nil
-        route = .collections
+        withNavigationUpdate {
+            readingList.leave()
+            selectedSmartCollection = nil
+            route = .collections
+        }
     }
 
     /// Go up one level: reader/browse → library, chapter level → folder listing, then

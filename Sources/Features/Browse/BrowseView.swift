@@ -86,7 +86,7 @@ struct BrowseView: View {
 
     /// "1000 comics · 22 without mirror" — reflects what's currently shown (respects search).
     /// In select mode, shows how many are selected instead.
-    private var countSummary: String {
+    private func countSummary(_ filteredComics: [RemoteComic]) -> String {
         if selecting { return "\(selectedIDs.count) selected · tap covers to choose" }
         if isFiltering { return "Searching…" }
         if aggregator.previewSources.contains(selectedCatalog?.id ?? "") {
@@ -126,30 +126,30 @@ struct BrowseView: View {
     /// The base set for the grid, then sorted + letter-indexed (memoized). The expensive text
     /// filter runs off the main thread (see `runSearchFilter`) and lands in `searchResults`; the
     /// cheap must-read Bool scan stays here.
-    private var display: DisplayResult {
+    private func display(base: [RemoteComic]) -> DisplayResult {
         if !browseState.activeQuery.isEmpty {
             // Search results arrive pre-ranked by relevance (see runSearchFilter); keep that order
             // and drop the A–Z rail, which only makes sense for an alphabetical list.
             return DisplayResult(comics: browseState.searchResults ?? [], letters: [])
         }
-        let base = levelComics
         if shuffling {
             return DisplayResult(comics: base, letters: randomLettersToken == displayToken ? randomLetters : [])
         }
         return displayCache.compute(base: base, sort: browseState.sortMode, token: displayToken, mustReadOnly: browseState.mustReadOnly)
     }
 
-    private var filteredComics: [RemoteComic] { display.comics }
 
     var body: some View {
         @Bindable var browseState = browseState
+        let base = levelComics
+        let result = display(base: base)
         return ZStack {
             Color.black.ignoresSafeArea()
             VStack(spacing: 0) {
-                topBar.zIndex(2)
+                topBar(base: base, result: result).zIndex(2)
                 if browseState.stack.isEmpty { catalogSections }
                 Divider().overlay(.white.opacity(0.12))
-                content
+                content(base: base, result: result)
                     .id(levelKey)
                     .transition(.asymmetric(insertion: .move(edge: .leading),
                                             removal: .move(edge: .trailing)))
@@ -160,7 +160,6 @@ struct BrowseView: View {
         .task(id: "\(displayToken)|random:\(shuffling)") {
             guard shuffling, !aggregator.previewSources.contains(selectedCatalog?.id ?? "") else { return }
             let token = displayToken
-            let base = levelComics
             let sort = browseState.sortMode
             let letters = await DisplayCache.shuffleLetters(base: base, sort: sort)
             guard !Task.isCancelled else { return }
@@ -228,19 +227,19 @@ struct BrowseView: View {
 
     // MARK: Content
 
-    @ViewBuilder private var content: some View {
+    @ViewBuilder private func content(base: [RemoteComic], result: DisplayResult) -> some View {
         if sources.sources.isEmpty && plugins.enabledPlugins.isEmpty {
             emptyNoSources
         } else if loadingChild {
             centered {
                 VStack { ProgressView().controlSize(.large); Button("Cancel") { cancelChild() } }
             }
-        } else if browseState.stack.isEmpty && selectedCatalog.map({ aggregator.isLoadingSource($0.id) }) == true && levelComics.isEmpty && levelFolders.isEmpty {
+        } else if browseState.stack.isEmpty && selectedCatalog.map({ aggregator.isLoadingSource($0.id) }) == true && base.isEmpty && levelFolders.isEmpty {
             centered { ProgressView().controlSize(.large) }
         } else if let childError {
             errorView(childError) { self.childError = nil; retryChild?() }
         } else {
-            grid
+            grid(base: base, result: result)
         }
     }
 
@@ -266,9 +265,8 @@ struct BrowseView: View {
     }
     private var shuffling: Bool { canShuffle && shelf.active }
 
-    private var grid: some View {
+    private func grid(base: [RemoteComic], result d: DisplayResult) -> some View {
         @Bindable var bs = browseState
-        let d = display
         let startup = browseState.stack.isEmpty ? selectedCatalog.flatMap { aggregator.startupShelves[$0.id] } : nil
         let items = shuffling ? shelf.sampleCatalog(d.comics, startup: startup, scope: levelKey) : d.comics
         return WindowedCoverGrid(
@@ -297,11 +295,11 @@ struct BrowseView: View {
             onBeforeLetterJump: { browseState.disableShuffle() },
             header: {
                 if browseState.stack.isEmpty, let selectedCatalog,
-                   aggregator.isLoadingSource(selectedCatalog.id), !levelComics.isEmpty,
+                   aggregator.isLoadingSource(selectedCatalog.id), !base.isEmpty,
                    aggregator.startupShelves[selectedCatalog.id] == nil {
                     HStack(spacing: 8) {
                         ProgressView().controlSize(.small)
-                        Text("Loading more comics… \(levelComics.count) loaded")
+                        Text("Loading more comics… \(base.count) loaded")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                     .padding(.horizontal, GridStyle.hPadding).padding(.top, 12)
@@ -411,7 +409,7 @@ struct BrowseView: View {
 
     // MARK: Top bar
 
-    private var topBar: some View {
+    private func topBar(base: [RemoteComic], result: DisplayResult) -> some View {
         @Bindable var browseState = browseState
         return SectionToolbar {
             HStack(spacing: 10) {
@@ -420,11 +418,11 @@ struct BrowseView: View {
                 }
                 SectionHeading(
                     title: browseState.stack.isEmpty ? "Online" : levelTitle,
-                    detail: countSummary
+                    detail: countSummary(result.comics)
                 )
             }
         } search: {
-            NavigationSearchField(prompt: selectedCatalog.map { "Search " + $0.name } ?? "Search this catalog", text: $browseState.searchText, onlineSuggestions: true, suggestionComics: levelComics, suggestionRevision: catalogRevision)
+            NavigationSearchField(prompt: selectedCatalog.map { "Search " + $0.name } ?? "Search this catalog", text: $browseState.searchText, onlineSuggestions: true, suggestionComics: base, suggestionRevision: catalogRevision)
         } actions: {
             HStack(spacing: 12) {
                 CoverSizeMenu(width: $coverWidth)
@@ -641,7 +639,7 @@ struct BrowseView: View {
 
     /// Open every selected comic's source page in the browser.
     private func openSelected() {
-        for url in filteredComics.filter({ selectedIDs.contains($0.id) }).compactMap(\.pageURL) {
+        for url in display(base: levelComics).comics.filter({ selectedIDs.contains($0.id) }).compactMap(\.pageURL) {
             NSWorkspace.shared.open(url)
         }
     }

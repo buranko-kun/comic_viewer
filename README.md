@@ -133,6 +133,29 @@ After 10 seconds away from Online, idle catalog data and search indexes can
 be released. Streamed ZIP comics of at least 512 MiB or 500 pages load on
 demand unless a feature explicitly requests the whole archive.
 
+## Optional macOS integrations
+
+The default project leaves Notion and BitTorrent out of the app and test bundle.
+Ordinary downloads, JavaScript sources, ComicVine, Wi-Fi sharing and OPDS remain
+available. The optional code stays in `Sources/Integrations/Notion` and
+`Sources/Integrations/Torrents`. Existing queues, credentials, preferences and
+seed records are retained. The default build does not collect Notion events.
+An optional build can resume existing work according to its saved settings.
+
+Choose one command from the repository root with Xcode closed.
+
+| Build | Command |
+| --- | --- |
+| Default | `xcodegen generate` |
+| Notion only | `python3 tools/configure_integrations.py --notion` |
+| Torrents only | `python3 tools/configure_integrations.py --torrents` |
+| Both | `python3 tools/configure_integrations.py --notion --torrents` |
+
+Rebuild after generation. The helper supplies target-specific Swift flags and
+adds the selected sources and tests. Only the torrent option adds SwiftTorrent.
+Keep the default generated project and package lock in version control.
+Regenerate the default project and resolve packages again after optional testing.
+
 ## Build
 
 The Xcode project is generated with [XcodeGen](https://github.com/yonasstephen/xcodegen) from
@@ -147,7 +170,7 @@ Do not launch a test product built with `CODE_SIGNING_ALLOWED=NO` as the everyda
 linker signature does not preserve the app's Keychain identity. Rebuild and launch with the
 configured developer certificate after running unsigned test builds.
 
-Background Notion sync never authorizes a Keychain dialog. Silent reads disable interaction for
+In builds with the optional tracker, background Notion sync never authorizes a Keychain dialog. Silent reads disable interaction for
 the legacy login Keychain as well as requesting noninteractive SecItem access. If macOS denies
 access, queued readings remain intact and Settings → Notion offers **Unlock Notion and sync**.
 Only explicit Settings actions may request authorization, and denied requests are not retried
@@ -246,11 +269,13 @@ rules and DOM scraper, so new comic sites can be added without modifying or fork
 See [SOURCE_PLUGINS.md](SOURCE_PLUGINS.md) and [examples/source-plugin-template.js](examples/source-plugin-template.js).
 
 
-## Torrent sharing
+## Torrent sharing (optional build)
 
 The macOS app can create BitTorrent v1 torrents from comics, folders, or series, seed them directly
 from the original files, copy magnet links, and download `.torrent` files or magnets. See
 [TORRENTS.md](TORRENTS.md).
+
+## Library and catalog performance
 
 Local library folder listings are prepared off the main thread and reused between section visits.
 Local cover grids and Home shelves recycle native cells, keeping image work near the visible
@@ -265,7 +290,7 @@ shuffle choice across launches. Dates use publication metadata and issue titles/
 available; year-only entries follow precisely dated issues within that year, and undated entries
 come last in both directions. Large catalogs still render in a window rather than loading all covers.
 
-## Notion reading tracker
+## Notion reading tracker (optional build)
 
 Settings → Notion connects to an existing Comics Tracker database. Create an internal Notion
 connection with read, insert, and update content capabilities, grant it access to the database,

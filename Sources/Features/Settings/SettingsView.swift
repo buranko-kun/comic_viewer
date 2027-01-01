@@ -18,18 +18,43 @@ struct SettingsView: View {
     @State private var developmentPlugin: SourcePlugin?
 
     @AppStorage("settings.selectedPane") private var selectedPane = "reader"
-    private let panes: [(id: String, title: String, icon: String, group: String)] = [
-        ("appearance", "Appearance", "paintbrush", "General"),
-        ("reader", "Reader", "book", "General"),
-        ("library", "Library", "books.vertical", "Content"),
-        ("sources", "Online Sources", "globe", "Content"),
-        ("downloads", "Downloads", "arrow.down.circle", "Content"),
-        ("storage", "Storage", "internaldrive", "Data"),
-        ("backup", "Backup", "arrow.up.arrow.down", "Data"),
-        ("sharing", "Sharing", "wifi", "Integrations"),
-        ("torrents", "Torrents", "arrow.triangle.2.circlepath", "Integrations"),
-        ("notion", "Notion", "square.grid.2x2", "Integrations")
-    ]
+    typealias Pane = (id: String, title: String, icon: String, group: String)
+    static let availablePanes: [Pane] = {
+        var result: [Pane] = [
+            ("appearance", "Appearance", "paintbrush", "General"),
+            ("reader", "Reader", "book", "General"),
+            ("library", "Library", "books.vertical", "Content"),
+            ("sources", "Online Sources", "globe", "Content"),
+            ("downloads", "Downloads", "arrow.down.circle", "Content"),
+            ("storage", "Storage", "internaldrive", "Data"),
+            ("backup", "Backup", "arrow.up.arrow.down", "Data"),
+            ("sharing", "Sharing", "wifi", "Integrations"),
+        ]
+        #if ENABLE_TORRENTS
+        result.append(("torrents", "Torrents", "arrow.triangle.2.circlepath", "Integrations"))
+        #endif
+        #if ENABLE_NOTION
+        result.append(("notion", "Notion", "square.grid.2x2", "Integrations"))
+        #endif
+        return result
+    }()
+    private var panes: [Pane] { Self.availablePanes }
+
+    @ViewBuilder private var refreshButton: some View {
+        switch selectedPane {
+        case "sources", "storage", "downloads":
+            Button("Refresh", systemImage: "arrow.clockwise", action: refreshPane)
+        #if ENABLE_TORRENTS
+        case "torrents":
+            Button("Refresh", systemImage: "arrow.clockwise", action: refreshPane)
+        #endif
+        #if ENABLE_NOTION
+        case "notion":
+            Button("Sync Now", systemImage: "arrow.clockwise", action: refreshPane)
+        #endif
+        default: EmptyView()
+        }
+    }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -58,10 +83,7 @@ struct SettingsView: View {
                 }
                 }
                 Spacer(minLength: 0)
-                if ["sources", "storage", "torrents", "downloads", "notion"].contains(selectedPane) {
-                    Button(action: refreshPane) { Label(selectedPane == "notion" ? "Sync Now" : "Refresh", systemImage: "arrow.clockwise") }
-                        .buttonStyle(.plain).foregroundStyle(.secondary).padding(12)
-                }
+                refreshButton.buttonStyle(.plain).foregroundStyle(.secondary).padding(12)
             }
             .padding(12).frame(width: 180).background(Color(white: 0.09))
             Divider()
@@ -73,13 +95,20 @@ struct SettingsView: View {
                 case "storage": StorageView()
                 case "backup": ReadingStateBackupTab()
                 case "downloads": DownloadsSettingsTab()
+                #if ENABLE_TORRENTS
                 case "torrents": TorrentSettingsTab()
+                #endif
                 case "sharing": SharingTab()
+                #if ENABLE_NOTION
                 case "notion": NotionTrackerSettingsTab()
+                #endif
                 default: ReaderTab()
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onAppear {
+            if !panes.contains(where: { $0.id == selectedPane }) { selectedPane = "reader" }
         }
         .frame(width: 920, height: 660)
         .background(Color(white: 0.06))
@@ -100,9 +129,13 @@ struct SettingsView: View {
         switch selectedPane {
         case "sources": Task { await aggregator.loadRoots(refresh: true) }
         case "storage": StorageUtility.shared.scan(library: library)
+        #if ENABLE_TORRENTS
         case "torrents": Task { await TorrentManager.shared.refreshStatuses() }
+        #endif
         case "downloads": downloads.offlineStore.reload()
+        #if ENABLE_NOTION
         case "notion": NotionTracker.shared.syncNow()
+        #endif
         default: break
         }
     }

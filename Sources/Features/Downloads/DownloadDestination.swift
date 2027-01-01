@@ -67,10 +67,18 @@ final class DownloadDestinationStore {
 struct TransfersQueueButton: View {
     var showLabel = false
     @Environment(DownloadManager.self) private var downloads
+    #if ENABLE_TORRENTS
     @State private var torrents = TorrentManager.shared
+    #endif
     @State private var showTransfers = false
 
-    private var activeCount: Int { downloads.activeCount + torrents.activeCount }
+    private var activeCount: Int {
+        #if ENABLE_TORRENTS
+        downloads.activeCount + torrents.activeCount
+        #else
+        downloads.activeCount
+        #endif
+    }
 
     var body: some View {
         Button { showTransfers = true } label: {
@@ -92,6 +100,7 @@ struct TransfersQueueButton: View {
     }
 }
 
+#if ENABLE_TORRENTS
 private struct TransfersView: View {
     private enum Tab: String, CaseIterable { case downloads = "Downloads", torrents = "Torrents" }
     @State private var tab: Tab = .downloads
@@ -113,3 +122,6 @@ private struct TransfersView: View {
         .background(AppSurface()).preferredColorScheme(.dark)
     }
 }
+#else
+private typealias TransfersView = DownloadsView
+#endif

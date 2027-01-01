@@ -17,7 +17,7 @@ struct ContentView: View {
     // Chapter thumbnail grid (toggled with T).
     @State private var showChapterGrid = false
     @State private var chapterGridPage = 0
-    private let thumbCache = ThumbnailCache.shared
+    @Environment(\.thumbnails) private var thumbCache
 
     private var navigation: ReaderIssueNavigator {
         ReaderIssueNavigator(model: model, router: router, library: library, flashToast: feedback.flashToast)
@@ -119,7 +119,8 @@ struct ContentView: View {
 
     private func toggleChapterGrid() {
         guard !model.chapterEntries.isEmpty else { feedback.flashToast("No chapters"); return }
-        chapterGridPage = 0
+        let current = model.chapterEntries.lastIndex { $0.index <= model.index } ?? 0
+        chapterGridPage = current / ChapterGridOverlay.pageSize(isPortrait: isPortrait)
         withAnimation(.easeInOut(duration: 0.12)) { showChapterGrid.toggle() }
     }
 
@@ -263,7 +264,7 @@ struct ContentView: View {
                 chapterGridPage = max(0, chapterGridPage - 1)
 
             case 124: // Right
-                let maxPage = max(0, (model.chapterEntries.count - 1) / 6)
+                let maxPage = max(0, (model.chapterEntries.count - 1) / ChapterGridOverlay.pageSize(isPortrait: isPortrait))
                 chapterGridPage = min(maxPage, chapterGridPage + 1)
 
             default:

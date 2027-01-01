@@ -103,6 +103,7 @@ enum ComicVine {
         return info
     }
 
+    #if ENABLE_NOTION
     /// Metadata for a reviewed Notion match. Credits come from the selected issue, never
     /// from an unrelated first issue. A one-issue volume (e.g. an omnibus) is unambiguous.
     static func trackerInfo(forVolume id: Int, issueNumber: String) async throws -> ComicInfo {
@@ -140,6 +141,8 @@ enum ComicVine {
     }
 
     /// Bucket ComicVine person credits (each `role` a comma-separated string) into ComicInfo roles.
+    #endif
+
     private static func mapCredits(_ people: [[String: Any]]) -> [String: [String]] {
         var roles: [String: [String]] = [:]
         for p in people {

@@ -105,6 +105,12 @@ actor ThumbnailCache {
     private var costs: [Key: Int] = [:]
     private var revisions: [URL: Int] = [:]
     private let maxBytes: Int
+    private var policyLimit = Int.max
+
+    func setMemoryLimit(_ bytes: Int) {
+        policyLimit = max(0, bytes)
+        trim()
+    }
     private(set) var estimatedMemoryBytes = 0
     var imageCount: Int { store.count }
     private let dir: URL
@@ -117,6 +123,7 @@ actor ThumbnailCache {
 
     func thumbnail(for url: URL, maxPixel: Int) async -> CGImage? {
         let maxPixel = max(1, maxPixel)
+        guard !Task.isCancelled else { return nil }
         if !url.isFileURL { return await RemoteImageCache.shared.image(for: url, maxPixel: maxPixel) }
         let key = Key(url: url, maxPixel: maxPixel)
         if let hit = store[key] { touch(key); return hit }
@@ -169,11 +176,15 @@ actor ThumbnailCache {
 
     private func insert(_ key: Key, _ cg: CGImage) {
         let cost = cg.bytesPerRow * cg.height
-        guard cost <= maxBytes else { return }
+        guard cost <= min(maxBytes, policyLimit) else { return }
         remove(key)
         store[key] = cg; costs[key] = cost; estimatedMemoryBytes += cost
         touch(key)
-        while estimatedMemoryBytes > maxBytes || order.count > 800 {
+        trim()
+    }
+
+    private func trim() {
+        while estimatedMemoryBytes > min(maxBytes, policyLimit) || order.count > 800 {
             guard let victim = order.first else { break }
             remove(victim)
         }

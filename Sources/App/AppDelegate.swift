@@ -1,6 +1,10 @@
 import AppKit
 import ScreenCaptureKit
 
+enum AppRuntime {
+    static var isTestHost: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil }
+}
+
 /// Routes Finder "Open With" and `open -a … file` (which arrive as
 /// `application(_:open:)` on the main thread) into the shared model.
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -13,7 +17,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
-            if NotionTracker.isTestHost { return }
+            if AppRuntime.isTestHost { return }
             if SourcePluginTest.isRequested {
                 // CLI arguments can suppress the initial SwiftUI window, so a
                 // view's .task is not a reliable entry point for fixture tests.
@@ -26,7 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
             ComicServer.shared.startIfEnabled()   // resume Wi-Fi sharing if left on
             Task.detached(priority: .utility) { TemporaryWorkStore.shared.removeAbandoned() }
+            #if ENABLE_NOTION
             NotionTracker.shared.start()
+            #endif
             #if DEBUG || PERFORMANCE_DIAGNOSTICS
             AppDebugBridge.shared.startIfRequested()
             #endif
@@ -35,9 +41,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         MainActor.assumeIsolated {
-            if NotionTracker.isTestHost { return }
+            if AppRuntime.isTestHost { return }
             AppRouter.shared.saveReadingListProgress()
             DownloadManager.shared.cancelAll()
+            #if ENABLE_TORRENTS
+            TorrentManager.SeedFile.flush()
+            #endif
             AppModel.shared.cleanupTempDirs()     // remove shared archive temp extractions
             ComicServer.shared.stop()             // stop sharing + clean server temp dirs
             #if DEBUG || PERFORMANCE_DIAGNOSTICS
@@ -146,16 +155,13 @@ final class AppDebugBridge {
             if let pages = job.totalPages { item["totalPages"] = pages }
             return item
         }
-        return ["pid": ProcessInfo.processInfo.processIdentifier,
+        var result: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier,
                 "time": ISO8601DateFormatter().string(from: Date()),
                 "route": String(describing: router.route),
                 "keyWindow": NSApp.keyWindow?.title ?? "",
                 "libraryComics": app.library.comics.count,
                 "libraryScanning": app.library.isScanning,
                 "sharingPort": ComicServer.shared.port,
-                "notionNeedsKeychainAccess": NotionTracker.shared.needsKeychainAccess,
-                "notionSyncBusy": NotionTracker.shared.isBusy,
-                "notionStatus": SourcePluginDiagnostics.redacted(NotionTracker.shared.message),
                 "sourceReports": SourcePluginDiagnostics.shared.reports.suffix(5).map {
                     ["source": $0.pluginID, "operation": $0.operation, "status": $0.status,
                      "error": SourcePluginDiagnostics.redacted($0.error ?? "", limit: 1000)]
@@ -175,6 +181,12 @@ final class AppDebugBridge {
                 "timelineScope": settings.timelineScope.rawValue,
                 "notice": AppNoticeCenter.shared.message ?? "", "downloads": downloads,
                 "windows": NSApp.windows.filter { $0.isVisible }.map { ["title": $0.title, "width": $0.frame.width, "height": $0.frame.height] as [String: Any] }]
+        #if ENABLE_NOTION
+        result["notionNeedsKeychainAccess"] = NotionTracker.shared.needsKeychainAccess
+        result["notionSyncBusy"] = NotionTracker.shared.isBusy
+        result["notionStatus"] = SourcePluginDiagnostics.redacted(NotionTracker.shared.message)
+        #endif
+        return result
     }
 
     private func snapshot() async throws -> [String: Any] {

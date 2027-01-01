@@ -6,11 +6,12 @@ struct LibraryHomeShelves<MenuContent: View>: View {
     @AppStorage("home.hiddenShelves") private var hiddenShelves = ""
     @AppStorage("home.shelfOrder") private var shelfOrder = ""
     @Environment(CollectionStore.self) private var collectionsStore
-    private let coverCache = ThumbnailCache.shared
+    @Environment(\.thumbnails) private var coverCache
     let comicMenu: (Comic) -> MenuContent
 
     private var homeSections: [HomeSection] {
-        HomeSection.ordered(shelfOrder).filter { !hiddenShelves.split(separator: ",").contains(Substring($0.rawValue)) }
+        let hidden = Set(hiddenShelves.split(separator: ","))
+        return HomeSection.ordered(shelfOrder).filter { !hidden.contains(Substring($0.rawValue)) }
     }
 
     var body: some View {

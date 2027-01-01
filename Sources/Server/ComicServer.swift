@@ -216,7 +216,7 @@ final class ComicServer {
                 self.isRunning = true
                 self.isStarting = false
                 self.publishBonjour(port: Int(port))
-                if !NotionTracker.isTestHost {
+                if !AppRuntime.isTestHost {
                     let library = self.sharing.library()
                     if !library.hasScanned && !library.isScanning { library.rescan() }
                 }
@@ -387,10 +387,10 @@ final class SharingSecrets: @unchecked Sendable {
             kSecAttrService as String: "ComicViewer.Sharing.v1",
             kSecAttrAccount as String: key,
             kSecReturnData as String: true,
-            kSecUseAuthenticationContext as String: NotionKeychainVault.authenticationContext(allowPrompt: false)
+            kSecUseAuthenticationContext as String: KeychainAccess.authenticationContext(allowPrompt: false)
         ]
         var result: CFTypeRef?
-        let status = try NotionKeychainVault.withInteractionPolicy(allowPrompt: false) { SecItemCopyMatching(query as CFDictionary, &result) }
+        let status = try KeychainAccess.withInteractionPolicy(allowPrompt: false) { SecItemCopyMatching(query as CFDictionary, &result) }
         if status == errSecItemNotFound { return nil }
         guard status == errSecSuccess, let data = result as? Data else { throw SharingFailure.keychain(status) }
         return data
@@ -402,12 +402,12 @@ final class SharingSecrets: @unchecked Sendable {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: "ComicViewer.Sharing.v1", kSecAttrAccount as String: key
         ]
-        let status = try NotionKeychainVault.withInteractionPolicy(allowPrompt: false) { SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary) }
+        let status = try KeychainAccess.withInteractionPolicy(allowPrompt: false) { SecItemUpdate(query as CFDictionary, [kSecValueData: data] as CFDictionary) }
         if status == errSecItemNotFound {
             var item = query
             item[kSecValueData as String] = data
             item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-            let added = try NotionKeychainVault.withInteractionPolicy(allowPrompt: false) { SecItemAdd(item as CFDictionary, nil) }
+            let added = try KeychainAccess.withInteractionPolicy(allowPrompt: false) { SecItemAdd(item as CFDictionary, nil) }
             guard added == errSecSuccess else { throw SharingFailure.keychain(added) }
         } else if status != errSecSuccess { throw SharingFailure.keychain(status) }
     }

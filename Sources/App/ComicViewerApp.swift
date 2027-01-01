@@ -26,7 +26,7 @@ struct ComicViewerApp: App {
     var body: some Scene {
         WindowGroup {
             Group {
-                if SourcePluginTest.isRequested || NotionTracker.isTestHost {
+                if SourcePluginTest.isRequested || AppRuntime.isTestHost {
                     Color.clear
                 } else {
                     RootView()

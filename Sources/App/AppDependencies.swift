@@ -85,6 +85,7 @@ final class AppDependencies {
     let collections: CollectionStore
     let downloads: DownloadManager
     let catalogs: CatalogAggregator
+    let thumbnails: ThumbnailCache
 
     init(
         model: AppModel,
@@ -92,7 +93,8 @@ final class AppDependencies {
         library: LibraryModel,
         collections: CollectionStore,
         downloads: DownloadManager,
-        catalogs: CatalogAggregator
+        catalogs: CatalogAggregator,
+        thumbnails: ThumbnailCache = .shared
     ) {
         self.model = model
         self.router = router
@@ -100,6 +102,18 @@ final class AppDependencies {
         self.collections = collections
         self.downloads = downloads
         self.catalogs = catalogs
+        self.thumbnails = thumbnails
+    }
+}
+
+private struct ThumbnailCacheKey: EnvironmentKey {
+    static let defaultValue = ThumbnailCache.shared
+}
+
+extension EnvironmentValues {
+    var thumbnails: ThumbnailCache {
+        get { self[ThumbnailCacheKey.self] }
+        set { self[ThumbnailCacheKey.self] = newValue }
     }
 }
 
@@ -108,6 +122,7 @@ extension View {
         environment(app.model).environment(app.router).environment(app.library)
             .environment(app.collections).environment(app.downloads)
             .environment(app.catalogs)
+            .environment(\.thumbnails, app.thumbnails)
     }
 }
 

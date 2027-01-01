@@ -39,7 +39,7 @@ struct ReaderTimeline: View {
             cache: thumbCache,
             style: readerSettings.timelineStyle,
             showChapterMarkers: readerSettings.showChapterMarkers,
-            chapterIndices: model.chapterEntries.map(\.index),
+            chapterIndices: model.chapterIndices,
             onSelect: { index in
                 model.goTo(index: index)
             }
@@ -49,7 +49,7 @@ struct ReaderTimeline: View {
     @ViewBuilder
     private var chapterTimeline: some View {
         if let range = ReaderTimelinePosition.chapter(at: model.index, count: model.items.count,
-                                                      markers: model.chapterEntries.map(\.index)) {
+                                                      markers: model.chapterIndices) {
             PageScrubber(
                 urls: Array(model.items[range]),
                 currentIndex: model.index - range.lowerBound,
@@ -77,7 +77,7 @@ struct ReaderTimeline: View {
                 currentIndex: model.index,
                 currentPageCount: model.items.count,
                 showChapterMarkers: readerSettings.showChapterMarkers,
-                chapterIndices: model.chapterEntries.map(\.index),
+                chapterIndices: model.chapterIndices,
                 readingDirection: readerSettings.readingDirection,
                 cache: thumbCache,
                 style: readerSettings.timelineStyle,

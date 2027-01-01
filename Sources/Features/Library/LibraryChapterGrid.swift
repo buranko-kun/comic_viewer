@@ -3,7 +3,7 @@ import SwiftUI
 struct LibraryChapterGrid: View {
     @Environment(LibraryModel.self) private var library
     @Environment(AppRouter.self) private var router
-    private let coverCache = ThumbnailCache.shared
+    @Environment(\.thumbnails) private var coverCache
     // Chapters of the currently opened comic, loaded async (archives need extraction).
     @State private var chapterRefs: [ChapterRef] = []
     @State private var savedIndex: Int?

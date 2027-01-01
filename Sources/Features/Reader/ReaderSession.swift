@@ -52,6 +52,10 @@ final class ReaderSession {
             return await (active.decodeCount, active.firstDecodeMS)
         }
     }
+    func setMemoryConstrained(_ constrained: Bool) async {
+        await cache.setConstrained(constrained)
+    }
+
     private func replacePageCache() {
         let previous = cache.remotePages
         cache = Self.makeCache()
@@ -138,26 +142,48 @@ final class ReaderSession {
     }
 
     /// Shared setup used by folder, archive and multi-file opens.
-    func beginComic(
+    func openPreparedComic(
         items newItems: [URL],
         folder newFolder: URL?,
         comicKey newKey: String?,
         legacyStateURLs newLegacy: [URL] = [],
         initialImage: URL? = nil,
         start explicitStart: Int? = nil
+    ) async {
+        let generation = openGeneration
+        let prepared = await Task.detached(priority: .userInitiated) {
+            let loaded = ReaderStateStore.read(newKey.map { ComicStateFiles().url(for: $0) }, newLegacy)
+            var navigation = ReaderNavigation()
+            navigation.configure(items: newItems, folder: newFolder)
+            navigation.loadState(loaded.state)
+            return (loaded, navigation)
+        }.value
+        guard !Task.isCancelled, generation == openGeneration else { return }
+        beginComic(items: newItems, folder: newFolder, comicKey: newKey, legacyStateURLs: newLegacy,
+                   initialImage: initialImage, start: explicitStart, prepared: prepared)
+    }
+
+    func beginComic(
+        items newItems: [URL],
+        folder newFolder: URL?,
+        comicKey newKey: String?,
+        legacyStateURLs newLegacy: [URL] = [],
+        initialImage: URL? = nil,
+        start explicitStart: Int? = nil,
+        prepared: (ReaderStateStore.LoadResult, ReaderNavigation)? = nil
     ) {
         comicKey = newKey
-        stateStore.configure(
+        let loaded = stateStore.configure(
             comicKey: newKey,
-            legacyStateURLs: newLegacy
+            legacyStateURLs: newLegacy, prepared: prepared?.0
         )
-
-        navigation.configure(
-            items: newItems,
-            folder: newFolder
-        )
-
-        loadState()
+        if let prepared {
+            navigation = prepared.1
+        } else {
+            navigation.configure(items: newItems, folder: newFolder)
+            navigation.loadState(loaded.state)
+        }
+        loadState(loaded)
 
         // A negative explicit index counts from the end (-1 is the last page). This lets
         // issue-to-issue navigation target the previous archive's final page without needing
@@ -311,6 +337,7 @@ final class ReaderSession {
         navigation.isCurrentChapter
     }
 
+    var chapterIndices: [Int] { navigation.chapterIndices }
     var orderedChapters: [(page: Int, name: String)] {
         navigation.orderedChapters
     }
@@ -404,9 +431,7 @@ final class ReaderSession {
 
     // MARK: Per-comic state persistence
 
-    private func loadState() {
-        let result = stateStore.load()
-        navigation.loadState(result.state)
+    private func loadState(_ result: ReaderStateStore.LoadResult) {
         if let comicKey {
             ComicFormatStore.shared.remember(result.state?.horizontalFormat, for: comicKey)
         }

@@ -23,7 +23,13 @@ actor RemoteImageCache {
     // look-ahead prefetch buffer plus a couple of screens back, so neither forward scrolling nor
     // small scroll-backs show an empty thumbnail. Off-screen cells free their own copies.
     private let capacity = 320
-    private let maxBytes = 64 * 1024 * 1024
+    private var maxBytes = 64 * 1024 * 1024
+
+    func setMemoryLimit(_ bytes: Int) {
+        maxBytes = min(64 * 1024 * 1024, max(0, bytes))
+        if maxBytes == 0 { prefetchQueue.removeAll() }
+        trim(to: maxBytes)
+    }
     private var costs: [String: Int] = [:]
     private(set) var estimatedMemoryBytes = 0
 
@@ -69,6 +75,7 @@ actor RemoteImageCache {
     /// task — decoupled from the caller, so scrolling can update the target without cancelling
     /// in-flight downloads. The result: a few rows stay decoded ahead of where you're looking.
     func setPrefetchTarget(_ urls: [PluginResourceRequest], maxPixel: Int) {
+        guard maxBytes > 0 else { return }
         var seen = Set<PluginResourceRequest>()
         prefetchQueue = urls.filter { seen.insert($0).inserted }
         guard !pumping, !prefetchQueue.isEmpty else { return }

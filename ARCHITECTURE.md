@@ -6,7 +6,7 @@ This document records the current architectural direction for Comic Viewer. It i
 
 - Two application targets: macOS (`Sources`) and iOS (`iOS`).
 - `Shared/` contains API contracts, fixtures, and the reading activity and position rules compiled into both apps.
-- The macOS app uses feature folders within one application target. XcodeGen discovers sources recursively.
+- The macOS app uses feature folders within one application target. XcodeGen discovers sources recursively except for explicitly excluded optional integrations.
 - `Sources/App` owns app composition and navigation. `Features` groups Reader, Library, Browse, Collections, Downloads and Settings.
 - `Core` holds models, persistence and performance instrumentation. `Services` handles images, networking and archives.
 - `Integrations` contains Notion, plugins and torrents. `Server`, `SharedUI` and `Diagnostics` contain sharing, reusable controls and command-line checks.
@@ -40,7 +40,7 @@ The intended conceptual areas are:
 - **Online:** catalog aggregation, source browsing and search.
 - **Downloads:** download queue and offline availability.
 - **Sharing:** desktop server, API contracts and mobile client.
-- **Integrations:** Notion and source-plugin adapters.
+- **Integrations:** source plugins, plus optional Notion and torrent adapters.
 
 These are responsibility boundaries first. They do not need to become Swift packages or separate Xcode targets immediately.
 
@@ -155,3 +155,54 @@ Collections and plugin settings resolve plugins through the injected
 catalog aggregator. Storage scans and metadata refreshes receive the library
 from the settings environment. Run node tools/audit-architecture.mjs to
 track explicit global store references across the macOS application.
+
+## Memory, navigation and background work
+
+The macOS environment supplies a single injectable thumbnail cache to Home, Library,
+the chapter browser and the reader. The root observes macOS memory pressure and
+the active reader generation. The latter matters because each book owns a new page cache.
+
+| Mode | Local covers | Remote covers | Reader neighbors |
+| --- | ---: | ---: | --- |
+| Browsing, normal pressure | 96 MiB | 64 MiB | Session-dependent |
+| Reading, normal pressure | 24 MiB | 16 MiB | Normal prefetch |
+| Warning | 8 MiB | 8 MiB | Suppressed |
+| Critical | 0 MiB | 0 MiB | Suppressed |
+
+These limits cover decoded cache entries. Views can still own visible images. Decoding,
+archive work, other stores and system frameworks contribute additional memory. Returning
+to normal raises the limits and allows demand-driven refill. The active reader retains
+its requested page when other entries are evicted.
+
+Local opens prepare page keys, saved state and bookmarks away from the main actor.
+Only the current generation may publish the result. The reader builds its chapter entries
+and timeline markers when the source or annotations change. Section commands persist the
+final navigation snapshot once after grouped changes.
+
+Routine reader saves run on a worker with a value snapshot. The transaction rereads the
+latest state under the existing file lock so that phone progress and cover changes survive.
+A revision prevents an older completion from clearing a newer pending save. Close, reset,
+relocation and explicit flush synchronize with an outstanding transaction. These boundaries
+can still block on slow storage. In torrent-enabled builds, seed file changes run in order on a separate serial queue
+and drain at application termination.
+
+### Development storage
+
+Use a stable external DerivedData directory per build configuration. Reuse it across
+feature work. Put screenshots and hand-written notes outside cache directories. After a
+profiling session, verify exported measurements before deciding whether to keep the raw trace.
+Keep the most recent verified rollback app. Review older snapshots individually before removal.
+
+Run `python3 tools/build_storage.py` to report project-local storage. With Xcode and builds
+closed, `--clean-caches` removes only recognized untracked Xcode cache directories under
+`build/` with a parent info.plist. It leaves products, checkouts, review images, backups and
+user data alone. No cleanup runs on launch or on a schedule.
+
+## Optional service boundaries
+
+The default XcodeGen spec excludes Notion and torrent implementations and their
+test files. The generation helper adds each selection to the app and test targets
+with `ENABLE_NOTION` or `ENABLE_TORRENTS`. These flags guard the feature entry
+points, including lifecycle, reading events, menus, settings and diagnostics.
+The companion and OPDS server use the shared Keychain interaction policy.
+Application test-host detection is independent of either optional integration.

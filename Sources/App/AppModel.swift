@@ -27,6 +27,10 @@ final class AppModel {
         self.sourceOpener = SourceOpener(reader: reader, offlineStore: offline, history: remoteHistory)
     }
 
+    func setMemoryConstrained(_ constrained: Bool) async {
+        await reader.setMemoryConstrained(constrained)
+    }
+
     var items: [URL] { reader.items }
     var isLocalSource: Bool { reader.isLocalSource }
     var index: Int { reader.index }
@@ -52,6 +56,7 @@ final class AppModel {
     var readingPortrait: Bool { reader.readingPortrait }
     var openGeneration: Int { reader.openGeneration }
     var currentComicKey: String? { reader.currentComicKey }
+    var chapterIndices: [Int] { reader.chapterIndices }
     var orderedChapters: [(page: Int, name: String)] { reader.orderedChapters }
     var chapterEntries: [(ordinal: Int, page: Int, index: Int, url: URL, name: String)] { reader.chapterEntries }
     var isCurrentChapter: Bool { reader.isCurrentChapter }

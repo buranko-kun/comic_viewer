@@ -175,23 +175,21 @@ struct DownloadsView: View {
     }
 
     private var summary: String {
-        let active = dl.jobs.filter { if case .downloading = $0.status { return true }; return false }.count
-        let queued = dl.jobs.filter {
-            if case .queued = $0.status { return true }
-            return false
-        }.count
-
-        if active == 0 {
-            if queued > 0 { return "\(queued) queued" }
-            let completed = dl.jobs.filter { $0.status == .done && !$0.isOffline }.count
-            return "\(completed) downloaded · \(dl.offlineStore.entries.count) offline · \(dl.jobs.filter { $0.status == .failed || $0.status == .needsBrowser }.count) need attention"
+        var active = 0, queued = 0, completed = 0, attention = 0
+        for job in dl.jobs {
+            switch job.status {
+            case .downloading: active += 1
+            case .queued: queued += 1
+            case .done where !job.isOffline: completed += 1
+            case .failed, .needsBrowser: attention += 1
+            default: break
+            }
         }
-
-        if queued > 0 {
-            return "\(active) active · \(queued) queued"
+        if active > 0 {
+            return queued > 0 ? "\(active) active · \(queued) queued" : "\(active) active"
         }
-
-        return "\(active) active"
+        if queued > 0 { return "\(queued) queued" }
+        return "\(completed) downloaded · \(dl.offlineStore.entries.count) offline · \(attention) need attention"
     }
 
     private var empty: some View {

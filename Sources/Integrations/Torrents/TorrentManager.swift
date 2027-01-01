@@ -80,7 +80,7 @@ final class TorrentManager {
         var error: String?
     }
 
-    private struct StoredSeed: Codable, Sendable {
+    struct StoredSeed: Codable, Sendable {
         let infoHash: String
         let sourcePath: String
         let torrentPath: String
@@ -262,10 +262,8 @@ final class TorrentManager {
         if let source = item.sourceURL, let torrent = item.torrentURL {
             Task {
                 do {
-                    let data = try Data(contentsOf: torrent)
-                    let info = try TorrentInfo.parse(from: data)
-                    guard info.infoHash.description == item.id else { throw VerifiedSeedContent.Failure.invalidMetadata }
-                    let metadata = try TorrentMetadataWire.extractInfoDictionary(from: data, matching: info.infoHash)
+                    let (info, metadata) = try await Self.loadMetadata(torrent, id: item.id)
+                    guard items.contains(where: { $0.id == item.id }) else { return }
                     try await seedServer.addSeed(info: info, sourceURL: source, metadata: metadata)
                     // The row may have been removed while verification was running.
                     guard items.contains(where: { $0.id == item.id }) else {
@@ -554,26 +552,31 @@ final class TorrentManager {
         items[index] = item
     }
 
-    private func restoreStoredSeeds() async {
-        guard let data = try? Data(contentsOf: storedSeedsURL),
-              let entries = try? JSONDecoder().decode([StoredSeed].self, from: data) else { return }
+    private nonisolated static func readSeeds(_ url: URL) async -> [StoredSeed] {
+        guard let data = try? Data(contentsOf: url) else { return [] }
+        return (try? JSONDecoder().decode([StoredSeed].self, from: data)) ?? []
+    }
 
-        for entry in entries {
-            let sourceURL = URL(fileURLWithPath: entry.sourcePath).standardizedFileURL
-            let torrentURL = URL(fileURLWithPath: entry.torrentPath).standardizedFileURL
-            guard
-                FileManager.default.fileExists(atPath: sourceURL.path),
-                FileManager.default.fileExists(atPath: torrentURL.path),
-                let torrentData = try? Data(contentsOf: torrentURL),
-                let info = try? TorrentInfo.parse(from: torrentData),
-                info.infoHash.description == entry.infoHash,
-                let metadata = try? TorrentMetadataWire.extractInfoDictionary(
-                    from: torrentData,
-                    matching: info.infoHash
-                )
-            else {
-                continue
-            }
+    private nonisolated static func loadMetadata(_ torrent: URL, id: String) async throws -> (TorrentInfo, Data) {
+        let data = try Data(contentsOf: torrent)
+        let info = try TorrentInfo.parse(from: data)
+        guard info.infoHash.description == id else { throw VerifiedSeedContent.Failure.invalidMetadata }
+        return (info, try TorrentMetadataWire.extractInfoDictionary(from: data, matching: info.infoHash))
+    }
+
+    private nonisolated static func prepareSeed(_ entry: StoredSeed) async -> (URL, URL, TorrentInfo, Data)? {
+        let source = URL(fileURLWithPath: entry.sourcePath).standardizedFileURL
+        let torrent = URL(fileURLWithPath: entry.torrentPath).standardizedFileURL
+        guard FileManager.default.fileExists(atPath: source.path),
+              let (info, metadata) = try? await loadMetadata(torrent, id: entry.infoHash) else { return nil }
+        return (source, torrent, info, metadata)
+    }
+
+    private func restoreStoredSeeds() async {
+        for entry in await Self.readSeeds(storedSeedsURL) {
+            guard !Task.isCancelled else { return }
+            guard let (sourceURL, torrentURL, info, metadata) = await Self.prepareSeed(entry),
+                  !items.contains(where: { $0.id == entry.infoHash }) else { continue }
 
             if entry.paused == true {
                 let id = info.infoHash.description
@@ -636,21 +639,38 @@ final class TorrentManager {
                 paused: item.state == .paused
             )
         }
-        let stored = (try? Data(contentsOf: storedSeedsURL)).flatMap { try? JSONDecoder().decode([StoredSeed].self, from: $0) } ?? []
-        var merged = Dictionary(stored.map { ($0.infoHash, $0) }, uniquingKeysWith: { _, latest in latest })
-        for entry in entries { merged[entry.infoHash] = entry }
-        guard let data = try? JSONEncoder().encode(merged.values.sorted { $0.infoHash < $1.infoHash }) else { return }
-        CentralStore.ensureDirs()
-        try? data.write(to: storedSeedsURL, options: .atomic)
+        SeedFile.update(storedSeedsURL, entries: entries)
     }
 
     private func removeStoredSeed(_ infoHash: String) {
-        guard let data = try? Data(contentsOf: storedSeedsURL),
-              var entries = try? JSONDecoder().decode([StoredSeed].self, from: data) else { return }
-        entries.removeAll { $0.infoHash == infoHash }
-        if let encoded = try? JSONEncoder().encode(entries) {
-            try? encoded.write(to: storedSeedsURL, options: .atomic)
+        SeedFile.update(storedSeedsURL, removing: infoHash)
+    }
+
+    /// Preserve pause/remove order even during rapid changes. No main-actor callbacks
+    /// on this queue, so termination can safely drain it without starting a session.
+    enum SeedFile {
+        private static let queue = DispatchQueue(label: "ComicViewer.seed-file", qos: .utility)
+
+        static func update(_ url: URL, entries: [StoredSeed] = [], removing id: String? = nil) {
+            queue.async {
+                do {
+                    let previous: [StoredSeed]
+                    do {
+                        previous = try JSONDecoder().decode([StoredSeed].self, from: Data(contentsOf: url))
+                    } catch CocoaError.fileReadNoSuchFile { previous = [] }
+                    var merged = Dictionary(previous.map { ($0.infoHash, $0) }, uniquingKeysWith: { _, last in last })
+                    for entry in entries { merged[entry.infoHash] = entry }
+                    if let id { merged[id] = nil }
+                    let data = try JSONEncoder().encode(merged.values.sorted { $0.infoHash < $1.infoHash })
+                    try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+                    try data.write(to: url, options: .atomic)
+                } catch {
+                    ReaderPerformance.event("seed_file_write_failed")
+                }
+            }
         }
+
+        static func flush() { queue.sync {} }
     }
 }
 

@@ -275,6 +275,24 @@ final class ReadingListTests: XCTestCase {
 }
 
 final class ReaderNavigationTests: XCTestCase {
+    func testPreparedLabelsTrackChapterEditsAndSessionReplacement() {
+        var navigation = ReaderNavigation()
+        navigation.configure(items: makePages(count: 20), folder: nil)
+        for page in [2, 7, 15] {
+            _ = navigation.goTo(index: page)
+            _ = navigation.toggleChapter()
+        }
+        XCTAssertTrue(navigation.renameChapter(atIndex: 7, to: "New"))
+        XCTAssertEqual(navigation.chapterEntries[1].name, "New")
+        XCTAssertEqual(navigation.orderedChapters[1].name, "New")
+        XCTAssertTrue(navigation.deleteChapter(atIndex: 2))
+        XCTAssertEqual(navigation.chapterIndices, [7, 15])
+        XCTAssertEqual(navigation.chapterEntries.last?.ordinal, 2)
+        navigation.configure(items: makePages(count: 2), folder: nil)
+        XCTAssertTrue(navigation.chapterEntries.isEmpty)
+        XCTAssertTrue(navigation.orderedChapters.isEmpty)
+    }
+
     func testChapterBoundaryJumpsStayWithinChapterAndHandleFrontMatter() {
         var navigation = ReaderNavigation()
         navigation.configure(items: makePages(count: 9), folder: nil)
@@ -1164,6 +1182,34 @@ final class ComicCreditsTests: XCTestCase {
 }
 
 final class NavigationSessionTests: XCTestCase {
+    private final class CountingDefaults: UserDefaults, @unchecked Sendable {
+        var snapshots = 0
+        override func set(_ value: Any?, forKey key: String) {
+            if key == "navigation.lastView" { snapshots += 1 }
+            super.set(value, forKey: key)
+        }
+    }
+
+    @MainActor
+    func testSectionChangesPersistOneCompleteSnapshot() throws {
+        let suite = UUID().uuidString
+        let defaults = try XCTUnwrap(CountingDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let router = AppRouter(defaults: defaults)
+        router.showLocalRoot()
+        router.path = [URL(fileURLWithPath: "/tmp/example")]
+        defaults.snapshots = 0
+        router.showHome()
+        XCTAssertEqual(defaults.snapshots, 1)
+        let saved = try XCTUnwrap(NavigationArchive.load(from: defaults))
+        XCTAssertEqual(saved.current.route, .library)
+        XCTAssertTrue(saved.current.path.isEmpty)
+        XCTAssertEqual(saved.local?.path.last?.lastPathComponent, "example")
+        router.showLocal()
+        XCTAssertEqual(defaults.snapshots, 2)
+        XCTAssertEqual(router.path.last?.lastPathComponent, "example")
+    }
+
     private func screen(_ index: Int) -> NavigationSnapshot {
         NavigationSnapshot(route: .local, path: [], comic: nil, comicOrigin: .home,
                            collection: nil, smartCollection: nil, localQuery: String(index), collectionQuery: "")

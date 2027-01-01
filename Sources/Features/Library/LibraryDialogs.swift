@@ -13,7 +13,9 @@ final class LibraryDialogState {
     var pendingResetFolder: LibraryGroup?
     var showBatchCollectionSheet = false
     var customizingHome = false
+    #if ENABLE_TORRENTS
     var pendingTorrentSource: URL?
+    #endif
 }
 
 struct LibraryDialogs: ViewModifier {
@@ -75,6 +77,7 @@ struct LibraryDialogs: ViewModifier {
             } message: {
                 Text(dialogs.folderDeleteError ?? "")
             }
+            #if ENABLE_TORRENTS
             .sheet(isPresented: Binding(
                 get: { dialogs.pendingTorrentSource != nil },
                 set: { if !$0 { dialogs.pendingTorrentSource = nil } }
@@ -83,5 +86,6 @@ struct LibraryDialogs: ViewModifier {
                     CreateTorrentSheet(sourceURL: source)
                 }
             }
+            #endif
     }
 }

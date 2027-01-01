@@ -4,6 +4,20 @@ import XCTest
 
 @MainActor
 final class ReaderStateStoreTests: XCTestCase {
+    func testBackgroundSaveThenImmediateCloseKeepsLatestPage() async throws {
+        let store = ReaderStateStore()
+        store.configure(comicKey: comicKey, legacyStateURLs: [])
+        store.scheduleSave(ComicState(lastPage: "a.jpg", lastIndex: 0))
+        for _ in 0..<100 {
+            if store.load().state?.lastPage == "a.jpg" { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(store.load().state?.lastPage, "a.jpg")
+        store.scheduleSave(ComicState(lastPage: "b.jpg", lastIndex: 1))
+        store.close()
+        XCTAssertEqual(try ComicStateFiles.read(at: stateURL).lastPage, "b.jpg")
+    }
+
     func testConcurrentTransactionsKeepAllAnnotations() throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: directory) }

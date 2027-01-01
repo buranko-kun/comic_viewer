@@ -37,8 +37,7 @@ final class NotionTracker {
         refreshCount()
         if connection != nil { message = "Connected to Comics Tracker." }
     }
-    static var isTestHost: Bool { ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil || NSClassFromString("XCTestCase") != nil }
-    func start() { guard !Self.isTestHost else { return }; if automatic { schedule() } }
+    func start() { guard !AppRuntime.isTestHost else { return }; if automatic { schedule() } }
 
     func connect(secret: String, database: String) async {
         guard !isBusy else { return }

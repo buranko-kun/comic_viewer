@@ -26,9 +26,36 @@ private struct ComicWindowTitle: NSViewRepresentable {
     func updateNSView(_ view: TitleView, context: Context) { view.comicTitle = title }
 }
 
+/// Cover budgets are ceilings. Returning to normal never eagerly refills caches.
+enum ImageMemoryPolicy: Equatable {
+    case normal, warning, critical
+
+    func coverLimits(reading: Bool) -> (local: Int, remote: Int) {
+        let mib = 1024 * 1024
+        switch self {
+        case .critical: return (0, 0)
+        case .warning: return (8 * mib, 8 * mib)
+        case .normal: return reading ? (24 * mib, 16 * mib) : (96 * mib, 64 * mib)
+        }
+    }
+
+    static func events() -> AsyncStream<Self> {
+        AsyncStream(bufferingPolicy: .bufferingNewest(1)) { stream in
+            let source = DispatchSource.makeMemoryPressureSource(eventMask: [.normal, .warning, .critical])
+            source.setEventHandler { [weak source] in
+                guard let flags = source?.data else { return }
+                stream.yield(flags.contains(.critical) ? .critical : flags.contains(.warning) ? .warning : .normal)
+            }
+            stream.onTermination = { _ in source.cancel() }
+            source.activate()
+        }
+    }
+}
+
 /// Switches between the Library grid and the Reader.
 struct RootView: View {
     @Environment(CatalogAggregator.self) private var catalogs
+    @Environment(\.thumbnails) private var thumbnails
     @Environment(AppModel.self) private var model
     @Environment(AppRouter.self) private var router
     @Environment(LibraryModel.self) private var library
@@ -39,6 +66,13 @@ struct RootView: View {
     /// Covers the first-frame layout (small window + placeholder cover icons) until the window
     /// is maximized and the initial scan settles, so launch doesn't look broken.
     @State private var showSplash = true
+    @State private var pressure = ImageMemoryPolicy.normal
+
+    private struct CacheContext: Equatable {
+        let pressure: ImageMemoryPolicy
+        let reading: Bool
+        let generation: Int
+    }
 
     private var routedContent: some View {
         Group {
@@ -106,6 +140,17 @@ struct RootView: View {
             case .reader: router.refreshReader()
             default: break // Online screens refresh their current level themselves.
             }
+        }
+        .task {
+            for await level in ImageMemoryPolicy.events() { pressure = level }
+        }
+        .task(id: CacheContext(pressure: pressure, reading: router.route == .reader, generation: model.openGeneration)) {
+            let limits = pressure.coverLimits(reading: router.route == .reader)
+            await model.setMemoryConstrained(pressure != .normal)
+            guard !Task.isCancelled else { return }
+            await thumbnails.setMemoryLimit(limits.local)
+            guard !Task.isCancelled else { return }
+            await RemoteImageCache.shared.setMemoryLimit(limits.remote)
         }
         .task(id: router.route == .browse || router.route == .onlineSearch) {
             guard router.route != .browse, router.route != .onlineSearch else { return }

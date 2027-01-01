@@ -18,6 +18,16 @@ actor ImageCache {
     private var inFlight: [URL: Task<DisplayImage?, Never>] = [:]
     private var demandedURL: URL?
     private var neighbors: [URL] = []
+    private var constrained = false
+
+    func setConstrained(_ value: Bool) async {
+        constrained = value
+        if value {
+            neighbors.removeAll()
+            for url in order where url != demandedURL { remove(url) }
+        }
+        await remotePages.setConstrained(value)
+    }
     private(set) var decodeCount = 0
     private(set) var firstDecodeMS: Double?
     private let maxBytes: Int
@@ -42,7 +52,7 @@ actor ImageCache {
     /// The reader supplies next, previous, then next + 2 in preference order.
     /// Estimate capacity before extracting archive entries. Check actual costs on insertion.
     func preparePrefetch(_ urls: [URL]) -> [URL] {
-        guard !Task.isCancelled else { return [] }
+        guard !constrained, !Task.isCancelled else { return [] }
         var seen = Set<URL>()
         let candidates = urls.filter { $0 != demandedURL && seen.insert($0).inserted }
         let capacity: Int
@@ -91,6 +101,7 @@ actor ImageCache {
 
         // A foreground request may have joined this decode while the actor was suspended.
         if url != demandedURL {
+            guard !constrained else { return img }
             // Multiple continuous hosts can request visible pages at once. Keep a
             // completed foreground page even when another host has since asked for one.
             let rank = neighbors.firstIndex(of: url)
@@ -103,6 +114,9 @@ actor ImageCache {
             while totalBytes > maxBytes - cost || order.count >= maxPages, let victim = order.first(where: { !protected.contains($0) }) {
                 remove(victim)
             }
+        }
+        if constrained {
+            for old in order where old != url { remove(old) }
         }
         insert(url, img)
         ReaderPerformance.event("image_cache inserted bytes=\(totalBytes) items=\(store.count)")
@@ -219,6 +233,19 @@ struct RemotePageStore {
     private var store: [String: DisplayImage] = [:]
     private var order: [String] = []
     private var demanded: String?
+    private var constrained = false
+
+    mutating func setConstrained(_ value: Bool) {
+        constrained = value
+        if value { discardNeighbors() }
+    }
+
+    private mutating func discardNeighbors() {
+        for key in order where key != demanded {
+            if let old = store.removeValue(forKey: key) { bytes -= ImageCache.estimatedCost(of: old) }
+        }
+        order.removeAll { $0 != demanded }
+    }
     private(set) var bytes = 0
 
     init(maxBytes: Int) { self.maxBytes = max(1, maxBytes) }
@@ -227,6 +254,7 @@ struct RemotePageStore {
     func contains(_ key: String) -> Bool { store[key] != nil }
 
     var prefetchLimit: Int {
+        if constrained { return 0 }
         guard let demanded, let current = store[demanded] else { return 7 }
         return min(7, max(0, maxBytes / max(1, ImageCache.estimatedCost(of: current)) - 1))
     }
@@ -239,6 +267,10 @@ struct RemotePageStore {
     }
 
     mutating func insert(_ key: String, _ image: DisplayImage) {
+        if constrained {
+            guard key == demanded else { return }
+            discardNeighbors()
+        }
         guard store[key] == nil else { return }
         let cost = ImageCache.estimatedCost(of: image)
         if key != demanded {
@@ -358,6 +390,11 @@ actor RemotePageCache {
         ReaderPerformance.event(
             "remote_page_cache prefetch_target=\(targets.count)"
         )
+    }
+
+    func setConstrained(_ value: Bool) async {
+        pages.setConstrained(value)
+        if value { await cancelPrefetch() }
     }
 
     func cancelPrefetch() async {

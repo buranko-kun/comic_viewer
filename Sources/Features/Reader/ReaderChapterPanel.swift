@@ -45,9 +45,11 @@ struct ReaderChapterPanel: ViewModifier {
     private var chapterGrid: some View {
         ChapterGridOverlay(
             entries: model.chapterEntries,
+            comicKey: model.currentComicKey,
             currentIndex: model.index,
             totalPageCount: model.items.count,
             cache: thumbCache,
+            isPortrait: isPortrait,
             pageIndex: $chapterGridPage,
             onSelect: { index in
                 model.goTo(index: index)

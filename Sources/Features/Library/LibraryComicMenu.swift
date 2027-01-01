@@ -34,7 +34,9 @@ struct LibraryComicMenu: View {
             Menu("Organize") {
                 Button("Rename…") { fileActions.rename(comic.url) }
                 Button("Move to Folder…") { fileActions.moveToFolder(comic.url) }
+                #if ENABLE_TORRENTS
                 Button("Create Torrent…") { dialogs.pendingTorrentSource = comic.url }
+                #endif
             }
             Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([comic.url]) }
         }

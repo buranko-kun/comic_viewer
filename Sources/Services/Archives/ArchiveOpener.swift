@@ -35,7 +35,7 @@ final class ArchiveOpener {
                       self.reader.openGeneration == generation
                 else { return }
 
-                self.reopen(
+                await self.reopen(
                     archive,
                     cached: cached,
                     startIndex: startIndex
@@ -65,13 +65,13 @@ final class ArchiveOpener {
         _ archive: URL,
         cached: ArchiveSessionManager.Session,
         startIndex: Int?
-    ) {
+    ) async {
         reader.setStreamer(cached.streamer)
         let base = archive.deletingPathExtension().lastPathComponent
         let legacy = archive.deletingLastPathComponent()
             .appendingPathComponent(base + ".comicviewer.json")
 
-        reader.beginComic(
+        await reader.openPreparedComic(
             items: cached.items,
             folder: cached.dir,
             comicKey: CentralStore.key(for: archive),
@@ -157,7 +157,7 @@ final class ArchiveOpener {
             let legacy = archive.deletingLastPathComponent()
                 .appendingPathComponent(base + ".comicviewer.json")
 
-            reader.beginComic(
+            await reader.openPreparedComic(
                 items: items,
                 folder: plan.dir,
                 comicKey: CentralStore.key(for: archive),
@@ -251,7 +251,7 @@ final class ArchiveOpener {
         }
 
         reader.setStreamer(nil)
-        reader.beginComic(
+        await reader.openPreparedComic(
             items: images,
             folder: dir,
             comicKey: CentralStore.key(for: archive),

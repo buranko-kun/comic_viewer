@@ -120,27 +120,15 @@ struct ReaderNavigation {
         return chapterFiles().contains(pageKeys[index])
     }
 
-    var orderedChapters: [(page: Int, name: String)] {
-        orderedChapterIndices().enumerated().map { ordinal, idx in
-            (
-                page: idx + 1,
-                name: chapterLabel(at: idx, ordinal: ordinal + 1)
-            )
-        }
-    }
+    var chapterIndices: [Int] { resolvedChapterIndices }
+    private(set) var orderedChapters: [(page: Int, name: String)] = []
+    private(set) var chapterEntries: [(ordinal: Int, page: Int, index: Int, url: URL, name: String)] = []
 
-    var chapterEntries: [
-        (ordinal: Int, page: Int, index: Int, url: URL, name: String)
-    ] {
-        orderedChapterIndices().enumerated().map { ordinal, idx in
-            (
-                ordinal: ordinal + 1,
-                page: idx + 1,
-                index: idx,
-                url: items[idx],
-                name: chapterLabel(at: idx, ordinal: ordinal + 1)
-            )
+    private mutating func refreshChapterLabels() {
+        chapterEntries = resolvedChapterIndices.enumerated().map { offset, idx in
+            (offset + 1, idx + 1, idx, items[idx], chapterLabel(at: idx, ordinal: offset + 1))
         }
+        orderedChapters = chapterEntries.map { ($0.page, $0.name) }
     }
 
     var readingProgress: Double {
@@ -220,6 +208,7 @@ struct ReaderNavigation {
         } else {
             chapterNames[key] = trimmed
         }
+        refreshChapterLabels()
         return true
     }
 
@@ -324,6 +313,7 @@ struct ReaderNavigation {
     private mutating func rebuildChapterIndex() {
         resolvedChapterFiles = chapters.union(bookmarkNames.keys).intersection(presentPageKeys)
         resolvedChapterIndices = pageKeys.indices.filter { resolvedChapterFiles.contains(pageKeys[$0]) }
+        refreshChapterLabels()
     }
 
     private func chapterLabel(at i: Int, ordinal: Int) -> String {

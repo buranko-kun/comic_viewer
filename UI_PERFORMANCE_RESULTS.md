@@ -478,3 +478,81 @@ parse failure without saving partial data, stable cards/download links, and a qu
 only arrive with the full catalog. Artifacts: `/tmp/getcomics-stream-benchmark-final.log` and
 `/tmp/getcomics-stream-tests.log`. The benchmark also checks every preview entry for exact equality
 with its fully parsed counterpart.
+
+## macOS optimization pass — January 2027
+
+Measured with the Release configuration, testability and DEBUG diagnostics enabled on
+the same Mac. Both runs used three XCTest iterations. Values are medians of iteration
+results. The Home figure excludes the first derivation in each iteration. Times are in ms.
+
+| Workload | Baseline | Updated |
+| --- | ---: | ---: |
+| Reader median turn, nine turns with 1200 × 1800 PNGs | 2.373 | 2.151 |
+| Home warm model derivation, 1,950 page references | 4.66 | 4.74 |
+| 1,200 prepared directory lookups, 9,600 comics | 4.957 | 5.022 |
+| Five warm searches, 20,000 catalog entries | 14.443 | 14.951 |
+| 200 prepared offline lookups | 0.081 | 0.072 |
+| 500 continuous layout updates, 2,000 pages | 0.030 | 0.030 |
+
+All 132 baseline and 141 updated test executions passed. The additional cases cover
+cache policy and thumbnail sizing. The chapter navigation, save ordering and queue
+tests also run in the full Debug suite. The last download and seed persistence changes
+were tested separately in Debug after the optimized benchmark build.
+
+These are component measurements. Catalog search, directory lookup and Home medians
+were slightly higher on the updated run. Timing noise, concurrent machine work and
+the small sample count limit conclusions. No whole-app frame rate or input-to-paint
+improvement is established.
+
+A separate optimized Swift microbenchmark used the previous and updated ReaderNavigation
+implementations with 4,000 synthetic URLs, 400 markers, no embedded metadata, and 500
+chapter-entry reads per trial. Both produced the same checksum. The seven-trial median
+went from 18.90 ms to 0.041 ms. Building and updating the index is outside that timed
+loop. Keeping the derived arrays trades some retained memory for cheaper repeated access.
+
+### Reproduction
+
+Use the same commands for both revisions, with a separate disposable build directory
+outside the repository. The diagnostic flags are for local testing only.
+
+```bash
+derived=$(mktemp -d)
+xcodebuild -project ComicViewer.xcodeproj -scheme ComicViewer -configuration Release \
+  -derivedDataPath "$derived" -destination 'platform=macOS' CODE_SIGN_IDENTITY=- \
+  ENABLE_TESTABILITY=YES 'OTHER_SWIFT_FLAGS=$(inherited) -DDEBUG' \
+  -parallel-testing-enabled NO -test-iterations 3 \
+  -only-testing:ComicViewerTests/ImageCacheTests \
+  -only-testing:ComicViewerTests/HomePerformanceTests \
+  -only-testing:ComicViewerTests/ContinuousReaderLayoutTests \
+  -only-testing:ComicViewerTests/PreparedCatalogSearchTests \
+  -only-testing:ComicViewerTests/UIHotPathPerformanceTests \
+  -only-testing:ComicViewerTests/PreparedDirectoryIndexTests \
+  -only-testing:ComicViewerTests/PreparedHomeSnapshotTests test
+python3 tools/profile_reader.py "$derived/Build/Products/Release/ComicViewer.app"
+```
+
+The profiling helper runs a visible test instance with temporary home paths and a
+generated archive of 20 solid-color 1600 × 2400 PNG pages. It opens, reads and closes
+the issue five times, then waits five seconds. The fixture exercises reader lifecycle
+and page release. It does not exercise a populated cover cache, real network traffic,
+or system-wide pressure. Cache-pressure tests directly invoke the policy during XCTest.
+
+
+| Run | Highest sampled RSS (MiB) | Median RSS after close (MiB) | Settled RSS (MiB) | Settled heap (MiB) |
+| --- | ---: | ---: | ---: | ---: |
+| Baseline | 166.3 | 107.4 | 92.7 | 14.7 |
+| Updated | 180.5 | 103.6 | 121.9 | 13.9 |
+| Updated repeat | 140.2 | 60.3 | 38.2 | 14.8 |
+
+The decoded page cache and weakly tracked presented pages reached zero at every
+close across 15 cycles. The first updated run had a higher final resident size
+despite a lower settled heap. Resident size varies with process and OS activity.
+Some profiling overlapped other test or build processes. These samples do not
+demonstrate lower whole-app memory use or rule out leaks elsewhere.
+
+### Final verification
+
+The macOS Debug suite ran 464 tests with 462 passing and two foreground keyboard
+checks skipped. Both passed on focused reruns. The chapter test needed a second
+retry when its window lost focus during the first attempt. All five Python bridge
+tests passed. No iOS target changed or ran in this pass.

@@ -166,8 +166,10 @@ final class DownloadManager {
         let active = jobs.filter { if case .downloading = $0.status { return true } else { return false } }.count
         var slots = Self.maxConcurrent - active
         guard slots > 0 else { return }
-        for job in jobs.sorted(by: { $0.added < $1.added }) where slots > 0 {
-            if case .queued = job.status { start(job.id); slots -= 1 }
+        // At most two slots. Avoid sorting the entire completed history to fill them.
+        while slots > 0, let next = jobs.lazy.filter({ $0.status == .queued }).min(by: { $0.added < $1.added }) {
+            start(next.id)
+            slots -= 1
         }
     }
 
@@ -228,8 +230,9 @@ final class DownloadManager {
                         }
                     }
                     guard !Task.isCancelled, generations[id] == generation else { return }
-                    if ArchiveExtractor.isArchive(downloadedURL), ArchiveExtractor.hasImageEntries(downloadedURL) {
+                    if ArchiveExtractor.isArchive(downloadedURL) {
                         Task.detached(priority: .utility) {
+                            guard ArchiveExtractor.hasImageEntries(downloadedURL) else { return }
                             _ = await ArchiveCover.preserveThumbnail(for: downloadedURL)
                         }
                     }

@@ -25,9 +25,6 @@ packages:
   Swifter:
     url: https://github.com/httpswift/swifter.git
     from: "1.5.0"
-  SwiftTorrent:
-    url: https://github.com/warppipe/swift-torrent.git
-    revision: "79ab342c50621d69bce0d6f61228fcaf70c4ae48"
 
 targets:
   ComicViewer:
@@ -36,13 +33,14 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: Sources
+        excludes:
+          - Integrations/Notion
+          - Integrations/Torrents
       - path: Shared/SharingModels.swift
       - path: Shared/ReadingActivity.swift
     dependencies:
       - package: Swifter
         product: Swifter
-      - package: SwiftTorrent
-        product: SwiftTorrent
     frameworks:
       - WebKit
       - Network
@@ -88,6 +86,10 @@ targets:
     deploymentTarget: "14.0"
     sources:
       - path: Tests
+        excludes:
+          - NotionTrackerTests.swift
+          - TorrentCreatorTests.swift
+          - TorrentMetadataSeedingTests.swift
       - path: Shared/Fixtures
     dependencies:
       - target: ComicViewer

@@ -3,6 +3,27 @@ import SwiftTorrent
 @testable import ComicViewer
 
 final class TorrentMetadataSeedingTests: XCTestCase {
+    func testSeedFileSerializesRapidUpdatesAndPreservesMalformedFiles() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("seeds.json")
+        var first = TorrentManager.StoredSeed(infoHash: "a", sourcePath: "a", torrentPath: "a", trackers: [])
+        let second = TorrentManager.StoredSeed(infoHash: "b", sourcePath: "b", torrentPath: "b", trackers: [])
+        TorrentManager.SeedFile.update(url, entries: [first, second])
+        first.paused = true
+        TorrentManager.SeedFile.update(url, entries: [first])
+        TorrentManager.SeedFile.update(url, removing: "b")
+        TorrentManager.SeedFile.flush()
+        let saved = try JSONDecoder().decode([TorrentManager.StoredSeed].self, from: Data(contentsOf: url))
+        XCTAssertEqual(saved.map(\.infoHash), ["a"])
+        XCTAssertEqual(saved.first?.paused, true)
+        let corrupt = Data("incomplete".utf8)
+        try corrupt.write(to: url)
+        TorrentManager.SeedFile.update(url, entries: [first])
+        TorrentManager.SeedFile.flush()
+        XCTAssertEqual(try Data(contentsOf: url), corrupt)
+    }
+
     func testSeedVerificationRejectsSameLengthReplacementAndRuntimeChanges() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)

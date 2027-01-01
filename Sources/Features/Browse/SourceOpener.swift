@@ -66,7 +66,7 @@ final class SourceOpener {
             let legacy = key == nil ? [] : prepared.folder.map {
                 [$0.appendingPathComponent(Self.stateFileName), $0.appendingPathComponent(Self.legacyFileName)]
             } ?? []
-            reader.beginComic(items: prepared.pages, folder: prepared.folder, comicKey: key,
+            await reader.openPreparedComic(items: prepared.pages, folder: prepared.folder, comicKey: key,
                 legacyStateURLs: legacy, initialImage: prepared.initial, start: prepared.start)
         }
     }

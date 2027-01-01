@@ -7,6 +7,70 @@ import SwiftUI
 
 final class ImageCacheTests: XCTestCase {
     @MainActor
+    func testChapterGridUsesBoundedResolutionBuckets() {
+        XCTAssertEqual(ChapterGridOverlay.pageSize(isPortrait: false), 12)
+        XCTAssertEqual(ChapterGridOverlay.pageSize(isPortrait: true), 6)
+        XCTAssertEqual(ChapterGridOverlay.thumbnailPixels(width: 150, aspect: 2/3, scale: 2), 512)
+        XCTAssertEqual(ChapterGridOverlay.thumbnailPixels(width: 151, aspect: 2/3, scale: 2), 512)
+        XCTAssertEqual(ChapterGridOverlay.thumbnailPixels(width: 100, aspect: 1.5, scale: 1), 256)
+        XCTAssertEqual(ChapterGridOverlay.thumbnailPixels(width: 800, aspect: 1, scale: 2), 896)
+    }
+
+    func testPressurePreservesDemandAndRestoresPrefetch() async throws {
+        let first = try makeImage(named: "pressure-a", width: 80, height: 120)
+        let second = try makeImage(named: "pressure-b", width: 80, height: 120)
+        defer { for url in [first, second] { try? FileManager.default.removeItem(at: url) } }
+        let cache = ImageCache()
+        _ = await cache.image(for: first, maxPixel: 120)
+        _ = await cache.image(for: second, maxPixel: 120)
+        await cache.setConstrained(true)
+        XCTAssertNil(cache.residentPage(for: first))
+        XCTAssertNotNil(cache.residentPage(for: second))
+        let suppressed = await cache.preparePrefetch([first])
+        XCTAssertTrue(suppressed.isEmpty)
+        _ = await cache.image(for: first, maxPixel: 120)
+        XCTAssertNil(cache.residentPage(for: second))
+        await cache.setConstrained(false)
+        let resumed = await cache.preparePrefetch([second])
+        XCTAssertEqual(resumed, [second])
+
+        var remote = RemotePageStore(maxBytes: 1_000_000)
+        let image = try XCTUnwrap(cache.residentPage(for: first))
+        remote.demand("visible")
+        remote.insert("visible", image)
+        remote.insert("neighbor", image)
+        remote.setConstrained(true)
+        remote.insert("late", image)
+        XCTAssertEqual(remote.bytes, ImageCache.estimatedCost(of: image))
+        XCTAssertTrue(remote.contains("visible"))
+        XCTAssertEqual(remote.prefetchLimit, 0)
+        remote.setConstrained(false)
+        XCTAssertGreaterThan(remote.prefetchLimit, 0)
+    }
+
+    func testCoverPressureDropsAliasesAndReleasesBudget() async throws {
+        let file = try makeImage(named: "pressure-cover", width: 80, height: 120)
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { for url in [file, directory] { try? FileManager.default.removeItem(at: url) } }
+        let cache = ThumbnailCache(cacheDirectory: directory)
+        let card = ThumbnailCache.Card(kind: .comic, source: file, cover: file, revision: 0, pixels: 120)
+        _ = await cache.cover(card)
+        XCTAssertNotNil(cache.preview(card))
+        let limit = ImageMemoryPolicy.critical.coverLimits(reading: true)
+        await cache.setMemoryLimit(limit.local)
+        XCTAssertNil(cache.preview(card))
+        let visible = await cache.cover(card)
+        XCTAssertNotNil(visible)
+        let bytes = await cache.estimatedMemoryBytes
+        XCTAssertEqual(bytes, 0)
+        let restored = ImageMemoryPolicy.normal.coverLimits(reading: false)
+        await cache.setMemoryLimit(restored.local)
+        _ = await cache.cover(card)
+        XCTAssertNotNil(cache.preview(card))
+        XCTAssertGreaterThan(restored.local, ImageMemoryPolicy.normal.coverLimits(reading: true).local)
+    }
+
+    @MainActor
     func testMemoryTraceWritesBoundedNumericFieldsWithoutPaths() async throws {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: folder) }

@@ -244,7 +244,9 @@ enum ServerProgress {
         ReadingStateRevision.shared.changed()
         if directory == CentralStore.stateDir {
             sharing?.library().applyReadingState(comicKey: key)
-            if reading, !NotionTracker.isTestHost { NotionTracker.shared.capture(key: key, state: state) }
+            #if ENABLE_NOTION
+            if reading, !AppRuntime.isTestHost { NotionTracker.shared.capture(key: key, state: state) }
+            #endif
         }
         return true
     }
